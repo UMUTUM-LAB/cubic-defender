@@ -1,0 +1,17 @@
+[package]
+name = "cubic-monitor"
+description = "CUBIC DEFENDER real-time folder monitoring (scan on write)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+cubic-engine = { path = "../cubic-engine" }
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
