@@ -38,7 +38,7 @@ jobs:
         run: cargo test --release
 
       - name: Build release
-        run: cargo build --release -p cubic-cli
+        run: cargo build --release
 
       - name: Test de bout en bout avec un vrai fichier EICAR
         shell: pwsh
@@ -58,13 +58,57 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "faux positif sur un fichier sain" }
           Write-Host "Test EICAR OK"
 
+      - name: Test temps réel (mode console)
+        shell: pwsh
+        run: |
+          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $w = "$env:RUNNER_TEMP\eicar\console"
+          New-Item -ItemType Directory -Force $w | Out-Null
+          $p = Start-Process $svc -ArgumentList "console","--watch",$w,"--for-secs","40" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\console.log"
+          Start-Sleep 4
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          Set-Content "$w\sain.txt" "bonjour"
+          [IO.File]::WriteAllText("$w\eicar.com", $eicar)
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; if (-not (Test-Path "$w\eicar.com")) { $ok = $true; break } }
+          Stop-Process $p -ErrorAction SilentlyContinue
+          Start-Sleep 1
+          Get-Content "$env:RUNNER_TEMP\console.log"
+          if (-not $ok) { throw "EICAR non intercepté en temps réel" }
+          if (-not (Test-Path "$w\sain.txt")) { throw "fichier sain supprimé à tort" }
+          Write-Host "Temps réel (console) OK"
+
+      - name: Test du service Windows (install, start, EICAR, stop, uninstall)
+        shell: pwsh
+        run: |
+          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $w = "$env:RUNNER_TEMP\eicar\service"
+          New-Item -ItemType Directory -Force $w | Out-Null
+          $data = "$env:ProgramData\CubicDefender"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          @{ watch_paths = @($w); auto_quarantine = $true; settle_ms = 300; max_file_size_mb = 100 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
+          & $svc install; if ($LASTEXITCODE) { throw "install" }
+          & $svc start;   if ($LASTEXITCODE) { Get-Content "$data\service-error.txt" -ErrorAction SilentlyContinue; throw "start" }
+          & $svc status
+          Start-Sleep 2
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          [IO.File]::WriteAllText("$w\eicar.com", $eicar)
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; if (-not (Test-Path "$w\eicar.com")) { $ok = $true; break } }
+          & $svc stop
+          & $svc uninstall
+          Get-Content "$data\events.jsonl"
+          if (-not $ok) { throw "le service n'a pas intercepté EICAR" }
+          if (-not (Select-String -Path "$data\events.jsonl" -Pattern '"event":"threat"' -Quiet)) { throw "détection absente du journal" }
+          Write-Host "Service Windows OK"
+
       - name: Préparer le paquet
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\cubic-defender.exe dist\
+          Copy-Item target\release\cubic-defender.exe, target\release\cubic-defender-service.exe dist\
           Copy-Item README.md, LICENSE dist\
-          (Get-FileHash dist\cubic-defender.exe -Algorithm SHA256).Hash | Out-File dist\cubic-defender.exe.sha256 -Encoding ascii
+          Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Out-File dist\SHA256SUMS.txt -Encoding ascii
 
       - uses: actions/upload-artifact@v4
         with:
@@ -83,4 +127,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $env:TAG --title "CUBIC DEFENDER $env:TAG" --notes "Build automatique. Exe non signé : à tester dans une VM."
           }
-          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender.exe.sha256 --clobber
+          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender-service.exe dist\SHA256SUMS.txt --clobber

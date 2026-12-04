@@ -2,9 +2,10 @@
 
 Antivirus open source pour Windows, écrit en Rust. Licence Apache 2.0.
 
-> **État : MVP en cours.** Pour l'instant c'est un scanner en ligne de commande
-> basé sur [YARA-X](https://virustotal.github.io/yara-x/). Il ne protège pas encore
-> en temps réel. L'exécutable n'est pas signé : testez-le dans une machine virtuelle.
+> **État : MVP en cours.** Scanner en ligne de commande basé sur
+> [YARA-X](https://virustotal.github.io/yara-x/) + service Windows de protection en
+> temps réel (analyse des nouveaux fichiers, sans pilote noyau pour l'instant).
+> Les exécutables ne sont pas signés : testez-les dans une machine virtuelle.
 
 ## Utilisation
 
@@ -23,6 +24,32 @@ Codes de sortie : `0` rien trouvé, `1` menace détectée, `2` erreur.
 La quarantaine est dans `%ProgramData%\CubicDefender\Quarantine`
 (il faut lancer la console en administrateur, ou passer `--quarantine-dir`).
 
+## Protection en temps réel (service)
+
+Dans une console **administrateur** :
+
+```
+cubic-defender-service install      installe le service (démarrage automatique)
+cubic-defender-service start        active la protection
+cubic-defender-service status       état du service
+cubic-defender-service stop         arrête la protection
+cubic-defender-service uninstall    désinstalle
+cubic-defender-service console      même chose, mais dans la fenêtre (pour tester)
+```
+
+Par défaut, il surveille Téléchargements, Bureau, Documents et Temp de chaque
+utilisateur. Tout nouveau fichier y est analysé et mis en quarantaine s'il est
+détecté. Fichiers dans `%ProgramData%\CubicDefender` :
+
+| Fichier | Rôle |
+|---|---|
+| `config.json` | dossiers surveillés, quarantaine auto, taille max... |
+| `events.jsonl` | journal des détections (une ligne JSON par événement) |
+| `Quarantine\` | fichiers isolés (gérés avec `cubic-defender quarantine ...`) |
+
+Limite connue : sans pilote noyau, l'analyse a lieu juste *après* l'écriture du
+fichier. Le pilote prévu en V1 bloquera le fichier *avant* qu'il puisse s'exécuter.
+
 ## Tester avec EICAR
 
 Le fichier [EICAR](https://www.eicar.org/download-anti-malware-testfile/) est un faux
@@ -40,7 +67,9 @@ cubic-defender scan -v C:\dossier-de-test
 |---|---|
 | `crates/cubic-engine` | Moteur : compilation des règles YARA-X, analyse, quarantaine |
 | `crates/cubic-engine/rules` | Règles intégrées à l'exécutable |
-| `crates/cubic-cli` | Exécutable `cubic-defender.exe` |
+| `crates/cubic-cli` | Exécutable `cubic-defender.exe` (scanner à la demande) |
+| `crates/cubic-monitor` | Surveillance des dossiers en temps réel + configuration |
+| `crates/cubic-service` | Exécutable `cubic-defender-service.exe` (service Windows) |
 | `.github/workflows` | Compilation et tests automatiques sous Windows |
 
 ## Compiler

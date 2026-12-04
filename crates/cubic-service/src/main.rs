@@ -1,0 +1,172 @@
+//! `cubic-defender-service.exe` : protection en temps réel.
+//!
+//! - `console`   : lance la surveillance dans la fenêtre actuelle (pour tester).
+//! - `install`   : installe le service Windows « CubicDefender » (démarrage auto).
+//! - `start` / `stop` / `status` / `uninstall` : gestion du service.
+//! - `service`   : point d'entrée appelé par Windows, pas à lancer à la main.
+//!
+//! Chaque détection est ajoutée (une ligne JSON) à
+//! `%ProgramData%\CubicDefender\events.jsonl`.
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use cubic_engine::quarantine::Quarantine;
+use cubic_engine::Engine;
+use cubic_monitor::config::{data_dir, Config};
+use cubic_monitor::{Monitor, MonitorEvent, MonitorOptions};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[cfg(windows)]
+mod winsvc;
+
+pub const SERVICE_NAME: &str = "CubicDefender";
+
+#[derive(Parser)]
+#[command(name = "cubic-defender-service", version, about = "CUBIC DEFENDER - protection en temps réel")]
+struct Cli {
+    /// Fichier de configuration (par défaut : %ProgramData%\CubicDefender\config.json)
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Lance la surveillance dans cette fenêtre (Ctrl+C pour arrêter)
+    Console {
+        /// S'arrête tout seul après N secondes (utile pour les tests)
+        #[arg(long)]
+        for_secs: Option<u64>,
+        /// Surveille ces dossiers au lieu de ceux de la configuration
+        #[arg(long = "watch")]
+        watch: Vec<PathBuf>,
+    },
+    /// Installe le service Windows (à lancer en administrateur)
+    Install,
+    /// Désinstalle le service Windows
+    Uninstall,
+    /// Démarre le service
+    Start,
+    /// Arrête le service
+    Stop,
+    /// Affiche l'état du service
+    Status,
+    /// Point d'entrée du service (appelé par Windows)
+    #[command(hide = true)]
+    Service,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("Erreur : {e:#}");
+        std::process::exit(2);
+    }
+}
+
+fn config_path(cli_path: Option<PathBuf>) -> PathBuf {
+    cli_path.unwrap_or_else(|| data_dir().join("config.json"))
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let cfg_path = config_path(cli.config);
+    match cli.command {
+        Command::Console { for_secs, watch } => {
+            let mut cfg = Config::load_or_create(&cfg_path)
+                .with_context(|| format!("lecture de {}", cfg_path.display()))?;
+            if !watch.is_empty() {
+                cfg.watch_paths = watch;
+            }
+            let monitor = start_protection(&cfg, true)?;
+            match for_secs {
+                Some(s) => std::thread::sleep(Duration::from_secs(s)),
+                None => loop {
+                    std::thread::sleep(Duration::from_secs(3600))
+                },
+            }
+            monitor.stop();
+            Ok(())
+        }
+        #[cfg(windows)]
+        Command::Service => winsvc::run_dispatcher(cfg_path),
+        #[cfg(windows)]
+        Command::Install => winsvc::install(),
+        #[cfg(windows)]
+        Command::Uninstall => winsvc::uninstall(),
+        #[cfg(windows)]
+        Command::Start => winsvc::start(),
+        #[cfg(windows)]
+        Command::Stop => winsvc::stop(),
+        #[cfg(windows)]
+        Command::Status => winsvc::status(),
+        #[cfg(not(windows))]
+        _ => anyhow::bail!("cette commande n'existe que sous Windows"),
+    }
+}
+
+/// Démarre la surveillance selon la configuration. `echo` : affiche aussi
+/// les événements dans la console.
+pub fn start_protection(cfg: &Config, echo: bool) -> Result<Monitor> {
+    let data = data_dir();
+    std::fs::create_dir_all(&data).with_context(|| format!("création de {}", data.display()))?;
+    let mut engine = Engine::with_extra_rules(cfg.extra_rules_dir.as_deref())?;
+    engine.set_max_file_size(cfg.max_file_size_mb.saturating_mul(1024 * 1024));
+    let quarantine = if cfg.auto_quarantine {
+        Some(Quarantine::open(data.join("Quarantine"))?)
+    } else {
+        None
+    };
+
+    let log_path = data.join("events.jsonl");
+    let log = Arc::new(Mutex::new(
+        OpenOptions::new().create(true).append(true).open(&log_path)
+            .with_context(|| format!("ouverture de {}", log_path.display()))?,
+    ));
+
+    let monitor = Monitor::start(
+        Arc::new(engine),
+        MonitorOptions {
+            paths: cfg.watch_paths.clone(),
+            settle: Duration::from_millis(cfg.settle_ms),
+            quarantine,
+        },
+        move |ev: MonitorEvent| {
+            let line = serde_json::to_string(&ev).unwrap_or_default();
+            if let Ok(mut f) = log.lock() {
+                let _ = writeln!(f, "{line}");
+            }
+            if echo {
+                print_event(&ev);
+            }
+        },
+    )?;
+    Ok(monitor)
+}
+
+fn print_event(ev: &MonitorEvent) {
+    match ev {
+        MonitorEvent::Started { paths, rules } => {
+            println!("Protection active ({rules} règle(s)). Dossiers surveillés :");
+            for p in paths {
+                println!("  {}", p.display());
+            }
+        }
+        MonitorEvent::WatchFailed { path, error } => eprintln!("Impossible de surveiller {} : {error}", path.display()),
+        MonitorEvent::Threat { path, detections, quarantine_id, quarantine_error, .. } => {
+            let names: Vec<_> = detections.iter().map(|d| d.rule.as_str()).collect();
+            println!("MENACE   {}  [{}]", path.display(), names.join(", "));
+            match (quarantine_id, quarantine_error) {
+                (Some(id), _) => println!("         -> mis en quarantaine (id {id})"),
+                (None, Some(e)) => println!("         -> quarantaine impossible : {e}"),
+                _ => {}
+            }
+        }
+        MonitorEvent::ScanError { path, error } => eprintln!("ERREUR   {} : {error}", path.display()),
+        MonitorEvent::Stopped => println!("Protection arrêtée."),
+    }
+}
