@@ -1,0 +1,22 @@
+[package]
+name = "cubic-update"
+description = "CUBIC DEFENDER signed rule updates (download, verify, install) and publishing tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "cubic-rules-tool"
+path = "src/bin/cubic-rules-tool.rs"
+
+[dependencies]
+cubic-engine = { path = "../cubic-engine" }
+ed25519-dalek.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

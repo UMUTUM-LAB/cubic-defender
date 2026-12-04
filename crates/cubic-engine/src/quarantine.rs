@@ -156,7 +156,7 @@ mod tests {
         let det = engine.scan_bytes(&eicar()).unwrap();
         let entry = q.add(&file, &det).unwrap();
         assert!(!file.exists());
-        assert_eq!(entry.rules, vec!["builtin:EICAR_Test_File"]);
+        assert_eq!(entry.rules, vec!["cubic/eicar:EICAR_Test_File"]);
 
         // Le contenu stocké ne doit plus être reconnu comme EICAR.
         let stored = fs::read(q.dir().join(format!("{}.bin", entry.id))).unwrap();

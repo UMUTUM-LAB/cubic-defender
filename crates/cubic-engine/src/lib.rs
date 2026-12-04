@@ -5,6 +5,7 @@
 //! - [`quarantine`] isole les fichiers détectés dans un coffre où ils ne peuvent
 //!   plus être exécutés, et permet de les restaurer.
 
+pub mod bundle;
 pub mod quarantine;
 
 use serde::Serialize;
@@ -14,9 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 use walkdir::WalkDir;
-
-/// Règles livrées dans l'exécutable (compilées dans le binaire).
-const BUILTIN_RULES: &str = include_str!("../rules/builtin.yar");
 
 /// Taille maximale analysée par défaut (100 Mo). Les fichiers plus gros sont ignorés.
 pub const DEFAULT_MAX_FILE_SIZE: u64 = 100 * 1024 * 1024;
@@ -76,26 +74,39 @@ pub enum ScanEvent {
 pub struct Engine {
     rules: yara_x::Rules,
     rule_count: usize,
+    rules_version: u64,
     max_file_size: u64,
 }
 
 impl Engine {
-    /// Crée un moteur avec uniquement les règles intégrées.
+    /// Crée un moteur avec les règles intégrées à l'exécutable.
     pub fn new() -> Result<Self, EngineError> {
-        Self::with_extra_rules(None)
+        Self::from_bundle(&bundle::RuleBundle::embedded(), None)
     }
 
-    /// Crée un moteur avec les règles intégrées + tous les fichiers `.yar`/`.yara`
-    /// trouvés dans `extra_dir` (chaque fichier a son propre espace de noms).
+    /// Règles intégrées + fichiers `.yar`/`.yara` de `extra_dir`.
     pub fn with_extra_rules(extra_dir: Option<&Path>) -> Result<Self, EngineError> {
+        Self::from_bundle(&bundle::RuleBundle::embedded(), extra_dir)
+    }
+
+    /// Charge les règles les plus récentes (intégrées ou mises à jour dans
+    /// `data_dir`) + éventuellement un dossier de règles personnelles.
+    pub fn load(data_dir: &Path, extra_dir: Option<&Path>) -> Result<Self, EngineError> {
+        Self::from_bundle(&bundle::best(data_dir), extra_dir)
+    }
+
+    /// Compile un paquet de règles (chaque fichier a son propre espace de noms,
+    /// ex. `cubic/eicar`) + les fichiers de `extra_dir`.
+    pub fn from_bundle(b: &bundle::RuleBundle, extra_dir: Option<&Path>) -> Result<Self, EngineError> {
         let mut compiler = yara_x::Compiler::new();
-        compiler.new_namespace("builtin");
-        compiler
-            .add_source(BUILTIN_RULES)
-            .map_err(|e| EngineError::Compile {
-                origin: "règles intégrées".into(),
-                message: e.to_string(),
-            })?;
+        for f in &b.files {
+            let ns = f.path.rsplit_once('.').map(|(a, _)| a).unwrap_or(&f.path);
+            compiler.new_namespace(ns);
+            compiler
+                .add_source(yara_x::SourceCode::from(f.source.as_str()).with_origin(f.path.clone()))
+                .map_err(|e| EngineError::Compile { origin: f.path.clone(), message: e.to_string() })?;
+        }
+        let rules_version = b.version;
 
         if let Some(dir) = extra_dir {
             let mut files: Vec<PathBuf> = WalkDir::new(dir)
@@ -136,6 +147,7 @@ impl Engine {
         Ok(Self {
             rules,
             rule_count,
+            rules_version,
             max_file_size: DEFAULT_MAX_FILE_SIZE,
         })
     }
@@ -143,6 +155,11 @@ impl Engine {
     /// Change la taille maximale des fichiers analysés.
     pub fn set_max_file_size(&mut self, bytes: u64) {
         self.max_file_size = bytes;
+    }
+
+    /// Version du jeu de règles chargé (AAAAMMJJNN).
+    pub fn rules_version(&self) -> u64 {
+        self.rules_version
     }
 
     /// Nombre de règles chargées.
@@ -223,6 +240,14 @@ impl Engine {
     }
 }
 
+/// Dossier de données : `%ProgramData%\CubicDefender` (ou `./cubic-data` hors Windows).
+pub fn data_dir() -> PathBuf {
+    match std::env::var_os("ProgramData") {
+        Some(p) => PathBuf::from(p).join("CubicDefender"),
+        None => PathBuf::from("cubic-data"),
+    }
+}
+
 /// Empreinte SHA-256 en hexadécimal.
 pub fn sha256_hex(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
@@ -247,16 +272,16 @@ mod tests {
     #[test]
     fn builtin_rules_compile() {
         let engine = Engine::new().unwrap();
-        assert!(engine.rule_count() >= 1);
+        assert!(engine.rule_count() > 1000, "{}", engine.rule_count());
     }
 
     #[test]
     fn detects_eicar_in_memory() {
         let engine = Engine::new().unwrap();
         let d = engine.scan_bytes(&eicar()).unwrap();
-        assert_eq!(d.len(), 1);
+        assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].rule, "EICAR_Test_File");
-        assert_eq!(d[0].namespace, "builtin");
+        assert_eq!(d[0].namespace, "cubic/eicar");
     }
 
     #[test]

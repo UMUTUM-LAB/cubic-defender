@@ -39,6 +39,8 @@ pub enum MonitorEvent {
         quarantine_error: Option<String>,
     },
     ScanError { path: PathBuf, error: String },
+    RulesUpdated { time: u64, from: u64, to: u64 },
+    UpdateFailed { time: u64, error: String },
     Stopped,
 }
 
@@ -180,7 +182,7 @@ fn is_inside(path: &Path, dir: &Path) -> bool {
     p.starts_with(dir) || path.starts_with(dir)
 }
 
-fn now_secs() -> u64 {
+pub fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 

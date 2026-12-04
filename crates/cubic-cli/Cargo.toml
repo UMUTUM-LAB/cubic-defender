@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 cubic-engine = { path = "../cubic-engine" }
+cubic-update = { path = "../cubic-update" }
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

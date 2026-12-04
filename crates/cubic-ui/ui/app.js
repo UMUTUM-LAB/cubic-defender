@@ -63,7 +63,8 @@ async function refreshStatus() {
     b.disabled = s.service === "starting" || s.service === "stopping";
     b.classList.toggle("primary", s.service !== "running");
     $(".hero .mark use").setAttribute("href", s.service === "running" ? "#i-check" : "#i-alert");
-    $("#st-rules").textContent = s.rules;
+    $("#st-rules").textContent = s.rules.toLocaleString("fr-FR");
+    $("#st-rules-v").textContent = "version " + s.rules_version;
     $("#st-threats").textContent = s.threats_total;
     $("#st-q").textContent = s.quarantine_count;
     $("#version").textContent = "version " + s.version;
@@ -89,6 +90,21 @@ $("#btn-protect").addEventListener("click", async () => {
   } catch (e) {
     showMsg($("#protect-msg"), String(e), true);
   }
+  refreshStatus();
+});
+$("#btn-update").addEventListener("click", async () => {
+  const b = $("#btn-update");
+  b.disabled = true;
+  b.textContent = "Recherche…";
+  showMsg($("#protect-msg"), "Windows va vous demander l'autorisation administrateur.", false);
+  try {
+    const out = await invoke("update_rules");
+    showMsg($("#protect-msg"), out.split("\n").pop() || "Règles à jour.", false);
+  } catch (e) {
+    showMsg($("#protect-msg"), String(e), true);
+  }
+  b.disabled = false;
+  b.textContent = "Mettre à jour";
   refreshStatus();
 });
 $("#btn-quick-home").addEventListener("click", () => { show("scan"); startQuick(); });
