@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 cubic-engine = { path = "../cubic-engine" }
+cubic-behavior = { path = "../cubic-behavior" }
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true

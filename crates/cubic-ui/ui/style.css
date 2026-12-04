@@ -165,3 +165,10 @@ h2 { font-size: 15px; margin-bottom: 4px; }
 .stat .sub { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
 .link { background: none; border: 0; padding: 0; color: var(--accent-2); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+.alert { margin-top: 16px; padding: 14px 18px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line)); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.alert strong { color: var(--bad); }
+.alert span { color: var(--text); flex: 1; min-width: 240px; }
+.tag.warn { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.reasons { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.actions { margin: 4px 0 0; font-size: 13px; color: var(--ok); }
+.timeline .reasons li { display: list-item; padding: 0; margin: 0; border: 0; background: none; border-radius: 0; grid-template-columns: none; }

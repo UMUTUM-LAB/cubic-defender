@@ -33,7 +33,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\eicar" | Out-Null
-          try { Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP\eicar", "$env:RUNNER_TEMP", "$env:TEMP" } catch { Write-Host "Defender indisponible : $_" }
+          try { Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP\eicar", "$env:RUNNER_TEMP", "$env:TEMP", "$env:GITHUB_WORKSPACE" } catch { Write-Host "Defender indisponible : $_" }
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -180,6 +180,36 @@ jobs:
           for ($i = 0; $i -lt 60 -and (Get-Service CubicDefender -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
           if (Get-Service CubicDefender -ErrorAction SilentlyContinue) { throw "service encore présent après désinstallation" }
           Write-Host "Installateur OK"
+
+      - name: Anti-rançongiciel (faux rançongiciel inoffensif contre le vrai service)
+        shell: pwsh
+        run: |
+          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $t = "$env:RUNNER_TEMP\ransomtest"
+          New-Item -ItemType Directory -Force $t | Out-Null
+          New-Item -ItemType File -Force "$t\CUBIC_FAKE_RANSOM_TEST_DIR" | Out-Null
+          1..60 | ForEach-Object { Set-Content "$t\document$_.txt" ("Contenu de test numéro $_. " * 80) }
+          $data = "$env:ProgramData\CubicDefender"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          @{ watch_paths = @($t); auto_quarantine = $true; settle_ms = 300; max_file_size_mb = 100; update_interval_hours = 0 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
+          Remove-Item "$data\events.jsonl" -ErrorAction SilentlyContinue
+          & $svc install; & $svc start
+          if ($LASTEXITCODE) { Get-Content "$data\service-error.txt" -ErrorAction SilentlyContinue; throw "start" }
+          Start-Sleep 6
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\fr" | Out-Null
+          Copy-Item target\release\cubic-fake-ransom.exe "$env:RUNNER_TEMP\fr\"
+          $p = Start-Process "$env:RUNNER_TEMP\fr\cubic-fake-ransom.exe" -ArgumentList $t -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\fr\out.txt"
+          $code = $p.ExitCode
+          Start-Sleep 3
+          & $svc stop; & $svc uninstall
+          $locked = (Get-ChildItem $t -Filter *.locked -Force).Count
+          Write-Host "Code de sortie du faux rançongiciel : $code ; fichiers chiffrés : $locked / 60"
+          Write-Host "--- journal ---"; Get-Content "$data\events.jsonl" | Select-String '"behavior"|ETW' | ForEach-Object { Write-Host $_ }
+          if (-not (Select-String -Path "$data\events.jsonl" -Pattern '"event":"behavior"' -Quiet)) { throw "comportement non détecté" }
+          if ($code -ne 49374) { throw "le faux rançongiciel n'a pas été arrêté (code $code)" }
+          if ($locked -ge 60) { throw "tous les fichiers ont été chiffrés" }
+          if (Test-Path "$env:RUNNER_TEMP\fr\cubic-fake-ransom.exe") { throw "exécutable non mis en quarantaine" }
+          Write-Host "Anti-rançongiciel OK : processus arrêté après $locked fichiers"
 
       - name: Préparer le paquet
         shell: pwsh

@@ -51,6 +51,11 @@
         <button class="btn primary" id="btn-protect" disabled>…</button>
       </header>
       <p class="msg" id="protect-msg" hidden></p>
+      <div class="alert" id="behavior-alert" hidden>
+        <strong id="ba-title"></strong>
+        <span id="ba-text"></span>
+        <button class="link" id="ba-more">Voir le journal</button>
+      </div>
 
       <div class="stats">
         <div class="stat"><span class="k">Règles de détection</span><span class="v" id="st-rules">–</span>
@@ -129,7 +134,7 @@
     <!-- JOURNAL -->
     <section class="view" id="view-journal">
       <h1 class="title">Journal</h1>
-      <p class="muted">Menaces interceptées par la protection en temps réel.</p>
+      <p class="muted">Menaces interceptées par la protection en temps réel : fichiers reconnus par les règles, et comportements suspects (rançongiciels).</p>
       <div class="empty" id="j-empty" hidden><svg><use href="#i-log"/></svg><p>Aucune menace détectée pour l'instant.</p></div>
       <ul class="timeline" id="j-list"></ul>
     </section>

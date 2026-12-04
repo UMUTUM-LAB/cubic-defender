@@ -219,10 +219,28 @@ $("#q-table").addEventListener("click", async (ev) => {
 });
 
 /* ---------- journal ---------- */
-async function loadJournal() {
-  const items = await invoke("recent_events", { limit: 200 });
-  $("#j-empty").hidden = items.length > 0;
-  $("#j-list").innerHTML = items.map((e) => `
+function behaviorWho(e) {
+  if (e.actor && e.actor.kind === "process") {
+    const img = e.image ? e.image.split(/[\\/]/).pop() : "?";
+    return `${img} (processus ${e.actor.pid})`;
+  }
+  return "activité dans " + ((e.actor && e.actor.path) || "?");
+}
+function renderEvent(e) {
+  if (e.event === "behavior") {
+    const lvl = e.level === "block" ? '<span class="tag">Rançongiciel bloqué</span>' : '<span class="tag warn">Comportement suspect</span>';
+    return `
+    <li>
+      <div class="when">${fmtDate(e.time)}</div>
+      <div class="what">
+        ${lvl} <strong>${esc(behaviorWho(e))}</strong> <span class="muted">score ${e.score}</span>
+        <ul class="reasons">${(e.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+        ${(e.actions || []).length ? `<div class="actions">${(e.actions || []).map(esc).join(" · ")}</div>` : ""}
+        ${(e.samples || []).length ? `<div class="mono">${esc(e.samples[0])}</div>` : ""}
+      </div>
+    </li>`;
+  }
+  return `
     <li>
       <div class="when">${fmtDate(e.time)}</div>
       <div class="what">
@@ -230,8 +248,29 @@ async function loadJournal() {
         ${e.quarantine_id ? '<span class="tag ok">En quarantaine</span>' : ""}
         <div class="mono">${esc(e.path)}</div>
       </div>
-    </li>`).join("");
+    </li>`;
+}
+async function loadJournal() {
+  const items = await invoke("recent_events", { limit: 200 });
+  $("#j-empty").hidden = items.length > 0;
+  $("#j-list").innerHTML = items.map(renderEvent).join("");
 }
 
+/* Bandeau d'alerte : comportement suspect dans les dernières 24 h. */
+async function refreshAlert() {
+  try {
+    const items = await invoke("recent_events", { limit: 50 });
+    const now = Date.now() / 1000;
+    const b = items.find((e) => e.event === "behavior" && now - e.time < 86400);
+    $("#behavior-alert").hidden = !b;
+    if (b) {
+      $("#ba-title").textContent = b.level === "block" ? "Rançongiciel bloqué" : "Comportement suspect détecté";
+      $("#ba-text").textContent = `${behaviorWho(b)} — ${fmtDate(b.time)}. ${(b.actions || []).join(", ")}`;
+    }
+  } catch (_) {}
+}
+$("#ba-more").addEventListener("click", () => show("journal"));
+
 refreshStatus();
-setInterval(() => { if ($("#view-home").classList.contains("active")) refreshStatus(); }, 5000);
+refreshAlert();
+setInterval(() => { if ($("#view-home").classList.contains("active")) { refreshStatus(); refreshAlert(); } }, 5000);
