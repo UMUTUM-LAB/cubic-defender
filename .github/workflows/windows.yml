@@ -122,8 +122,14 @@ jobs:
         run: |
           $files = Get-ChildItem C:\Windows\System32\*.exe, C:\Windows\System32\*.dll -File | Select-Object -ExpandProperty FullName
           Write-Host "$($files.Count) fichiers système analysés"
-          & target\release\cubic-defender.exe scan @files
-          if ($LASTEXITCODE -eq 1) { throw "faux positif sur un fichier de Windows" }
+          $fp = 0
+          # Par paquets de 150 fichiers (limite de longueur de ligne de commande Windows).
+          for ($i = 0; $i -lt $files.Count; $i += 150) {
+            $chunk = $files[$i..([Math]::Min($i + 149, $files.Count - 1))]
+            & target\release\cubic-defender.exe scan @chunk | Select-String "MENACE" | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -eq 1) { $fp++ }
+          }
+          if ($fp -gt 0) { throw "faux positif sur des fichiers de Windows" }
           Write-Host "Aucun faux positif"
 
       - name: Mise à jour des règles (refus d'un paquet non signé)
