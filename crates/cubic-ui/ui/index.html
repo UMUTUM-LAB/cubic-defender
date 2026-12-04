@@ -50,6 +50,10 @@
         </div>
         <button class="btn primary" id="btn-protect" disabled>…</button>
       </header>
+      <p class="msg error" id="status-error" hidden>
+        <span id="status-error-text"></span>
+        <button class="link" id="btn-retry">Réessayer</button>
+      </p>
       <p class="msg" id="protect-msg" hidden></p>
       <div class="alert" id="behavior-alert" hidden>
         <strong id="ba-title"></strong>
@@ -98,10 +102,13 @@
         <div class="run-head">
           <div class="spinner"></div>
           <div>
-            <h2>Analyse en cours…</h2>
+            <h2 id="run-title">Analyse en cours…</h2>
             <p class="muted mono ellipsis" id="run-current">–</p>
           </div>
-          <button class="btn ghost" id="btn-cancel">Arrêter</button>
+          <div class="run-actions">
+            <button class="btn ghost" id="btn-pause">Pause</button>
+            <button class="btn ghost" id="btn-cancel">Arrêter</button>
+          </div>
         </div>
         <div class="run-stats">
           <div><span class="v" id="run-count">0</span><span class="k">fichiers analysés</span></div>

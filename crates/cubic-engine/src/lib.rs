@@ -95,6 +95,43 @@ impl Engine {
         Self::from_bundle(&bundle::best(data_dir), extra_dir)
     }
 
+    /// Comme [`Engine::load`], mais réutilise les règles déjà compilées
+    /// enregistrées dans `cache_file` si elles correspondent au même jeu de
+    /// règles. La compilation (plusieurs secondes de CPU) n'a donc lieu
+    /// qu'une fois par version des règles.
+    pub fn load_cached(data_dir: &Path, cache_file: &Path) -> Result<Self, EngineError> {
+        let b = bundle::best(data_dir);
+        let total: usize = b.files.iter().map(|f| f.path.len() + f.source.len()).sum();
+        let key = format!(
+            "CUBIC-RULES-CACHE {} {} {} {}\n",
+            env!("CARGO_PKG_VERSION"),
+            b.version,
+            b.files.len(),
+            total
+        );
+        if let Ok(bytes) = fs::read(cache_file) {
+            if let Some(body) = bytes.strip_prefix(key.as_bytes()) {
+                if let Ok(rules) = yara_x::Rules::deserialize(body) {
+                    let rule_count = rules.iter().count();
+                    return Ok(Self { rules, rule_count, rules_version: b.version, max_file_size: DEFAULT_MAX_FILE_SIZE });
+                }
+            }
+        }
+        let engine = Self::from_bundle(&b, None)?;
+        if let Ok(body) = engine.rules.serialize() {
+            if let Some(dir) = cache_file.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            let tmp = cache_file.with_extension("tmp");
+            let mut data = key.into_bytes();
+            data.extend_from_slice(&body);
+            if fs::write(&tmp, &data).is_ok() {
+                let _ = fs::rename(&tmp, cache_file);
+            }
+        }
+        Ok(engine)
+    }
+
     /// Compile un paquet de règles (chaque fichier a son propre espace de noms,
     /// ex. `cubic/eicar`) + les fichiers de `extra_dir`.
     pub fn from_bundle(b: &bundle::RuleBundle, extra_dir: Option<&Path>) -> Result<Self, EngineError> {
@@ -268,6 +305,19 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::eicar;
     use super::*;
+
+    #[test]
+    fn cached_rules_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("cubic-cache-test-{}", std::process::id()));
+        let cache = dir.join("rules.cache");
+        let a = Engine::load_cached(&dir, &cache).unwrap();
+        assert!(cache.is_file());
+        let b = Engine::load_cached(&dir, &cache).unwrap();
+        assert_eq!(a.rule_count(), b.rule_count());
+        let eicar = concat!("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE!$H+H*");
+        assert!(!b.scan_bytes(eicar.as_bytes()).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn builtin_rules_compile() {

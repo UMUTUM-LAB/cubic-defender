@@ -31,7 +31,11 @@ impl std::fmt::Display for Outcome {
 }
 
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .timeout(Duration::from_secs(60))
+        .build();
     let resp = agent.get(url).call().map_err(|e| format!("téléchargement de {url} impossible : {e}"))?;
     let mut buf = Vec::new();
     resp.into_reader()

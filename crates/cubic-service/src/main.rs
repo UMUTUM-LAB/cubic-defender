@@ -67,6 +67,24 @@ enum Command {
     Service,
 }
 
+/// Taille maximale du journal des événements avant rotation.
+const LOG_MAX: u64 = 5 * 1024 * 1024;
+
+/// Le service passe en priorité CPU basse : il ne doit jamais
+/// ralentir la machine, même pendant une rafale d'analyses.
+#[cfg(windows)]
+pub fn lower_priority() {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS};
+    // Pas de « mode arrière-plan » (E/S très basses) : il retarderait la
+    // détection quand le disque est chargé. Priorité CPU inférieure à la normale.
+    unsafe {
+        SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn lower_priority() {}
+
 fn main() {
     let cli = Cli::parse();
     if let Err(e) = run(cli) {
@@ -159,6 +177,8 @@ fn etw(sink: &Sink) -> Option<Arc<winetw::EtwAttribution>> {
 
 fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
     let data = data_dir();
+    // Pas de cache de règles compilées ici : un fichier de cache modifiable
+    // serait chargé par un service SYSTEM. On recompile (priorité basse).
     let mut engine = Engine::load(&data, cfg.extra_rules_dir.as_deref())?;
     engine.set_max_file_size(cfg.max_file_size_mb.saturating_mul(1024 * 1024));
     let quarantine = if cfg.auto_quarantine {
@@ -184,17 +204,28 @@ fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
 /// Démarre la surveillance selon la configuration, et la recherche périodique
 /// de nouvelles règles. `echo` : affiche aussi les événements dans la console.
 pub fn start_protection(cfg: &Config, echo: bool) -> Result<Protection> {
+    lower_priority();
     let data = data_dir();
     std::fs::create_dir_all(&data).with_context(|| format!("création de {}", data.display()))?;
     let log_path = data.join("events.jsonl");
+    let open_log = {
+        let log_path = log_path.clone();
+        move || OpenOptions::new().create(true).append(true).open(&log_path)
+    };
     let log = Arc::new(Mutex::new(
-        OpenOptions::new().create(true).append(true).open(&log_path)
-            .with_context(|| format!("ouverture de {}", log_path.display()))?,
+        open_log().with_context(|| format!("ouverture de {}", log_path.display()))?,
     ));
     let sink: Sink = Arc::new(move |ev: MonitorEvent| {
         let line = serde_json::to_string(&ev).unwrap_or_default();
         if let Ok(mut f) = log.lock() {
             let _ = writeln!(f, "{line}");
+            // Rotation : le journal ne dépasse jamais ~5 Mo (+ 1 archive).
+            if f.metadata().map(|m| m.len() > LOG_MAX).unwrap_or(false) {
+                let _ = std::fs::rename(&log_path, log_path.with_extension("old.jsonl"));
+                if let Ok(nf) = open_log() {
+                    *f = nf;
+                }
+            }
         }
         if echo {
             print_event(&ev);

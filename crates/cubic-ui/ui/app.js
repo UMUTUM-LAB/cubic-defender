@@ -1,6 +1,14 @@
 // Logique de l'interface. Appelle le Rust via window.__TAURI__.
 const T = window.__TAURI__;
-const invoke = T.core.invoke;
+// Toute demande au Rust a un délai maximal : l'interface n'attend jamais indéfiniment.
+function invoke(cmd, args, timeoutMs = 10000) {
+  const call = T.core.invoke(cmd, args);
+  if (!timeoutMs) return call;
+  return Promise.race([
+    call,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("délai dépassé (" + timeoutMs / 1000 + " s)")), timeoutMs)),
+  ]);
+}
 const $ = (s) => document.querySelector(s);
 
 const STATE_TEXT = {
@@ -50,9 +58,13 @@ document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () 
 
 /* ---------- accueil ---------- */
 let serviceState = "unknown";
+let statusBusy = false;
 async function refreshStatus() {
+  if (statusBusy) return; // une lecture est déjà en cours : on n'empile pas
+  statusBusy = true;
   try {
     const s = await invoke("get_status");
+    $("#status-error").hidden = true;
     serviceState = s.service;
     const [title, sub, btn] = STATE_TEXT[s.service] || STATE_TEXT.unknown;
     $("#hero").dataset.state = s.service;
@@ -63,8 +75,14 @@ async function refreshStatus() {
     b.disabled = s.service === "starting" || s.service === "stopping";
     b.classList.toggle("primary", s.service !== "running");
     $(".hero .mark use").setAttribute("href", s.service === "running" ? "#i-check" : "#i-alert");
-    $("#st-rules").textContent = s.rules.toLocaleString("fr-FR");
-    $("#st-rules-v").textContent = "version " + s.rules_version;
+    if (s.rules == null) {
+      $("#st-rules").textContent = s.engine_error ? "erreur" : "…";
+      $("#st-rules-v").textContent = s.engine_error ? s.engine_error : "chargement des règles";
+      setTimeout(refreshStatus, 1500);
+    } else {
+      $("#st-rules").textContent = s.rules.toLocaleString("fr-FR");
+      $("#st-rules-v").textContent = "version " + s.rules_version;
+    }
     $("#st-threats").textContent = s.threats_total;
     $("#st-q").textContent = s.quarantine_count;
     $("#version").textContent = "version " + s.version;
@@ -75,9 +93,22 @@ async function refreshStatus() {
       ? s.watch_paths.map((p) => `<li>${esc(p)}</li>`).join("")
       : `<li>Dossiers par défaut (Téléchargements, Bureau, Documents, Temp)</li>`;
   } catch (e) {
-    showMsg($("#protect-msg"), "Erreur : " + e, true);
+    // Jamais bloqué sur « Vérification… » : on affiche l'état inconnu et un bouton Réessayer.
+    serviceState = "unknown";
+    const [title, sub, btn] = STATE_TEXT.unknown;
+    $("#hero").dataset.state = "unknown";
+    $("#hero-title").textContent = title;
+    $("#hero-sub").textContent = sub;
+    const b = $("#btn-protect");
+    b.textContent = btn;
+    b.disabled = false;
+    $("#status-error-text").textContent = "Lecture de l'état impossible : " + (e && e.message ? e.message : e);
+    $("#status-error").hidden = false;
+  } finally {
+    statusBusy = false;
   }
 }
+$("#btn-retry").addEventListener("click", refreshStatus);
 $("#btn-protect").addEventListener("click", async () => {
   const enable = serviceState !== "running";
   const b = $("#btn-protect");
@@ -85,7 +116,7 @@ $("#btn-protect").addEventListener("click", async () => {
   b.textContent = enable ? "Activation…" : "Désactivation…";
   showMsg($("#protect-msg"), "Windows va vous demander l'autorisation administrateur.", false);
   try {
-    await invoke("set_protection", { enabled: enable });
+    await invoke("set_protection", { enabled: enable }, 0);
     showMsg($("#protect-msg"), "", false);
   } catch (e) {
     showMsg($("#protect-msg"), String(e), true);
@@ -98,7 +129,7 @@ $("#btn-update").addEventListener("click", async () => {
   b.textContent = "Recherche…";
   showMsg($("#protect-msg"), "Windows va vous demander l'autorisation administrateur.", false);
   try {
-    const out = await invoke("update_rules");
+    const out = await invoke("update_rules", undefined, 0);
     showMsg($("#protect-msg"), out.split("\n").pop() || "Règles à jour.", false);
   } catch (e) {
     showMsg($("#protect-msg"), String(e), true);
@@ -120,8 +151,9 @@ async function runScan(targets) {
   $("#run-count").textContent = "0";
   $("#run-threats").textContent = "0";
   $("#run-current").textContent = targets.join(" · ");
+  setPaused(false);
   try {
-    const r = await invoke("scan", { targets, quarantine: $("#opt-quarantine").checked });
+    const r = await invoke("scan", { targets, quarantine: $("#opt-quarantine").checked }, 0);
     renderResult(r);
   } catch (e) {
     renderResult(null, String(e));
@@ -132,14 +164,29 @@ async function runScan(targets) {
   }
 }
 async function startQuick() {
-  runScan(await invoke("quick_scan_paths"));
+  try {
+    runScan(await invoke("quick_scan_paths"));
+  } catch (e) {
+    renderResult(null, String(e));
+  }
 }
 $("#btn-quick").addEventListener("click", startQuick);
 $("#btn-folder").addEventListener("click", async () => {
   const dir = await T.dialog.open({ directory: true, multiple: false, title: "Dossier à analyser" });
   if (dir) runScan([dir]);
 });
-$("#btn-cancel").addEventListener("click", () => invoke("cancel_scan"));
+let paused = false;
+function setPaused(p) {
+  paused = p;
+  $("#btn-pause").textContent = p ? "Reprendre" : "Pause";
+  $("#run-title").textContent = p ? "Analyse en pause" : "Analyse en cours…";
+  $("#scan-run .run-head").classList.toggle("paused", p);
+}
+$("#btn-pause").addEventListener("click", () => {
+  setPaused(!paused);
+  invoke("pause_scan", { paused }).catch(() => {});
+});
+$("#btn-cancel").addEventListener("click", () => { setPaused(false); invoke("cancel_scan").catch(() => {}); });
 $("#btn-again").addEventListener("click", () => { $("#scan-result").hidden = true; $("#scan-start").hidden = false; });
 T.event.listen("scan-progress", (ev) => {
   $("#run-count").textContent = ev.payload.scanned.toLocaleString("fr-FR");
@@ -209,7 +256,7 @@ $("#q-table").addEventListener("click", async (ev) => {
   b.disabled = true;
   showMsg($("#q-msg"), "Windows va vous demander l'autorisation administrateur.", false);
   try {
-    const out = await invoke("quarantine_action", { id: b.dataset.id, action: b.dataset.act });
+    const out = await invoke("quarantine_action", { id: b.dataset.id, action: b.dataset.act }, 0);
     showMsg($("#q-msg"), out || "Terminé.", false);
   } catch (e) {
     showMsg($("#q-msg"), String(e), true);
@@ -251,9 +298,15 @@ function renderEvent(e) {
     </li>`;
 }
 async function loadJournal() {
-  const items = await invoke("recent_events", { limit: 200 });
-  $("#j-empty").hidden = items.length > 0;
-  $("#j-list").innerHTML = items.map(renderEvent).join("");
+  try {
+    const items = await invoke("recent_events", { limit: 200 });
+    $("#j-empty").hidden = items.length > 0;
+    $("#j-list").innerHTML = items.map(renderEvent).join("");
+  } catch (e) {
+    $("#j-empty").hidden = false;
+    $("#j-list").innerHTML = "";
+    $("#j-empty p").textContent = "Journal illisible : " + (e && e.message ? e.message : e);
+  }
 }
 
 /* Bandeau d'alerte : comportement suspect dans les dernières 24 h. */

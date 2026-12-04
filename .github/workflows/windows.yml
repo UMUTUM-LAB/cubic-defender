@@ -106,15 +106,57 @@ jobs:
           if (-not (Select-String -Path "$data\events.jsonl" -Pattern '"event":"threat"' -Quiet)) { throw "détection absente du journal" }
           Write-Host "Service Windows OK"
 
-      - name: Test de lancement de l'interface
+      - name: Test de lancement de l'interface (jamais figée)
         shell: pwsh
         run: |
-          $p = Start-Process "$PWD\target\release\cubic-defender-ui.exe" -PassThru
-          Start-Sleep 10
-          if ($p.HasExited) { throw "l'interface s'est fermée (code $($p.ExitCode))" }
-          $p.Refresh()
-          Write-Host "Interface lancée, fenêtre : '$($p.MainWindowTitle)'"
-          Stop-Process $p
+          $data = "$env:ProgramData\CubicDefender"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          $log = "$data\events.jsonl"
+          if (Test-Path $log) { Move-Item $log "$log.bak" -Force }
+          # Journal énorme (~60 Mo) : l'interface ne doit pas geler en le lisant.
+          $line = '{"event":"scan_error","path":"C:\\Temp\\x.tmp","error":"fichier verrouillé par un autre processus"}'
+          $sb = [Text.StringBuilder]::new()
+          1..10000 | ForEach-Object { [void]$sb.AppendLine($line) }
+          $chunk = $sb.ToString()
+          $w = [IO.StreamWriter]::new($log)
+          1..60 | ForEach-Object { $w.Write($chunk) }
+          $w.Close()
+          Write-Host "Journal de test : $([math]::Round((Get-Item $log).Length / 1MB)) Mo"
+          $cache = "$env:LOCALAPPDATA\CubicDefender\rules.cache"
+          Remove-Item $cache -ErrorAction SilentlyContinue
+          try {
+            foreach ($run in 1, 2) {
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $p = Start-Process "$PWD\target\release\cubic-defender-ui.exe" -PassThru
+              # La fenêtre doit apparaître vite (les règles se chargent après).
+              while ($sw.Elapsed.TotalSeconds -lt 15) {
+                Start-Sleep -Milliseconds 250
+                $p.Refresh()
+                if ($p.HasExited) { throw "l'interface s'est fermée (code $($p.ExitCode))" }
+                if ($p.MainWindowTitle) { break }
+              }
+              if (-not $p.MainWindowTitle) { throw "fenêtre absente après 15 s (lancement $run)" }
+              Write-Host "Lancement $run : fenêtre '$($p.MainWindowTitle)' en $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s"
+              # La fenêtre doit rester réactive pendant 20 s (rafraîchissements de l'état).
+              for ($i = 0; $i -lt 40; $i++) {
+                Start-Sleep -Milliseconds 500
+                $p.Refresh()
+                if ($p.HasExited) { throw "l'interface s'est fermée" }
+                if (-not $p.Responding) { throw "fenêtre figée (« ne répond pas ») au lancement $run" }
+              }
+              if ($run -eq 1) {
+                for ($i = 0; $i -lt 60 -and -not (Test-Path $cache); $i++) { Start-Sleep 1 }
+                if (-not (Test-Path $cache)) { throw "cache des règles compilées absent" }
+                Write-Host "Cache des règles : $([math]::Round((Get-Item $cache).Length / 1MB, 1)) Mo"
+              }
+              Write-Host "Processeur utilisé par l'interface : $([math]::Round($p.TotalProcessorTime.TotalSeconds, 1)) s"
+              Stop-Process $p
+              Start-Sleep 1
+            }
+          } finally {
+            Remove-Item $log -ErrorAction SilentlyContinue
+            if (Test-Path "$log.bak") { Move-Item "$log.bak" $log -Force }
+          }
           Write-Host "Interface OK"
 
       - name: Faux positifs sur les fichiers de Windows
