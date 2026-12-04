@@ -24,6 +24,14 @@ Codes de sortie : `0` rien trouvé, `1` menace détectée, `2` erreur.
 La quarantaine est dans `%ProgramData%\CubicDefender\Quarantine`
 (il faut lancer la console en administrateur, ou passer `--quarantine-dir`).
 
+## Interface graphique
+
+Lancez `cubic-defender-ui.exe` (les trois `.exe` doivent rester dans le même dossier).
+Elle permet d'activer ou désactiver la protection, de lancer une analyse rapide ou
+d'un dossier, de gérer la quarantaine et de consulter le journal. Les actions
+sensibles (service, restauration) demandent l'autorisation administrateur.
+L'interface utilise WebView2, déjà présent sur Windows 10 et 11.
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :
@@ -70,6 +78,7 @@ cubic-defender scan -v C:\dossier-de-test
 | `crates/cubic-cli` | Exécutable `cubic-defender.exe` (scanner à la demande) |
 | `crates/cubic-monitor` | Surveillance des dossiers en temps réel + configuration |
 | `crates/cubic-service` | Exécutable `cubic-defender-service.exe` (service Windows) |
+| `crates/cubic-ui` | Exécutable `cubic-defender-ui.exe` (interface Tauri, pages dans `ui/`) |
 | `.github/workflows` | Compilation et tests automatiques sous Windows |
 
 ## Compiler

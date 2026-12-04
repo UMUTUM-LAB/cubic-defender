@@ -1,0 +1,29 @@
+[package]
+name = "cubic-ui"
+description = "CUBIC DEFENDER desktop interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "cubic-defender-ui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+cubic-engine = { path = "../cubic-engine" }
+cubic-monitor = { path = "../cubic-monitor" }
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-service.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

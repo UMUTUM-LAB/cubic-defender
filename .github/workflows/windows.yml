@@ -102,11 +102,22 @@ jobs:
           if (-not (Select-String -Path "$data\events.jsonl" -Pattern '"event":"threat"' -Quiet)) { throw "détection absente du journal" }
           Write-Host "Service Windows OK"
 
+      - name: Test de lancement de l'interface
+        shell: pwsh
+        run: |
+          $p = Start-Process "$PWD\target\release\cubic-defender-ui.exe" -PassThru
+          Start-Sleep 10
+          if ($p.HasExited) { throw "l'interface s'est fermée (code $($p.ExitCode))" }
+          $p.Refresh()
+          Write-Host "Interface lancée, fenêtre : '$($p.MainWindowTitle)'"
+          Stop-Process $p
+          Write-Host "Interface OK"
+
       - name: Préparer le paquet
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\cubic-defender.exe, target\release\cubic-defender-service.exe dist\
+          Copy-Item target\release\cubic-defender.exe, target\release\cubic-defender-service.exe, target\release\cubic-defender-ui.exe dist\
           Copy-Item README.md, LICENSE dist\
           Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Out-File dist\SHA256SUMS.txt -Encoding ascii
 
@@ -127,4 +138,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $env:TAG --title "CUBIC DEFENDER $env:TAG" --notes "Build automatique. Exe non signé : à tester dans une VM."
           }
-          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender-service.exe dist\SHA256SUMS.txt --clobber
+          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender-service.exe dist\cubic-defender-ui.exe dist\SHA256SUMS.txt --clobber

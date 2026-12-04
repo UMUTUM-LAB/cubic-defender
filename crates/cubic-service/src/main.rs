@@ -56,6 +56,10 @@ enum Command {
     Stop,
     /// Affiche l'état du service
     Status,
+    /// Installe le service si besoin, puis le démarre (utilisé par l'interface)
+    Enable,
+    /// Arrête le service s'il tourne (utilisé par l'interface)
+    Disable,
     /// Point d'entrée du service (appelé par Windows)
     #[command(hide = true)]
     Service,
@@ -104,6 +108,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Stop => winsvc::stop(),
         #[cfg(windows)]
         Command::Status => winsvc::status(),
+        #[cfg(windows)]
+        Command::Enable => winsvc::enable(),
+        #[cfg(windows)]
+        Command::Disable => winsvc::disable(),
         #[cfg(not(windows))]
         _ => anyhow::bail!("cette commande n'existe que sous Windows"),
     }

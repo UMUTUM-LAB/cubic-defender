@@ -11,6 +11,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 use walkdir::WalkDir;
 
@@ -200,8 +201,16 @@ impl Engine {
 
     /// Analyse un fichier ou un dossier (récursivement, sans suivre les liens
     /// symboliques) et appelle `on_event` pour chaque élément.
-    pub fn scan_path(&self, root: &Path, mut on_event: impl FnMut(ScanEvent)) {
+    pub fn scan_path(&self, root: &Path, on_event: impl FnMut(ScanEvent)) {
+        self.scan_path_cancellable(root, &AtomicBool::new(false), on_event)
+    }
+
+    /// Comme [`Engine::scan_path`], mais s'arrête dès que `cancel` passe à `true`.
+    pub fn scan_path_cancellable(&self, root: &Path, cancel: &AtomicBool, mut on_event: impl FnMut(ScanEvent)) {
         for entry in WalkDir::new(root).follow_links(false) {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             match entry {
                 Ok(e) if e.file_type().is_dir() => {}
                 Ok(e) => on_event(self.scan_file(e.path())),
