@@ -197,6 +197,9 @@ impl Monitor {
                 let mut deferred: std::collections::VecDeque<(Instant, FileOp, PathBuf, Option<cubic_behavior::Probe>)> = Default::default();
                 let delay = if attributor.is_some() { ATTRIBUTION_DELAY } else { Duration::ZERO };
                 let mut last_prune = Instant::now();
+                // Fichiers déjà analysés sains : (taille, date de modification).
+                // Un fichier inchangé n'est pas ré-analysé (évite les rafales sur Temp).
+                let mut clean: HashMap<PathBuf, (u64, std::time::SystemTime)> = HashMap::new();
                 while !stop2.load(Ordering::Relaxed) {
                     match rx.recv_timeout(Duration::from_millis(100)) {
                         Ok(Ok(ev)) => {
@@ -282,8 +285,13 @@ impl Monitor {
                         .collect();
                     for path in ready {
                         let (_, tries) = pending.remove(&path).unwrap();
-                        if !path.is_file() {
+                        let Ok(meta) = std::fs::metadata(&path) else { continue };
+                        if !meta.is_file() {
                             continue; // supprimé entre-temps, ou dossier
+                        }
+                        let stamp = meta.modified().ok().map(|m| (meta.len(), m));
+                        if stamp.is_some() && clean.get(&path) == stamp.as_ref() {
+                            continue;
                         }
                         match engine.scan_file(&path) {
                             ScanEvent::Scanned(r) if r.is_infected() => {
@@ -303,7 +311,14 @@ impl Monitor {
                                     quarantine_error: qerr,
                                 });
                             }
-                            ScanEvent::Scanned(_) | ScanEvent::Skipped { .. } => {}
+                            ScanEvent::Scanned(_) | ScanEvent::Skipped { .. } => {
+                                if let Some(st) = stamp {
+                                    if clean.len() > 50_000 {
+                                        clean.clear();
+                                    }
+                                    clean.insert(path, st);
+                                }
+                            }
                             ScanEvent::Error { path, error } => {
                                 // Souvent : fichier encore ouvert par le programme qui l'écrit.
                                 if tries < 10 {

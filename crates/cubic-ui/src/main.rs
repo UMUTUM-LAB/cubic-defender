@@ -20,16 +20,28 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
+/// État partagé. Le moteur (compilation des règles, plusieurs secondes) est
+/// chargé en arrière-plan : la fenêtre s'affiche tout de suite.
 struct AppState {
-    engine: std::sync::Mutex<Arc<Engine>>,
+    engine: Arc<std::sync::Mutex<Option<Arc<Engine>>>>,
+    engine_error: Arc<std::sync::Mutex<Option<String>>>,
     cancel: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+}
+
+impl AppState {
+    fn engine(&self) -> Option<Arc<Engine>> {
+        self.engine.lock().unwrap().clone()
+    }
 }
 
 #[derive(Serialize)]
 struct Status {
     version: &'static str,
-    rules: usize,
-    rules_version: u64,
+    /// `None` tant que les règles se chargent.
+    rules: Option<usize>,
+    rules_version: Option<u64>,
+    engine_error: Option<String>,
     /// "running", "stopped", "starting", "stopping", "not_installed", "unknown"
     service: String,
     watch_paths: Vec<String>,
@@ -76,13 +88,30 @@ fn read_config() -> Config {
         .unwrap_or_default()
 }
 
-/// Lit les lignes « threat » du journal du service, de la plus récente à la plus ancienne.
+/// Taille maximale lue à la fin du journal (le fichier peut être gros).
+const EVENTS_TAIL: u64 = 2 * 1024 * 1024;
+
+/// Lit les lignes « threat » et « behavior » de la fin du journal du service,
+/// de la plus récente à la plus ancienne. Ne lit jamais plus de 2 Mo.
 fn read_threat_events() -> Vec<serde_json::Value> {
-    let Ok(text) = fs::read_to_string(data_dir().join("events.jsonl")) else {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(data_dir().join("events.jsonl")) else {
         return Vec::new();
     };
-    let mut v: Vec<serde_json::Value> = text
-        .lines()
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(EVENTS_TAIL);
+    if f.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.take(EVENTS_TAIL).read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines = text.lines();
+    if start > 0 {
+        lines.next(); // première ligne probablement coupée
+    }
+    let mut v: Vec<serde_json::Value> = lines
+        .filter(|l| l.contains("\"threat\"") || l.contains("\"behavior\""))
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .filter(|e| matches!(e.get("event").and_then(|x| x.as_str()), Some("threat" | "behavior")))
         .collect();
@@ -90,41 +119,55 @@ fn read_threat_events() -> Vec<serde_json::Value> {
     v
 }
 
-#[tauri::command]
-fn get_status(state: State<'_, AppState>) -> Status {
-    let cfg = read_config();
-    let quarantine_count = Quarantine::open(quarantine_dir())
-        .and_then(|q| q.list())
-        .map(|l| l.len())
-        .unwrap_or(0);
-    Status {
-        version: env!("CARGO_PKG_VERSION"),
-        rules: state.engine.lock().unwrap().rule_count(),
-        rules_version: state.engine.lock().unwrap().rules_version(),
-        service: elevate::service_state(),
-        watch_paths: cfg.watch_paths.iter().map(|p| p.display().to_string()).collect(),
-        auto_quarantine: cfg.auto_quarantine,
-        quarantine_count,
-        threats_total: read_threat_events().len(),
-    }
+/// Exécute `f` hors du fil principal : la fenêtre ne gèle jamais.
+async fn background<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn recent_events(limit: usize) -> Vec<serde_json::Value> {
-    read_threat_events().into_iter().take(limit).collect()
+async fn get_status(state: State<'_, AppState>) -> Result<Status, String> {
+    let engine = state.engine();
+    let engine_error = state.engine_error.lock().unwrap().clone();
+    background(move || {
+        let cfg = read_config();
+        let quarantine_count = Quarantine::open(quarantine_dir())
+            .and_then(|q| q.list())
+            .map(|l| l.len())
+            .unwrap_or(0);
+        Status {
+            version: env!("CARGO_PKG_VERSION"),
+            rules: engine.as_ref().map(|e| e.rule_count()),
+            rules_version: engine.as_ref().map(|e| e.rules_version()),
+            engine_error,
+            service: elevate::service_state(),
+            watch_paths: cfg.watch_paths.iter().map(|p| p.display().to_string()).collect(),
+            auto_quarantine: cfg.auto_quarantine,
+            quarantine_count,
+            threats_total: read_threat_events().len(),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recent_events(limit: usize) -> Result<Vec<serde_json::Value>, String> {
+    background(move || read_threat_events().into_iter().take(limit).collect()).await
 }
 
 /// Dossiers de l'analyse rapide : Téléchargements, Bureau, Documents de l'utilisateur.
 #[tauri::command]
-fn quick_scan_paths() -> Vec<String> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    let Some(home) = home.map(PathBuf::from) else { return Vec::new() };
-    ["Downloads", "Desktop", "Documents"]
-        .iter()
-        .map(|s| home.join(s))
-        .filter(|p| p.is_dir())
-        .map(|p| p.display().to_string())
-        .collect()
+async fn quick_scan_paths() -> Result<Vec<String>, String> {
+    background(|| {
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+        let Some(home) = home.map(PathBuf::from) else { return Vec::new() };
+        ["Downloads", "Desktop", "Documents"]
+            .iter()
+            .map(|s| home.join(s))
+            .filter(|p| p.is_dir())
+            .map(|p| p.display().to_string())
+            .collect()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -137,9 +180,13 @@ async fn scan(
     if targets.is_empty() {
         return Err("Aucun dossier à analyser.".into());
     }
-    let engine = state.engine.lock().unwrap().clone();
+    let Some(engine) = state.engine() else {
+        return Err("Les règles sont encore en cours de chargement, réessayez dans quelques secondes.".into());
+    };
     let cancel = state.cancel.clone();
+    let paused = state.paused.clone();
     cancel.store(false, Ordering::Relaxed);
+    paused.store(false, Ordering::Relaxed);
 
     tauri::async_runtime::spawn_blocking(move || {
         let vault = if quarantine { Quarantine::open(quarantine_dir()).ok() } else { None };
@@ -148,6 +195,10 @@ async fn scan(
         let mut sum = ScanSummary { scanned: 0, skipped: 0, errors: 0, seconds: 0.0, cancelled: false, threats: vec![] };
         for t in &targets {
             engine.scan_path_cancellable(std::path::Path::new(t), &cancel, |ev| {
+                // Pause : on attend ici (sans consommer de CPU) jusqu'à la reprise ou l'arrêt.
+                while paused.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
                 let current = match ev {
                     ScanEvent::Scanned(r) => {
                         sum.scanned += 1;
@@ -196,13 +247,23 @@ async fn scan(
 #[tauri::command]
 fn cancel_scan(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::Relaxed);
+    state.paused.store(false, Ordering::Relaxed);
+}
+
+/// Met l'analyse manuelle en pause (`true`) ou la reprend (`false`).
+#[tauri::command]
+fn pause_scan(state: State<'_, AppState>, paused: bool) {
+    state.paused.store(paused, Ordering::Relaxed);
 }
 
 #[tauri::command]
-fn list_quarantine() -> Result<Vec<QuarantineEntry>, String> {
-    let mut l = Quarantine::open(quarantine_dir()).and_then(|q| q.list()).map_err(|e| e.to_string())?;
-    l.reverse(); // plus récent d'abord
-    Ok(l)
+async fn list_quarantine() -> Result<Vec<QuarantineEntry>, String> {
+    background(|| {
+        let mut l = Quarantine::open(quarantine_dir()).and_then(|q| q.list()).map_err(|e| e.to_string())?;
+        l.reverse(); // plus récent d'abord
+        Ok(l)
+    })
+    .await?
 }
 
 /// `action` : "restore" ou "delete". Passe par `cubic-defender.exe` en administrateur.
@@ -231,27 +292,64 @@ async fn update_rules(state: State<'_, AppState>) -> Result<String, String> {
     let out = tauri::async_runtime::spawn_blocking(|| elevate::run_tool("cubic-defender.exe", &["update"]))
         .await
         .map_err(|e| e.to_string())??;
-    if let Ok(e) = load_engine() {
-        *state.engine.lock().unwrap() = Arc::new(e);
+    if let Ok(Ok(e)) = background(load_engine).await {
+        *state.engine.lock().unwrap() = Some(Arc::new(e));
     }
     Ok(out)
 }
 
-fn load_engine() -> Result<Engine, cubic_engine::EngineError> {
-    Engine::load(&data_dir(), None).or_else(|_| Engine::new())
+/// Règles compilées mises en cache pour l'utilisateur (%LOCALAPPDATA%) :
+/// seul le premier lancement après une mise à jour des règles les compile.
+fn rules_cache() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("CubicDefender")
+        .join("rules.cache")
 }
 
+fn load_engine() -> Result<Engine, cubic_engine::EngineError> {
+    lower_thread_priority();
+    Engine::load_cached(&data_dir(), &rules_cache()).or_else(|_| Engine::new())
+}
+
+/// La compilation éventuelle des règles ne doit pas monopoliser le processeur.
+#[cfg(windows)]
+fn lower_thread_priority() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+#[cfg(not(windows))]
+fn lower_thread_priority() {}
+
 fn main() {
-    let engine = load_engine().expect("règles intégrées invalides");
+    let state = AppState {
+        engine: Default::default(),
+        engine_error: Default::default(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        paused: Arc::new(AtomicBool::new(false)),
+    };
+    // Compilation des règles en arrière-plan, à priorité réduite.
+    {
+        let (slot, err) = (state.engine.clone(), state.engine_error.clone());
+        std::thread::spawn(move || match load_engine() {
+            Ok(e) => *slot.lock().unwrap() = Some(Arc::new(e)),
+            Err(e) => *err.lock().unwrap() = Some(e.to_string()),
+        });
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { engine: std::sync::Mutex::new(Arc::new(engine)), cancel: Arc::new(AtomicBool::new(false)) })
+        .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_status,
             recent_events,
             quick_scan_paths,
             scan,
             cancel_scan,
+            pause_scan,
             list_quarantine,
             quarantine_action,
             set_protection,

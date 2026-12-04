@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-behavior"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "tempfile",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-monitor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cubic-behavior",
  "cubic-engine",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-service"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1071,11 +1071,11 @@ dependencies = [
 
 [[package]]
 name = "cubic-testtools"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "cubic-ui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cubic-engine",
  "cubic-monitor",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-update"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cubic-engine",
  "ed25519-dalek",
