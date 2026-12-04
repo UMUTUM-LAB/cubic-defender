@@ -1,21 +1,17 @@
 :root {
-  /* Palette inspirée des tissus d'Afrique de l'Ouest : terre, ocre, or, vert, terre cuite */
-  --bg: #1a120d;
-  --panel: #241912;
-  --panel-2: #2e2018;
-  --line: #45311f;
-  --text: #f6ead6;
-  --muted: #bda68a;
-  --accent: #e3a92b;      /* or / ocre */
-  --accent-ink: #2a1a05;
-  --ok: #4caf6e;          /* vert profond */
-  --warn: #e3a92b;
-  --bad: #d4593c;         /* terre cuite */
-  --kente: repeating-linear-gradient(90deg,
-      #e3a92b 0 14px, #1a120d 14px 18px, #2f7d4a 18px 30px, #1a120d 30px 34px,
-      #c4452d 34px 44px, #1a120d 44px 48px, #e3a92b 48px 52px, #1a120d 52px 56px);
-  /* motif bogolan discret : petits losanges */
-  --bogolan: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M14 4l6 10-6 10-6-10z' fill='none' stroke='%23e3a92b' stroke-opacity='.07' stroke-width='1.5'/%3E%3Ccircle cx='0' cy='0' r='2' fill='%23e3a92b' fill-opacity='.06'/%3E%3Ccircle cx='28' cy='28' r='2' fill='%23e3a92b' fill-opacity='.06'/%3E%3C/svg%3E");
+  /* Thème « Cobalt » : bleu nuit, accent bleu électrique */
+  --bg: #0a0f1e;
+  --panel: #10172b;
+  --panel-2: #151f39;
+  --line: #22305a;
+  --text: #e8eeff;
+  --muted: #8f9bbf;
+  --accent: #4f7cff;
+  --accent-ink: #ffffff;
+  --accent-2: #38bdf8;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f87171;
   --radius: 12px;
   color-scheme: dark;
 }
@@ -24,19 +20,16 @@ html, body { height: 100%; margin: 0; }
 body {
   display: flex; background: var(--bg); color: var(--text);
   font: 14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
-  background-image: var(--bogolan);
   user-select: none; overflow: hidden;
 }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* barre latérale */
-.sidebar { position: relative; width: 220px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 28px 12px 20px; }
-.sidebar::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 8px; background: var(--kente); }
-.sidebar::after { content: ""; position: absolute; bottom: 0; left: 0; right: 0; height: 4px; background: var(--kente); opacity: .7; }
+.sidebar { position: relative; width: 220px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 20px 12px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 24px; }
 .brand img { border-radius: 8px; }
 .brand strong { display: block; letter-spacing: .14em; font-size: 15px; }
-.brand span { display: block; letter-spacing: .26em; font-size: 10px; color: var(--accent); }
+.brand span { display: block; letter-spacing: .26em; font-size: 10px; color: var(--accent-2); }
 nav { display: flex; flex-direction: column; gap: 4px; }
 .nav { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
 .nav:hover { background: var(--panel-2); color: var(--text); }
@@ -67,8 +60,7 @@ h2 { font-size: 15px; margin-bottom: 4px; }
 .btn.small { padding: 5px 10px; font-size: 12px; }
 
 /* bandeau d'état */
-.hero { position: relative; overflow: hidden; display: flex; align-items: center; gap: 20px; padding: 28px 24px 24px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--bogolan), linear-gradient(120deg, var(--panel-2), var(--panel)); }
-.hero::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 6px; background: var(--kente); }
+.hero { position: relative; overflow: hidden; display: flex; align-items: center; gap: 20px; padding: 24px; border-radius: var(--radius); border: 1px solid var(--line); background: radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 55%), linear-gradient(120deg, var(--panel-2), var(--panel)); }
 .hero-icon { position: relative; width: 64px; height: 64px; flex: none; color: var(--muted); }
 .hero-icon svg { position: absolute; inset: 0; width: 64px; height: 64px; }
 .hero-icon .shield { fill: currentColor; fill-opacity: .15; stroke-width: 1.5; }
@@ -82,12 +74,12 @@ h2 { font-size: 15px; margin-bottom: 4px; }
 .hero[data-state="stopped"] .hero-icon, .hero[data-state="not_installed"] .hero-icon { color: var(--warn); }
 
 .msg { margin: 12px 0 0; padding: 10px 14px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); }
-.msg.error { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); color: #f7c4b5; }
+.msg.error { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); color: #fecaca; }
 
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 14px 18px; }
-.stat:nth-child(2) { border-left-color: var(--bad); }
-.stat:nth-child(3) { border-left-color: var(--ok); }
+.stat:nth-child(2) { border-left-color: var(--accent-2); }
+.stat:nth-child(3) { border-left-color: var(--muted); }
 .stat .k { display: block; color: var(--muted); font-size: 12px; }
 .stat .v { display: block; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -123,8 +115,8 @@ h2 { font-size: 15px; margin-bottom: 4px; }
 .table td.path { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
 .table td.actions { white-space: nowrap; text-align: right; }
 .table td.actions .btn + .btn { margin-left: 6px; }
-.tag { display: inline-block; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--bad) 22%, transparent); color: #f7c4b5; font-size: 12px; font-weight: 600; }
-.tag.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: #b9e6c6; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--bad) 22%, transparent); color: #fecaca; font-size: 12px; font-weight: 600; }
+.tag.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: #a7f3d0; }
 
 .empty { text-align: center; padding: 50px 0; color: var(--muted); }
 .empty svg { width: 40px; height: 40px; stroke-width: 1.5; }
