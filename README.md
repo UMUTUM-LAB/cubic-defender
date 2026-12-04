@@ -7,6 +7,22 @@ Antivirus open source pour Windows, écrit en Rust. Licence Apache 2.0.
 > temps réel (analyse des nouveaux fichiers, sans pilote noyau pour l'instant).
 > Les exécutables ne sont pas signés : testez-les dans une machine virtuelle.
 
+## Installation
+
+Téléchargez `CubicDefender-Setup-x.y.z.exe` depuis la page des releases et lancez-le.
+Il installe le logiciel dans `Program Files`, ajoute un raccourci au menu Démarrer
+et active la protection en temps réel. La désinstallation (Paramètres > Applications)
+retire aussi le service.
+
+## Règles de détection et mises à jour
+
+- Règles de base intégrées : EICAR + 1 240 règles
+  [ReversingLabs](https://github.com/reversinglabs/reversinglabs-yara-rules) (licence MIT).
+- Le service cherche de nouvelles règles toutes les 6 heures. Les paquets sont
+  **signés (Ed25519)** : un paquet modifié ou non signé est refusé.
+- Mise à jour manuelle : `cubic-defender update` (administrateur) ou le lien
+  « Mettre à jour » dans l'interface. `cubic-defender info` affiche la version des règles.
+
 ## Utilisation
 
 ```

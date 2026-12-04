@@ -117,43 +117,106 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
-/// Démarre la surveillance selon la configuration. `echo` : affiche aussi
-/// les événements dans la console.
-pub fn start_protection(cfg: &Config, echo: bool) -> Result<Monitor> {
+type Sink = Arc<dyn Fn(MonitorEvent) + Send + Sync>;
+
+/// Protection en cours : la surveillance + le thread de mise à jour des règles.
+pub struct Protection {
+    monitor: Arc<Mutex<Option<Monitor>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    updater: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Protection {
+    pub fn stop(mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(u) = self.updater.take() {
+            u.thread().unpark();
+            let _ = u.join();
+        }
+        if let Some(m) = self.monitor.lock().unwrap().take() {
+            m.stop();
+        }
+    }
+}
+
+fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
     let data = data_dir();
-    std::fs::create_dir_all(&data).with_context(|| format!("création de {}", data.display()))?;
-    let mut engine = Engine::with_extra_rules(cfg.extra_rules_dir.as_deref())?;
+    let mut engine = Engine::load(&data, cfg.extra_rules_dir.as_deref())?;
     engine.set_max_file_size(cfg.max_file_size_mb.saturating_mul(1024 * 1024));
     let quarantine = if cfg.auto_quarantine {
         Some(Quarantine::open(data.join("Quarantine"))?)
     } else {
         None
     };
-
-    let log_path = data.join("events.jsonl");
-    let log = Arc::new(Mutex::new(
-        OpenOptions::new().create(true).append(true).open(&log_path)
-            .with_context(|| format!("ouverture de {}", log_path.display()))?,
-    ));
-
-    let monitor = Monitor::start(
+    Ok(Monitor::start(
         Arc::new(engine),
         MonitorOptions {
             paths: cfg.watch_paths.clone(),
             settle: Duration::from_millis(cfg.settle_ms),
             quarantine,
         },
-        move |ev: MonitorEvent| {
-            let line = serde_json::to_string(&ev).unwrap_or_default();
-            if let Ok(mut f) = log.lock() {
-                let _ = writeln!(f, "{line}");
+        move |ev| sink(ev),
+    )?)
+}
+
+/// Démarre la surveillance selon la configuration, et la recherche périodique
+/// de nouvelles règles. `echo` : affiche aussi les événements dans la console.
+pub fn start_protection(cfg: &Config, echo: bool) -> Result<Protection> {
+    let data = data_dir();
+    std::fs::create_dir_all(&data).with_context(|| format!("création de {}", data.display()))?;
+    let log_path = data.join("events.jsonl");
+    let log = Arc::new(Mutex::new(
+        OpenOptions::new().create(true).append(true).open(&log_path)
+            .with_context(|| format!("ouverture de {}", log_path.display()))?,
+    ));
+    let sink: Sink = Arc::new(move |ev: MonitorEvent| {
+        let line = serde_json::to_string(&ev).unwrap_or_default();
+        if let Ok(mut f) = log.lock() {
+            let _ = writeln!(f, "{line}");
+        }
+        if echo {
+            print_event(&ev);
+        }
+    });
+
+    let monitor = Arc::new(Mutex::new(Some(build_monitor(cfg, sink.clone())?)));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let updater = if cfg.update_interval_hours > 0 {
+        let (cfg, monitor, stop, sink) = (cfg.clone(), monitor.clone(), stop.clone(), sink.clone());
+        Some(std::thread::spawn(move || {
+            let url = cfg.update_url.clone().filter(|u| !u.is_empty())
+                .unwrap_or_else(|| cubic_update::DEFAULT_UPDATE_URL.to_string());
+            let mut wait = Duration::from_secs(60); // première vérification 1 min après le démarrage
+            loop {
+                std::thread::park_timeout(wait);
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                wait = Duration::from_secs(cfg.update_interval_hours * 3600);
+                match cubic_update::check_and_install(&url, &data_dir()) {
+                    Ok(cubic_update::Outcome::Installed { from, to }) => {
+                        sink(MonitorEvent::RulesUpdated { time: cubic_monitor::now_secs(), from, to });
+                        // Redémarre la surveillance avec les nouvelles règles.
+                        let mut guard = monitor.lock().unwrap();
+                        match build_monitor(&cfg, sink.clone()) {
+                            Ok(new) => {
+                                if let Some(old) = guard.replace(new) {
+                                    old.stop();
+                                }
+                            }
+                            Err(e) => sink(MonitorEvent::UpdateFailed { time: cubic_monitor::now_secs(), error: e.to_string() }),
+                        }
+                    }
+                    Ok(cubic_update::Outcome::UpToDate { .. }) => {}
+                    Err(e) => sink(MonitorEvent::UpdateFailed { time: cubic_monitor::now_secs(), error: e }),
+                }
             }
-            if echo {
-                print_event(&ev);
-            }
-        },
-    )?;
-    Ok(monitor)
+        }))
+    } else {
+        None
+    };
+    Ok(Protection { monitor, stop, updater })
 }
 
 fn print_event(ev: &MonitorEvent) {
@@ -175,6 +238,8 @@ fn print_event(ev: &MonitorEvent) {
             }
         }
         MonitorEvent::ScanError { path, error } => eprintln!("ERREUR   {} : {error}", path.display()),
+        MonitorEvent::RulesUpdated { from, to, .. } => println!("Règles mises à jour : {from} -> {to}"),
+        MonitorEvent::UpdateFailed { error, .. } => eprintln!("Mise à jour des règles impossible : {error}"),
         MonitorEvent::Stopped => println!("Protection arrêtée."),
     }
 }

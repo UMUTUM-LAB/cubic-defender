@@ -117,12 +117,72 @@ jobs:
           Stop-Process $p
           Write-Host "Interface OK"
 
+      - name: Faux positifs sur les fichiers de Windows
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem C:\Windows\System32\*.exe, C:\Windows\System32\*.dll -File | Select-Object -ExpandProperty FullName
+          Write-Host "$($files.Count) fichiers système analysés"
+          & target\release\cubic-defender.exe scan @files
+          if ($LASTEXITCODE -eq 1) { throw "faux positif sur un fichier de Windows" }
+          Write-Host "Aucun faux positif"
+
+      - name: Mise à jour des règles (refus d'un paquet non signé)
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\fakeupd"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          '{"format":1,"version":9999999999,"files":[]}' | Set-Content "$d\rules-bundle.json" -NoNewline
+          ("00" * 64) | Set-Content "$d\rules-bundle.json.sig" -NoNewline
+          $srv = Start-Process python -ArgumentList "-m","http.server","8765","--directory",$d -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          $out = & target\release\cubic-defender.exe update --url "http://127.0.0.1:8765/" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Stop-Process $srv
+          Write-Host $out
+          if ($code -eq 0 -or $out -notmatch "signature invalide") { throw "paquet non signé accepté ou mauvaise erreur" }
+          & target\release\cubic-defender.exe info
+          Write-Host "Paquet non signé refusé : OK"
+
+      - name: Installateur (compilation)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & $iscc "/DAppVersion=$ver" "/DSrcDir=$PWD\target\release" installer\cubic-defender.iss
+          if ($LASTEXITCODE) { throw "ISCC" }
+          Get-ChildItem dist
+
+      - name: Installateur (installation silencieuse, EICAR, désinstallation)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\CubicDefender-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:RUNNER_TEMP\setup.log" -Wait
+          $app = "${env:ProgramFiles}\CUBIC DEFENDER"
+          if (-not (Test-Path "$app\cubic-defender-ui.exe")) { Get-Content "$env:RUNNER_TEMP\setup.log"; throw "fichiers non installés" }
+          $s = Get-Service CubicDefender
+          Write-Host "Service : $($s.Status)"
+          if ($s.Status -ne "Running") { throw "service non démarré après installation" }
+          $w = "$env:RUNNER_TEMP\eicar\service"
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          Start-Sleep 3
+          [IO.File]::WriteAllText("$w\eicar2.com", $eicar)
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; if (-not (Test-Path "$w\eicar2.com")) { $ok = $true; break } }
+          if (-not $ok) { throw "EICAR non intercepté après installation" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          for ($i = 0; $i -lt 60 -and (Get-Service CubicDefender -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if (Get-Service CubicDefender -ErrorAction SilentlyContinue) { throw "service encore présent après désinstallation" }
+          Write-Host "Installateur OK"
+
       - name: Préparer le paquet
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\cubic-defender.exe, target\release\cubic-defender-service.exe, target\release\cubic-defender-ui.exe dist\
           Copy-Item README.md, LICENSE dist\
+          New-Item -ItemType Directory -Force dist\licences | Out-Null
+          Copy-Item rules\third_party\reversinglabs\LICENSE dist\licences\ReversingLabs-YARA-rules-MIT.txt
           Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Out-File dist\SHA256SUMS.txt -Encoding ascii
 
       - uses: actions/upload-artifact@v4
@@ -137,9 +197,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
-          Compress-Archive -Path dist\* -DestinationPath cubic-defender-windows-x64.zip
+          Compress-Archive -Path dist\*.exe, dist\README.md, dist\LICENSE, dist\licences -DestinationPath cubic-defender-windows-x64.zip
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release create $env:TAG --title "CUBIC DEFENDER $env:TAG" --notes "Build automatique. Exe non signé : à tester dans une VM."
           }
-          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender-service.exe dist\cubic-defender-ui.exe dist\SHA256SUMS.txt --clobber
+          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender-service.exe dist\cubic-defender-ui.exe (Get-ChildItem dist\CubicDefender-Setup-*.exe).FullName dist\SHA256SUMS.txt --clobber

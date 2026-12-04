@@ -45,6 +45,14 @@ enum Command {
         #[arg(short, long)]
         verbose: bool,
     },
+    /// Télécharge et installe les dernières règles signées (administrateur)
+    Update {
+        /// Adresse de mise à jour (par défaut : celle de config.json, sinon l'officielle)
+        #[arg(long)]
+        url: Option<String>,
+    },
+    /// Affiche la version du logiciel et des règles
+    Info,
     /// Gère la quarantaine
     Quarantine {
         #[command(subcommand)]
@@ -92,7 +100,7 @@ fn run() -> Result<ExitCode> {
 
     match cli.command {
         Command::Scan { paths, rules, quarantine, max_size_mb, json, verbose } => {
-            let mut engine = Engine::with_extra_rules(rules.as_deref())?;
+            let mut engine = Engine::load(&cubic_engine::data_dir(), rules.as_deref())?;
             engine.set_max_file_size(max_size_mb.saturating_mul(1024 * 1024));
             let vault = if quarantine {
                 Some(Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?)
@@ -100,7 +108,12 @@ fn run() -> Result<ExitCode> {
                 None
             };
             if !json {
-                println!("CUBIC DEFENDER {} - {} règle(s) chargée(s)", env!("CARGO_PKG_VERSION"), engine.rule_count());
+                println!(
+                    "CUBIC DEFENDER {} - {} règle(s) chargée(s), version des règles {}",
+                    env!("CARGO_PKG_VERSION"),
+                    engine.rule_count(),
+                    engine.rules_version()
+                );
             }
 
             let start = Instant::now();
@@ -185,6 +198,25 @@ fn run() -> Result<ExitCode> {
             })
         }
 
+        Command::Update { url } => {
+            let data = cubic_engine::data_dir();
+            let url = url.or_else(|| config_update_url(&data)).unwrap_or_else(|| cubic_update::DEFAULT_UPDATE_URL.to_string());
+            println!("Recherche de mises à jour sur {url}");
+            let outcome = cubic_update::check_and_install(&url, &data).map_err(anyhow::Error::msg)?;
+            println!("{outcome}");
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Command::Info => {
+            let data = cubic_engine::data_dir();
+            let engine = Engine::load(&data, None)?;
+            println!("CUBIC DEFENDER {}", env!("CARGO_PKG_VERSION"));
+            println!("Règles : version {} ({} règles)", engine.rules_version(), engine.rule_count());
+            println!("Règles intégrées : version {}", cubic_engine::bundle::RuleBundle::embedded().version);
+            println!("Données : {}", data.display());
+            Ok(ExitCode::SUCCESS)
+        }
+
         Command::Quarantine { action } => {
             let vault = Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?;
             match action {
@@ -209,4 +241,10 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Lit `update_url` dans `config.json` sans dépendre du service.
+fn config_update_url(data: &std::path::Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("config.json")).ok()?).ok()?;
+    v.get("update_url")?.as_str().filter(|s| !s.is_empty()).map(str::to_string)
 }

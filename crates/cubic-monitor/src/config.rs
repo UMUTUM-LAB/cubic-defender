@@ -19,6 +19,10 @@ pub struct Config {
     pub max_file_size_mb: u64,
     /// Dossier de règles YARA supplémentaires.
     pub extra_rules_dir: Option<PathBuf>,
+    /// Adresse des mises à jour de règles (vide = adresse officielle).
+    pub update_url: Option<String>,
+    /// Intervalle entre deux recherches de mises à jour (heures, 0 = jamais).
+    pub update_interval_hours: u64,
 }
 
 impl Default for Config {
@@ -29,17 +33,13 @@ impl Default for Config {
             settle_ms: 500,
             max_file_size_mb: 100,
             extra_rules_dir: None,
+            update_url: None,
+            update_interval_hours: 6,
         }
     }
 }
 
-/// Dossier de données : `%ProgramData%\CubicDefender` (ou `./cubic-data` hors Windows).
-pub fn data_dir() -> PathBuf {
-    match std::env::var_os("ProgramData") {
-        Some(p) => PathBuf::from(p).join("CubicDefender"),
-        None => PathBuf::from("cubic-data"),
-    }
-}
+pub use cubic_engine::data_dir;
 
 /// Par défaut : Téléchargements, Bureau, Documents et Temp de chaque
 /// utilisateur, plus le Temp de Windows. Seuls les dossiers existants sont gardés.

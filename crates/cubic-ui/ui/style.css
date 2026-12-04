@@ -151,3 +151,6 @@ h2 { font-size: 15px; margin-bottom: 4px; }
 
 @media (max-width: 900px) { .grid2, .choices { grid-template-columns: 1fr; } }
 .table td.date { white-space: nowrap; }
+.stat .sub { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.link { background: none; border: 0; padding: 0; color: var(--accent-2); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link:disabled { color: var(--muted); text-decoration: none; cursor: default; }

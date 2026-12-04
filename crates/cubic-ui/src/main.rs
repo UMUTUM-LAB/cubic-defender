@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
 struct AppState {
-    engine: Arc<Engine>,
+    engine: std::sync::Mutex<Arc<Engine>>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -29,6 +29,7 @@ struct AppState {
 struct Status {
     version: &'static str,
     rules: usize,
+    rules_version: u64,
     /// "running", "stopped", "starting", "stopping", "not_installed", "unknown"
     service: String,
     watch_paths: Vec<String>,
@@ -98,7 +99,8 @@ fn get_status(state: State<'_, AppState>) -> Status {
         .unwrap_or(0);
     Status {
         version: env!("CARGO_PKG_VERSION"),
-        rules: state.engine.rule_count(),
+        rules: state.engine.lock().unwrap().rule_count(),
+        rules_version: state.engine.lock().unwrap().rules_version(),
         service: elevate::service_state(),
         watch_paths: cfg.watch_paths.iter().map(|p| p.display().to_string()).collect(),
         auto_quarantine: cfg.auto_quarantine,
@@ -135,7 +137,7 @@ async fn scan(
     if targets.is_empty() {
         return Err("Aucun dossier à analyser.".into());
     }
-    let engine = state.engine.clone();
+    let engine = state.engine.lock().unwrap().clone();
     let cancel = state.cancel.clone();
     cancel.store(false, Ordering::Relaxed);
 
@@ -223,11 +225,27 @@ async fn set_protection(enabled: bool) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Télécharge les nouvelles règles (en administrateur), puis les recharge.
+#[tauri::command]
+async fn update_rules(state: State<'_, AppState>) -> Result<String, String> {
+    let out = tauri::async_runtime::spawn_blocking(|| elevate::run_tool("cubic-defender.exe", &["update"]))
+        .await
+        .map_err(|e| e.to_string())??;
+    if let Ok(e) = load_engine() {
+        *state.engine.lock().unwrap() = Arc::new(e);
+    }
+    Ok(out)
+}
+
+fn load_engine() -> Result<Engine, cubic_engine::EngineError> {
+    Engine::load(&data_dir(), None).or_else(|_| Engine::new())
+}
+
 fn main() {
-    let engine = Engine::new().expect("règles intégrées invalides");
+    let engine = load_engine().expect("règles intégrées invalides");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { engine: Arc::new(engine), cancel: Arc::new(AtomicBool::new(false)) })
+        .manage(AppState { engine: std::sync::Mutex::new(Arc::new(engine)), cancel: Arc::new(AtomicBool::new(false)) })
         .invoke_handler(tauri::generate_handler![
             get_status,
             recent_events,
@@ -236,7 +254,8 @@ fn main() {
             cancel_scan,
             list_quarantine,
             quarantine_action,
-            set_protection
+            set_protection,
+            update_rules
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer l'interface");
