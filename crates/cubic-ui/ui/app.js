@@ -25,6 +25,19 @@ function showMsg(el, text, isError) {
   el.hidden = !text;
 }
 
+/* ---------- thème (mémorisé dans le navigateur intégré) ---------- */
+function applyTheme(name) {
+  if (!["cobalt", "violet", "clair"].includes(name)) name = "cobalt";
+  if (name === "cobalt") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.dataset.theme = name;
+  document.querySelectorAll(".swatch").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.theme === name)));
+  try { localStorage.setItem("theme", name); } catch (_) {}
+}
+let savedTheme = "cobalt";
+try { savedTheme = localStorage.getItem("theme") || "cobalt"; } catch (_) {}
+applyTheme(savedTheme);
+document.querySelectorAll(".swatch").forEach((b) => b.addEventListener("click", () => applyTheme(b.dataset.theme)));
+
 /* ---------- navigation ---------- */
 function show(view) {
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
