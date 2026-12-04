@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
@@ -32,13 +36,13 @@ jobs:
           try { Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP\eicar", "$env:RUNNER_TEMP", "$env:TEMP" } catch { Write-Host "Defender indisponible : $_" }
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Tests
-        run: cargo test --release
+        run: cargo test --workspace
 
       - name: Build release
-        run: cargo build --release
+        run: cargo build --release --workspace
 
       - name: Test de bout en bout avec un vrai fichier EICAR
         shell: pwsh
