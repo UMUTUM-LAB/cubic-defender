@@ -6,6 +6,8 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -69,11 +71,16 @@ jobs:
           name: cubic-defender-windows-x64
           path: dist/
 
-      - name: Publier la release (sur tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publier l'exe dans la release (tag v* ou release publiée)
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           Compress-Archive -Path dist\* -DestinationPath cubic-defender-windows-x64.zip
-          gh release create "${{ github.ref_name }}" cubic-defender-windows-x64.zip dist\cubic-defender.exe --title "CUBIC DEFENDER ${{ github.ref_name }}" --notes "Build automatique. Exe non signé : à tester dans une VM."
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --title "CUBIC DEFENDER $env:TAG" --notes "Build automatique. Exe non signé : à tester dans une VM."
+          }
+          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender.exe.sha256 --clobber
