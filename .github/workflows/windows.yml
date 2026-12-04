@@ -1,0 +1,79 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Exclure le dossier de test de Windows Defender
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\eicar" | Out-Null
+          try { Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP\eicar", "$env:RUNNER_TEMP", "$env:TEMP" } catch { Write-Host "Defender indisponible : $_" }
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --release
+
+      - name: Build release
+        run: cargo build --release -p cubic-cli
+
+      - name: Test de bout en bout avec un vrai fichier EICAR
+        shell: pwsh
+        run: |
+          $exe = "target\release\cubic-defender.exe"
+          $dir = "$env:RUNNER_TEMP\eicar"
+          # La chaîne est assemblée à l'exécution pour ne pas apparaître en clair dans le dépôt.
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          [IO.File]::WriteAllText("$dir\eicar.com", $eicar)
+          Set-Content -Path "$dir\sain.txt" -Value "bonjour"
+          & $exe --version
+          & $exe --quarantine-dir "$dir\q" scan --quarantine -v $dir
+          if ($LASTEXITCODE -ne 1) { throw "EICAR non détecté (code $LASTEXITCODE)" }
+          if (Test-Path "$dir\eicar.com") { throw "EICAR non mis en quarantaine" }
+          & $exe --quarantine-dir "$dir\q" quarantine list
+          & $exe scan "$dir\sain.txt"
+          if ($LASTEXITCODE -ne 0) { throw "faux positif sur un fichier sain" }
+          Write-Host "Test EICAR OK"
+
+      - name: Préparer le paquet
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\cubic-defender.exe dist\
+          Copy-Item README.md, LICENSE dist\
+          (Get-FileHash dist\cubic-defender.exe -Algorithm SHA256).Hash | Out-File dist\cubic-defender.exe.sha256 -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cubic-defender-windows-x64
+          path: dist/
+
+      - name: Publier la release (sur tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path dist\* -DestinationPath cubic-defender-windows-x64.zip
+          gh release create "${{ github.ref_name }}" cubic-defender-windows-x64.zip dist\cubic-defender.exe --title "CUBIC DEFENDER ${{ github.ref_name }}" --notes "Build automatique. Exe non signé : à tester dans une VM."
