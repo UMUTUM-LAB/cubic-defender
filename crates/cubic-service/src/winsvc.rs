@@ -162,3 +162,33 @@ pub fn status() -> Result<()> {
     }
     Ok(())
 }
+
+/// Installe le service s'il n'existe pas, puis le démarre s'il ne tourne pas.
+pub fn enable() -> Result<()> {
+    let m = manager(ServiceManagerAccess::CONNECT)?;
+    if m.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS).is_err() {
+        install()?;
+    }
+    let svc = m.open_service(SERVICE_NAME, ServiceAccess::START | ServiceAccess::QUERY_STATUS)?;
+    if svc.query_status()?.current_state != ServiceState::Running {
+        svc.start(&[] as &[&OsStr])?;
+        wait_for(&svc, ServiceState::Running)?;
+    }
+    println!("Protection en temps réel active.");
+    Ok(())
+}
+
+/// Arrête le service s'il tourne (sans le désinstaller).
+pub fn disable() -> Result<()> {
+    let m = manager(ServiceManagerAccess::CONNECT)?;
+    let Ok(svc) = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS) else {
+        println!("Service non installé.");
+        return Ok(());
+    };
+    if svc.query_status()?.current_state != ServiceState::Stopped {
+        svc.stop()?;
+        wait_for(&svc, ServiceState::Stopped)?;
+    }
+    println!("Protection en temps réel désactivée.");
+    Ok(())
+}

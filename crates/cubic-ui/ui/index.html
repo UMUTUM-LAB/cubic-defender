@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CUBIC DEFENDER</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.3-4.3"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h4"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M8 12.5l3 3 5-6"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.5"/></symbol>
+  </svg>
+
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="logo.png" alt="" width="34" height="34">
+      <div><strong>CUBIC</strong><span>DEFENDER</span></div>
+    </div>
+    <nav>
+      <button class="nav active" data-view="home"><svg><use href="#i-home"/></svg>Accueil</button>
+      <button class="nav" data-view="scan"><svg><use href="#i-scan"/></svg>Analyse</button>
+      <button class="nav" data-view="quarantine"><svg><use href="#i-box"/></svg>Quarantaine<span class="badge" id="nav-q" hidden></span></button>
+      <button class="nav" data-view="journal"><svg><use href="#i-log"/></svg>Journal</button>
+    </nav>
+    <div class="side-foot" id="version">version –</div>
+  </aside>
+
+  <main>
+    <!-- ACCUEIL -->
+    <section class="view active" id="view-home">
+      <header class="hero" id="hero" data-state="unknown">
+        <div class="hero-icon"><svg class="shield"><use href="#i-shield"/></svg><svg class="mark"><use href="#i-check"/></svg></div>
+        <div class="hero-text">
+          <h1 id="hero-title">Vérification…</h1>
+          <p id="hero-sub">Lecture de l'état de la protection.</p>
+        </div>
+        <button class="btn primary" id="btn-protect" disabled>…</button>
+      </header>
+      <p class="msg" id="protect-msg" hidden></p>
+
+      <div class="stats">
+        <div class="stat"><span class="k">Règles de détection</span><span class="v" id="st-rules">–</span></div>
+        <div class="stat"><span class="k">Menaces bloquées</span><span class="v" id="st-threats">–</span></div>
+        <div class="stat"><span class="k">En quarantaine</span><span class="v" id="st-q">–</span></div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>Analyse rapide</h2>
+          <p class="muted">Vérifie vos Téléchargements, Bureau et Documents.</p>
+          <button class="btn" id="btn-quick-home">Lancer l'analyse rapide</button>
+        </div>
+        <div class="card">
+          <h2>Dossiers surveillés en temps réel</h2>
+          <ul class="paths" id="watch-list"><li class="muted">–</li></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ANALYSE -->
+    <section class="view" id="view-scan">
+      <h1 class="title">Analyse</h1>
+      <div class="card scan-start" id="scan-start">
+        <div class="choices">
+          <button class="choice" id="btn-quick">
+            <strong>Analyse rapide</strong>
+            <span>Téléchargements, Bureau et Documents</span>
+          </button>
+          <button class="choice" id="btn-folder">
+            <strong>Analyser un dossier…</strong>
+            <span>Choisissez un dossier ou un disque</span>
+          </button>
+        </div>
+        <label class="check"><input type="checkbox" id="opt-quarantine" checked> Mettre automatiquement les menaces en quarantaine</label>
+      </div>
+
+      <div class="card" id="scan-run" hidden>
+        <div class="run-head">
+          <div class="spinner"></div>
+          <div>
+            <h2>Analyse en cours…</h2>
+            <p class="muted mono ellipsis" id="run-current">–</p>
+          </div>
+          <button class="btn ghost" id="btn-cancel">Arrêter</button>
+        </div>
+        <div class="run-stats">
+          <div><span class="v" id="run-count">0</span><span class="k">fichiers analysés</span></div>
+          <div><span class="v" id="run-threats">0</span><span class="k">menaces</span></div>
+        </div>
+      </div>
+
+      <div id="scan-result" hidden>
+        <div class="result-banner" id="result-banner"></div>
+        <table class="table" id="result-table" hidden>
+          <thead><tr><th>Fichier</th><th>Menace</th><th>Action</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button class="btn" id="btn-again">Nouvelle analyse</button>
+      </div>
+    </section>
+
+    <!-- QUARANTAINE -->
+    <section class="view" id="view-quarantine">
+      <h1 class="title">Quarantaine</h1>
+      <p class="muted">Les fichiers ici sont isolés et ne peuvent plus s'exécuter. Restaurez un fichier uniquement si vous êtes sûr qu'il est sain.</p>
+      <p class="msg" id="q-msg" hidden></p>
+      <div class="empty" id="q-empty" hidden><svg><use href="#i-box"/></svg><p>La quarantaine est vide.</p></div>
+      <table class="table" id="q-table" hidden>
+        <thead><tr><th>Date</th><th>Emplacement d'origine</th><th>Menace</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- JOURNAL -->
+    <section class="view" id="view-journal">
+      <h1 class="title">Journal</h1>
+      <p class="muted">Menaces interceptées par la protection en temps réel.</p>
+      <div class="empty" id="j-empty" hidden><svg><use href="#i-log"/></svg><p>Aucune menace détectée pour l'instant.</p></div>
+      <ul class="timeline" id="j-list"></ul>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
