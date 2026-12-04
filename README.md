@@ -48,6 +48,20 @@ d'un dossier, de gérer la quarantaine et de consulter le journal. Les actions
 sensibles (service, restauration) demandent l'autorisation administrateur.
 L'interface utilise WebView2, déjà présent sur Windows 10 et 11.
 
+## Anti-rançongiciel (analyse comportementale)
+
+Le service repère un programme qui se comporte comme un rançongiciel, même
+inconnu des règles : beaucoup de fichiers modifiés en peu de temps, contenu
+devenu chiffré, renommages en `.locked` & co, notes de rançon, et **fichiers-pièges**
+cachés (`!cubic-canary.docx`, `~cubic-canary.pdf`) dans les dossiers surveillés.
+Le processus responsable est identifié grâce à ETW (journal d'événements du
+noyau Windows), arrêté, et son exécutable est mis en quarantaine. Les processus
+de Windows et l'Explorateur ne sont jamais arrêtés (alerte seulement).
+
+Réglages dans `config.json` : `behavior`, `canaries`, `kill_ransomware` (tous `true`
+par défaut). Un faux rançongiciel inoffensif (`crates/cubic-testtools`, jamais livré)
+sert à tester cette protection dans la CI.
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :

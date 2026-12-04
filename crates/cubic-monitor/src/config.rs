@@ -23,6 +23,12 @@ pub struct Config {
     pub update_url: Option<String>,
     /// Intervalle entre deux recherches de mises à jour (heures, 0 = jamais).
     pub update_interval_hours: u64,
+    /// Analyse comportementale (anti-rançongiciel).
+    pub behavior: bool,
+    /// Fichiers-pièges cachés dans les dossiers surveillés.
+    pub canaries: bool,
+    /// Arrêter automatiquement un processus qui se comporte comme un rançongiciel.
+    pub kill_ransomware: bool,
 }
 
 impl Default for Config {
@@ -35,6 +41,9 @@ impl Default for Config {
             extra_rules_dir: None,
             update_url: None,
             update_interval_hours: 6,
+            behavior: true,
+            canaries: true,
+            kill_ransomware: true,
         }
     }
 }

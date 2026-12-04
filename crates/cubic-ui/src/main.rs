@@ -84,7 +84,7 @@ fn read_threat_events() -> Vec<serde_json::Value> {
     let mut v: Vec<serde_json::Value> = text
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|e| e.get("event").and_then(|x| x.as_str()) == Some("threat"))
+        .filter(|e| matches!(e.get("event").and_then(|x| x.as_str()), Some("threat" | "behavior")))
         .collect();
     v.reverse();
     v

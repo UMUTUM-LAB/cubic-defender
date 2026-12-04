@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(windows)]
+mod winetw;
+#[cfg(windows)]
 mod winsvc;
 
 pub const SERVICE_NAME: &str = "CubicDefender";
@@ -136,7 +138,23 @@ impl Protection {
         if let Some(m) = self.monitor.lock().unwrap().take() {
             m.stop();
         }
+        #[cfg(windows)]
+        winetw::stop_session();
     }
+}
+
+/// Attribution ETW partagée (démarrée une seule fois).
+#[cfg(windows)]
+fn etw(sink: &Sink) -> Option<Arc<winetw::EtwAttribution>> {
+    static ETW: std::sync::OnceLock<Option<Arc<winetw::EtwAttribution>>> = std::sync::OnceLock::new();
+    ETW.get_or_init(|| match winetw::EtwAttribution::start() {
+        Ok(e) => Some(Arc::new(e)),
+        Err(e) => {
+            sink(MonitorEvent::ScanError { path: PathBuf::from("ETW"), error: e });
+            None
+        }
+    })
+    .clone()
 }
 
 fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
@@ -148,15 +166,19 @@ fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
     } else {
         None
     };
-    Ok(Monitor::start(
-        Arc::new(engine),
-        MonitorOptions {
-            paths: cfg.watch_paths.clone(),
-            settle: Duration::from_millis(cfg.settle_ms),
-            quarantine,
-        },
-        move |ev| sink(ev),
-    )?)
+    let mut opts = MonitorOptions::new(cfg.watch_paths.clone(), Duration::from_millis(cfg.settle_ms), quarantine);
+    opts.behavior = cfg.behavior;
+    opts.canaries = cfg.behavior && cfg.canaries;
+    #[cfg(windows)]
+    if cfg.behavior {
+        if let Some(e) = etw(&sink) {
+            opts.attributor = Some(e.attributor());
+        }
+        if cfg.kill_ransomware {
+            opts.responder = Some(winetw::responder(Quarantine::open(data.join("Quarantine")).ok()));
+        }
+    }
+    Ok(Monitor::start(Arc::new(engine), opts, move |ev| sink(ev))?)
 }
 
 /// Démarre la surveillance selon la configuration, et la recherche périodique
@@ -238,6 +260,20 @@ fn print_event(ev: &MonitorEvent) {
             }
         }
         MonitorEvent::ScanError { path, error } => eprintln!("ERREUR   {} : {error}", path.display()),
+        MonitorEvent::Behavior { verdict, actions, .. } => {
+            let who = match &verdict.actor {
+                cubic_behavior::Actor::Process { pid } => format!(
+                    "processus {pid} ({})",
+                    verdict.image.as_ref().map(|i| i.display().to_string()).unwrap_or_else(|| "?".into())
+                ),
+                cubic_behavior::Actor::Folder { path } => format!("activité dans {}", path.display()),
+            };
+            println!("COMPORTEMENT {:?} (score {})  {who}", verdict.level, verdict.score);
+            println!("         {}", verdict.reasons.join(" ; "));
+            for a in actions {
+                println!("         -> {a}");
+            }
+        }
         MonitorEvent::RulesUpdated { from, to, .. } => println!("Règles mises à jour : {from} -> {to}"),
         MonitorEvent::UpdateFailed { error, .. } => eprintln!("Mise à jour des règles impossible : {error}"),
         MonitorEvent::Stopped => println!("Protection arrêtée."),
