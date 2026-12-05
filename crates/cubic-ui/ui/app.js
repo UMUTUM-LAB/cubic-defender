@@ -394,7 +394,7 @@ async function portScan(target) {
   showMsg($("#net-msg"), "", false);
   netRunning(true, "Scan des ports de " + target + "…");
   try {
-    const r = await invoke("net_scan", { target, ports }, 0);
+    const r = await invoke("net_scan", { target, ports, udp: $("#net-udp").checked ? "top" : "", versions: $("#net-versions").checked }, 0);
     renderPorts(r, target);
   } catch (e) {
     showMsg($("#net-msg"), errText(e), true);
@@ -417,6 +417,7 @@ function renderHosts() {
     <tr data-ip="${esc(h.ip)}" class="${h.ip === netSelected ? "sel" : ""}">
       <td class="mono">${esc(h.ip)}${h.is_gateway ? ' <span class="tag info">passerelle</span>' : ""}${h.is_self ? ' <span class="tag ok">vous</span>' : ""}</td>
       <td>${esc(hostLabel(h) || "–")}</td>
+      <td>${h.is_self ? "–" : esc(h.os ? h.os.family : "–")}</td>
       <td class="mono">${esc(h.mac || "–")}</td>
       <td>${h.rtt_ms == null ? "–" : h.rtt_ms + " ms"}</td>
       <td class="actions"><button class="btn small" data-scan="${esc(h.ip)}">Ports</button></td>
@@ -481,20 +482,34 @@ function drawTopology() {
 
 function renderPorts(r, target) {
   const box = $("#net-ports-result");
-  const n = r.hosts.reduce((a, h) => a + h.open.length, 0);
-  const head = `<div class="result-banner ${n ? "" : "ok"}"><strong>${n} port${n > 1 ? "s" : ""} ouvert${n > 1 ? "s" : ""} sur ${esc(target)}</strong>` +
+  const n = r.hosts.reduce((a, h) => a + h.open.length + h.udp.filter((u) => u.state === "open").length, 0);
+  const weak = r.hosts.reduce((a, h) => a + h.open.filter((o) => o.weakness).length + h.udp.filter((u) => u.weakness).length, 0);
+  const head = `<div class="result-banner ${weak ? "bad" : n ? "" : "ok"}"><strong>${n} port${n > 1 ? "s" : ""} ouvert${n > 1 ? "s" : ""} sur ${esc(target)}` +
+    (weak ? ` · ${weak} faiblesse${weak > 1 ? "s" : ""} constatée${weak > 1 ? "s" : ""}` : "") + `</strong>` +
     `<span>${r.probes.toLocaleString("fr-FR")} ports testés en ${r.seconds.toFixed(1)} s${r.cancelled ? " · scan arrêté" : ""}</span></div>`;
+  const tlsText = (t) => t ? `${esc(t.version)}${t.subject ? " · certificat " + esc(t.subject) : ""}${t.issuer && !t.self_signed ? " (émis par " + esc(t.issuer) + ")" : ""}${t.self_signed ? " · auto-signé" : ""}${t.not_after ? " · expire le " + esc(t.not_after) : ""}` : "";
+  const notes = (o) => [o.weakness ? `<span class="tag">${esc(o.weakness)}</span>` : "", o.risk ? `<span class="tag warn">${esc(o.risk)}</span>` : ""].join(" ");
   box.innerHTML = head + r.hosts.map((h) => `
     <div class="card port-card">
-      <h3 class="mono">${esc(h.ip)}</h3>
+      <h3><span class="mono">${esc(h.ip)}</span>
+        ${h.os ? `<span class="tag info" title="${esc(h.os.reasons.join("\n"))}">${esc(h.os.family)} · confiance ${esc(h.os.confidence)}</span>` : ""}
+        ${h.ttl ? `<span class="muted small-text">TTL ${h.ttl}</span>` : ""}</h3>
       <div class="table-wrap"><table class="table">
-        <thead><tr><th>Port</th><th>Service</th><th>Réponse du service</th><th>Remarque</th></tr></thead>
+        <thead><tr><th>Port</th><th>Service</th><th>Logiciel et version</th><th>Détails</th><th>Remarques</th></tr></thead>
         <tbody>${h.open.map((o) => `
           <tr>
-            <td class="mono">${o.port}</td>
+            <td class="mono">${o.port}/tcp</td>
             <td>${esc(o.service || "inconnu")}</td>
-            <td class="path">${esc(o.banner || "–")}</td>
-            <td>${o.risk ? `<span class="tag warn">${esc(o.risk)}</span>` : ""}</td>
+            <td>${esc([o.product, o.version].filter(Boolean).join(" ") || "–")}</td>
+            <td class="details">${[esc(o.extra.join(" · ")), tlsText(o.tls), !o.product && o.banner ? esc(o.banner) : ""].filter(Boolean).join("<br>") || "–"}</td>
+            <td>${notes(o)}</td>
+          </tr>`).join("")}${h.udp.filter((u) => u.state !== "closed").map((u) => `
+          <tr>
+            <td class="mono">${u.port}/udp</td>
+            <td>${esc(u.service || "inconnu")}</td>
+            <td>${u.state === "open" ? "répond" : '<span class="muted">pas de réponse (ouvert ou filtré)</span>'}</td>
+            <td class="details">${esc(u.detail || "–")}</td>
+            <td>${u.weakness ? `<span class="tag">${esc(u.weakness)}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
     </div>`).join("");

@@ -11,9 +11,12 @@
 pub mod audit;
 pub mod connections;
 pub mod discover;
+pub mod fingerprint;
+pub mod osguess;
 pub mod portscan;
 pub mod scope;
 pub mod services;
+pub mod udp;
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -101,24 +104,59 @@ pub mod ops {
         Ok(r)
     }
 
+    /// Ce que l'utilisateur demande pour un scan de ports.
+    #[derive(Debug, Clone)]
+    pub struct PortScanRequest {
+        /// Ports TCP : `top`, `all`, `1-1024`, `22,80`... (vide = aucun)
+        pub tcp: String,
+        /// Ports UDP : `top`, `53,161`... (vide = pas de scan UDP)
+        pub udp: String,
+        /// Identification des services et versions.
+        pub versions: bool,
+    }
+
+    impl Default for PortScanRequest {
+        fn default() -> Self {
+            Self { tcp: "top".into(), udp: String::new(), versions: true }
+        }
+    }
+
     pub fn port_scan(
         p: &Paths,
         spec: &str,
-        ports: &str,
+        req: &PortScanRequest,
         cancel: &AtomicBool,
         progress: impl Fn(u64, u64) + Sync,
     ) -> Result<portscan::ScanReport, String> {
-        let ports = services::parse_ports(ports)?;
+        let ports = if req.tcp.trim().is_empty() || req.tcp.trim() == "none" { Vec::new() } else { services::parse_ports(&req.tcp)? };
+        let udp_ports = match req.udp.trim() {
+            "" | "none" => Vec::new(),
+            "top" => crate::udp::TOP_UDP.to_vec(),
+            u => services::parse_ports(u)?,
+        };
+        if ports.is_empty() && udp_ports.is_empty() {
+            return Err("Aucun port à analyser.".into());
+        }
+        if udp_ports.len() > 1024 {
+            return Err("UDP : 1024 ports au maximum par scan (le scan UDP est lent).".into());
+        }
         let targets = check(p, "port_scan", spec)?;
-        let opts = portscan::ScanOptions { ports, ..Default::default() };
+        let opts = portscan::ScanOptions { ports, udp_ports, versions: req.versions, ..Default::default() };
         let r = portscan::scan(&targets, &opts, cancel, progress);
-        let open: Vec<String> =
-            r.hosts.iter().flat_map(|h| h.open.iter().map(move |o| format!("{}:{}", h.ip, o.port))).collect();
+        let open: Vec<String> = r
+            .hosts
+            .iter()
+            .flat_map(|h| {
+                h.open.iter().map(move |o| format!("{}:{}/tcp", h.ip, o.port)).chain(
+                    h.udp.iter().filter(|u| u.state == "open").map(move |u| format!("{}:{}/udp", h.ip, u.port)),
+                )
+            })
+            .collect();
         audit::record(
             &p.audit,
             "port_scan",
             spec,
-            json!({ "addresses": targets.len(), "ports": opts.ports.len(), "open": open, "seconds": r.seconds, "cancelled": r.cancelled }),
+            json!({ "addresses": targets.len(), "ports": opts.ports.len(), "udp_ports": opts.udp_ports.len(), "versions": opts.versions, "open": open, "seconds": r.seconds, "cancelled": r.cancelled }),
         );
         Ok(r)
     }
@@ -132,10 +170,11 @@ pub mod ops {
             let dir = std::env::temp_dir().join(format!("cubic-ops-{}", std::process::id()));
             let p = Paths::in_dir(&dir);
             let cancel = AtomicBool::new(false);
-            let err = port_scan(&p, "127.0.0.1", "1", &cancel, |_, _| {}).unwrap_err();
+            let req = PortScanRequest { tcp: "1".into(), ..Default::default() };
+            let err = port_scan(&p, "127.0.0.1", &req, &cancel, |_, _| {}).unwrap_err();
             assert!(err.contains("hors du périmètre"));
             assert!(scope_add(&p, "127.0.0.1", "test").unwrap());
-            assert!(port_scan(&p, "127.0.0.1", "1", &cancel, |_, _| {}).is_ok());
+            assert!(port_scan(&p, "127.0.0.1", &req, &cancel, |_, _| {}).is_ok());
             let log = audit::recent(&p.audit, 10);
             let actions: Vec<&str> = log.iter().map(|e| e.action.as_str()).collect();
             assert_eq!(actions, ["port_scan", "scope_add", "refused"]);

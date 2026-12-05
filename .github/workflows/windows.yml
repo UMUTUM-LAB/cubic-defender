@@ -183,6 +183,21 @@ jobs:
           $http = $open | Where-Object { $_.port -eq 8799 }
           if (-not $http -or $http.banner -notmatch "HTTP") { throw "serveur HTTP de test non vu ou sans bannière" }
           if ($open | Where-Object { $_.port -eq 8798 }) { throw "port fermé vu ouvert" }
+          # Identification des services : le serveur HTTP de test et le partage SMB de Windows.
+          $py = Start-Process python -ArgumentList "-m","http.server","8799","--bind","127.0.0.1" -PassThru -WindowStyle Hidden
+          for ($i = 0; $i -lt 60; $i++) { try { $t = [Net.Sockets.TcpClient]::new("127.0.0.1", 8799); $t.Close(); break } catch { Start-Sleep -Milliseconds 500 } }
+          $v = & $cli net scan 127.0.0.1 --ports "445,3389,8799" --udp "53,9" --json | ConvertFrom-Json
+          Stop-Process $py -ErrorAction SilentlyContinue
+          & $cli net audit --limit 1
+          $vh = $v.hosts[0]
+          $vh.open | ForEach-Object { Write-Host "version $($_.port) $($_.service) | $($_.product) $($_.version) | $($_.extra -join ' · ') | $($_.weakness)" }
+          $vh.udp | ForEach-Object { Write-Host "udp $($_.port) $($_.state) $($_.detail)" }
+          Write-Host "système : $($vh.os.family) ($($vh.os.confidence)) TTL $($vh.ttl)"
+          $web = $vh.open | Where-Object { $_.port -eq 8799 }
+          if ($web.product -ne "SimpleHTTP") { throw "version du serveur HTTP non identifiée : $($web.product)" }
+          $smb = $vh.open | Where-Object { $_.port -eq 445 }
+          if ($smb -and $smb.service -ne "SMB") { throw "SMB non identifié ($($smb.service))" }
+          if (-not ($vh.udp | Where-Object { $_.port -eq 9 -and $_.state -eq "closed" })) { throw "port UDP 9 fermé non détecté" }
           & $cli net scope add-local
           $scope = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-scope.json" -Raw | ConvertFrom-Json
           $target = ($scope.entries | Where-Object { $_.target -ne "127.0.0.1/32" } | Select-Object -First 1).target
@@ -193,6 +208,12 @@ jobs:
           Write-Host "$($d.hosts.Count) appareil(s) sur $($d.probed) adresse(s) en $([math]::Round($sw.Elapsed.TotalSeconds)) s"
           $d.hosts | ForEach-Object { Write-Host "  $($_.ip) $($_.mac) $($_.hostname) self=$($_.is_self) gw=$($_.is_gateway) rtt=$($_.rtt_ms)" }
           if (-not ($d.hosts | Where-Object { $_.is_self })) { throw "cet ordinateur absent de la découverte" }
+          # Scan complet de cet ordinateur par son adresse réseau : NetBIOS (UDP 137) et système estimé.
+          $self = ($d.hosts | Where-Object { $_.is_self } | Select-Object -First 1).ip
+          & $cli net scan $self --ports "135,139,445,3389,5985" --udp "137,123"
+          $sj = & $cli net scan $self --ports "135,139,445,3389,5985" --udp "137,123" --json | ConvertFrom-Json
+          $sh = $sj.hosts[0]
+          if ($sh.os.family -ne "Windows") { throw "système de cet ordinateur non reconnu comme Windows : $($sh.os.family)" }
           # Le réseau Azure répond en ARP pour toutes les adresses avec une même MAC : elles ne doivent pas compter.
           if ($d.hosts.Count -gt 50) { throw "réponses ARP par procuration comptées comme appareils ($($d.hosts.Count))" }
           $c = & $cli net connections --json | ConvertFrom-Json

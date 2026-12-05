@@ -42,6 +42,10 @@ pub struct Host {
     pub hostname: Option<String>,
     /// Temps de réponse au ping, si l'appareil a répondu.
     pub rtt_ms: Option<u32>,
+    /// TTL de la réponse au ping (indice du système).
+    pub ttl: Option<u8>,
+    /// Système estimé (à partir du TTL seulement ; le scan de ports affine).
+    pub os: Option<crate::osguess::OsGuess>,
     pub is_gateway: bool,
     /// Cet ordinateur.
     pub is_self: bool,
@@ -92,7 +96,7 @@ pub fn discover(targets: &[IpAddr], cancel: &AtomicBool, progress: impl Fn(u64, 
     let total = targets.len() as u64;
     let next = AtomicUsize::new(0);
     let done = AtomicU64::new(0);
-    let rtts: Mutex<BTreeMap<IpAddr, u32>> = Mutex::new(BTreeMap::new());
+    let rtts: Mutex<BTreeMap<IpAddr, (u32, u8)>> = Mutex::new(BTreeMap::new());
     std::thread::scope(|s| {
         for _ in 0..64.min(targets.len().max(1)) {
             s.spawn(|| loop {
@@ -101,8 +105,8 @@ pub fn discover(targets: &[IpAddr], cancel: &AtomicBool, progress: impl Fn(u64, 
                 }
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(ip) = targets.get(i) else { return };
-                if let Some(rtt) = ping(*ip, 700) {
-                    rtts.lock().unwrap().insert(*ip, rtt);
+                if let Some(r) = ping(*ip, 700) {
+                    rtts.lock().unwrap().insert(*ip, r);
                 }
                 let d = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if d.is_multiple_of(8) || d == total {
@@ -119,20 +123,26 @@ pub fn discover(targets: &[IpAddr], cancel: &AtomicBool, progress: impl Fn(u64, 
         ifs.iter().flat_map(|i| i.addrs.iter().map(|a| (a.ip, i.mac.clone()))).collect();
 
     let mut hosts: BTreeMap<IpAddr, Host> = BTreeMap::new();
-    let mut add = |ip: IpAddr, mac: Option<String>, rtt: Option<u32>| {
+    let mut add = |ip: IpAddr, mac: Option<String>, rtt: Option<(u32, u8)>| {
         let h = hosts.entry(ip).or_insert(Host {
             ip,
             mac: None,
             hostname: None,
             rtt_ms: None,
+            ttl: None,
+            os: None,
             is_gateway: gateways.contains(&ip),
             is_self: mine.iter().any(|(m, _)| *m == ip),
         });
         if mac.is_some() {
             h.mac = mac;
         }
-        if rtt.is_some() {
-            h.rtt_ms = rtt;
+        if let Some((r, t)) = rtt {
+            h.rtt_ms = Some(r);
+            if t > 0 {
+                h.ttl = Some(t);
+                h.os = crate::osguess::guess(Some(t), &[], &[], &[]);
+            }
         }
     };
     for (ip, rtt) in &rtts {
@@ -145,7 +155,7 @@ pub fn discover(targets: &[IpAddr], cancel: &AtomicBool, progress: impl Fn(u64, 
     }
     for (ip, mac) in &mine {
         if set.contains(ip) {
-            add(*ip, mac.clone(), Some(0));
+            add(*ip, mac.clone(), Some((0, 0)));
         }
     }
     // Réponse ARP « par procuration » (réseaux virtuels, certains routeurs) :
@@ -314,8 +324,8 @@ mod win {
         out
     }
 
-    /// Ping ICMP (IPv4). Pas besoin des droits administrateur.
-    pub fn ping(ip: IpAddr, timeout_ms: u32) -> Option<u32> {
+    /// Ping ICMP (IPv4) : (temps de réponse en ms, TTL). Pas besoin des droits administrateur.
+    pub fn ping(ip: IpAddr, timeout_ms: u32) -> Option<(u32, u8)> {
         let IpAddr::V4(v4) = ip else { return None };
         unsafe {
             let h = IcmpCreateFile();
@@ -336,7 +346,7 @@ mod win {
             );
             let r = if n > 0 {
                 let e = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
-                (e.Status == 0 && e.Address == u32::from_ne_bytes(v4.octets())).then_some(e.RoundTripTime)
+                (e.Status == 0 && e.Address == u32::from_ne_bytes(v4.octets())).then_some((e.RoundTripTime, e.Options.Ttl))
             } else {
                 None
             };
@@ -403,7 +413,7 @@ pub fn neighbors() -> Vec<Neighbor> {
 }
 
 #[cfg(not(windows))]
-pub fn ping(_ip: IpAddr, _timeout_ms: u32) -> Option<u32> {
+pub fn ping(_ip: IpAddr, _timeout_ms: u32) -> Option<(u32, u8)> {
     None
 }
 

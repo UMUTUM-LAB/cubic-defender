@@ -379,10 +379,18 @@ async fn net_discover(app: AppHandle, state: State<'_, AppState>, target: String
 }
 
 #[tauri::command]
-async fn net_scan(app: AppHandle, state: State<'_, AppState>, target: String, ports: String) -> Result<cubic_net::portscan::ScanReport, String> {
+async fn net_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: String,
+    ports: String,
+    udp: String,
+    versions: bool,
+) -> Result<cubic_net::portscan::ScanReport, String> {
     let cancel = state.net_cancel.clone();
     cancel.store(false, Ordering::Relaxed);
-    background(move || ops::port_scan(&ops::Paths::default(), &target, &ports, &cancel, net_emitter(app, "scan"))).await?
+    let req = ops::PortScanRequest { tcp: ports, udp, versions };
+    background(move || ops::port_scan(&ops::Paths::default(), &target, &req, &cancel, net_emitter(app, "scan"))).await?
 }
 
 #[tauri::command]

@@ -219,3 +219,6 @@ h2 { font-size: 15px; margin-bottom: 4px; }
 .tag.info { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
 .state-established { color: var(--ok); }
 .state-listen { color: var(--accent-2); }
+.net-opts { display: flex; flex-wrap: wrap; gap: 8px 20px; flex-basis: 100%; }
+.port-card h3 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.table td.details { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
