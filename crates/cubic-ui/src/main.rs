@@ -27,6 +27,7 @@ struct AppState {
     engine_error: Arc<std::sync::Mutex<Option<String>>>,
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    net_cancel: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -308,6 +309,97 @@ fn rules_cache() -> PathBuf {
         .join("rules.cache")
 }
 
+// ------------------------------------------------------------ réseau ----
+
+use cubic_net::{audit::AuditEntry, connections::Connection, discover::Interface, ops, scope::{Scope, ScopeEntry}};
+
+#[derive(Serialize)]
+struct NetOverview {
+    interfaces: Vec<Interface>,
+    local_networks: Vec<String>,
+    scope: Vec<ScopeEntry>,
+}
+
+#[derive(Serialize, Clone)]
+struct NetProgress {
+    phase: &'static str,
+    done: u64,
+    total: u64,
+}
+
+#[tauri::command]
+async fn net_overview() -> Result<NetOverview, String> {
+    background(|| NetOverview {
+        interfaces: cubic_net::discover::interfaces().into_iter().filter(|i| !i.addrs.is_empty()).collect(),
+        local_networks: cubic_net::discover::local_networks().iter().map(|n| n.to_string()).collect(),
+        scope: Scope::load(&ops::Paths::default().scope).entries,
+    })
+    .await
+}
+
+#[tauri::command]
+async fn net_scope_add(target: String, label: String) -> Result<bool, String> {
+    background(move || ops::scope_add(&ops::Paths::default(), &target, &label)).await?
+}
+
+#[tauri::command]
+async fn net_scope_add_local() -> Result<Vec<String>, String> {
+    background(|| {
+        let p = ops::Paths::default();
+        cubic_net::discover::local_networks()
+            .into_iter()
+            .map(|n| n.to_string())
+            .filter(|t| ops::scope_add(&p, t, "Réseau local").unwrap_or(false))
+            .collect()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn net_scope_remove(target: String) -> Result<bool, String> {
+    background(move || ops::scope_remove(&ops::Paths::default(), &target)).await?
+}
+
+fn net_emitter(app: AppHandle, phase: &'static str) -> impl Fn(u64, u64) + Sync {
+    let last = std::sync::Mutex::new(Instant::now() - Duration::from_secs(1));
+    move |done, total| {
+        let mut l = last.lock().unwrap();
+        if l.elapsed() > Duration::from_millis(150) || done == total {
+            *l = Instant::now();
+            let _ = app.emit("net-progress", NetProgress { phase, done, total });
+        }
+    }
+}
+
+#[tauri::command]
+async fn net_discover(app: AppHandle, state: State<'_, AppState>, target: String) -> Result<cubic_net::discover::DiscoverReport, String> {
+    let cancel = state.net_cancel.clone();
+    cancel.store(false, Ordering::Relaxed);
+    background(move || ops::discover(&ops::Paths::default(), &target, &cancel, net_emitter(app, "discover"))).await?
+}
+
+#[tauri::command]
+async fn net_scan(app: AppHandle, state: State<'_, AppState>, target: String, ports: String) -> Result<cubic_net::portscan::ScanReport, String> {
+    let cancel = state.net_cancel.clone();
+    cancel.store(false, Ordering::Relaxed);
+    background(move || ops::port_scan(&ops::Paths::default(), &target, &ports, &cancel, net_emitter(app, "scan"))).await?
+}
+
+#[tauri::command]
+fn net_cancel(state: State<'_, AppState>) {
+    state.net_cancel.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+async fn net_connections() -> Result<Vec<Connection>, String> {
+    background(cubic_net::connections::list).await
+}
+
+#[tauri::command]
+async fn net_audit(limit: usize) -> Result<Vec<AuditEntry>, String> {
+    background(move || cubic_net::audit::recent(&ops::Paths::default().audit, limit)).await
+}
+
 fn load_engine() -> Result<Engine, cubic_engine::EngineError> {
     lower_thread_priority();
     Engine::load_cached(&data_dir(), &rules_cache()).or_else(|_| Engine::new())
@@ -331,6 +423,7 @@ fn main() {
         engine_error: Default::default(),
         cancel: Arc::new(AtomicBool::new(false)),
         paused: Arc::new(AtomicBool::new(false)),
+        net_cancel: Arc::new(AtomicBool::new(false)),
     };
     // Compilation des règles en arrière-plan, à priorité réduite.
     {
@@ -353,7 +446,16 @@ fn main() {
             list_quarantine,
             quarantine_action,
             set_protection,
-            update_rules
+            update_rules,
+            net_overview,
+            net_scope_add,
+            net_scope_add_local,
+            net_scope_remove,
+            net_discover,
+            net_scan,
+            net_cancel,
+            net_connections,
+            net_audit
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer l'interface");

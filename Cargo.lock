@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-behavior"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -1013,11 +1013,12 @@ dependencies = [
 
 [[package]]
 name = "cubic-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
  "cubic-engine",
+ "cubic-net",
  "cubic-update",
  "serde",
  "serde_json",
@@ -1026,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-engine"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -1041,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-monitor"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "cubic-behavior",
  "cubic-engine",
@@ -1053,8 +1054,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cubic-net"
+version = "0.5.0"
+dependencies = [
+ "ipnet",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cubic-service"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1071,14 +1082,15 @@ dependencies = [
 
 [[package]]
 name = "cubic-testtools"
-version = "0.4.1"
+version = "0.5.0"
 
 [[package]]
 name = "cubic-ui"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "cubic-engine",
  "cubic-monitor",
+ "cubic-net",
  "serde",
  "serde_json",
  "tauri",
@@ -1091,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "cubic-update"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "cubic-engine",
  "ed25519-dalek",
@@ -2532,6 +2544,9 @@ name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "is_terminal_polyfill"

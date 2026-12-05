@@ -58,6 +58,69 @@ enum Command {
         #[command(subcommand)]
         action: QuarantineAction,
     },
+    /// Analyse réseau sur le périmètre autorisé (code de sortie 3 si refusé)
+    Net {
+        #[command(subcommand)]
+        action: NetAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum NetAction {
+    /// Cartes réseau, adresses, passerelles et réseaux locaux
+    Info,
+    /// Gère le périmètre autorisé (réseaux et adresses que vous avez le droit d'analyser)
+    Scope {
+        #[command(subcommand)]
+        action: ScopeAction,
+    },
+    /// Découvre les appareils d'un réseau du périmètre (ping + table ARP)
+    Discover {
+        /// Réseau ou adresse, ex. 192.168.1.0/24
+        target: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Scan de ports TCP sur une cible du périmètre
+    Scan {
+        /// Réseau, adresse ou nom d'hôte
+        target: String,
+        /// top (défaut), all, 1-1024, 22,80,443...
+        #[arg(long, default_value = "top")]
+        ports: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Connexions actives de cet ordinateur, par programme
+    Connections {
+        /// Seulement les connexions vers Internet
+        #[arg(long)]
+        internet: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Dernières entrées du journal d'audit réseau
+    Audit {
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum ScopeAction {
+    /// Affiche le périmètre
+    List,
+    /// Ajoute un réseau ou une adresse
+    Add {
+        target: String,
+        /// Description (ex. « Réseau du bureau », « Client X, mandat du 12/01 »)
+        #[arg(long, default_value = "")]
+        label: String,
+    },
+    /// Ajoute les réseaux locaux de cet ordinateur
+    AddLocal,
+    /// Retire un réseau ou une adresse
+    Remove { target: String },
 }
 
 #[derive(Subcommand)]
@@ -217,6 +280,8 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
 
+        Command::Net { action } => run_net(action),
+
         Command::Quarantine { action } => {
             let vault = Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?;
             match action {
@@ -241,6 +306,171 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn run_net(action: NetAction) -> Result<ExitCode> {
+    use cubic_net::{connections, discover, ops, scope::Scope};
+    use std::sync::atomic::AtomicBool;
+    let paths = ops::Paths::default();
+    let cancel = AtomicBool::new(false);
+    let refused = |e: String| -> Result<ExitCode> {
+        eprintln!("Refusé : {e}");
+        Ok(ExitCode::from(3))
+    };
+    match action {
+        NetAction::Info => {
+            for i in discover::interfaces().into_iter().filter(|i| !i.addrs.is_empty()) {
+                println!("{} ({}){}", i.name, i.description, if i.up { "" } else { " - inactive" });
+                if let Some(m) = &i.mac {
+                    println!("  MAC        {m}");
+                }
+                for a in &i.addrs {
+                    println!("  Adresse    {}/{}", a.ip, a.prefix);
+                }
+                for g in &i.gateways {
+                    println!("  Passerelle {g}");
+                }
+                for d in &i.dns {
+                    println!("  DNS        {d}");
+                }
+            }
+            let nets: Vec<String> = discover::local_networks().iter().map(|n| n.to_string()).collect();
+            println!("Réseaux locaux : {}", if nets.is_empty() { "aucun".into() } else { nets.join(", ") });
+        }
+        NetAction::Scope { action } => match action {
+            ScopeAction::List => {
+                let s = Scope::load(&paths.scope);
+                if s.entries.is_empty() {
+                    println!("Périmètre vide. Ajoutez une cible : cubic-defender net scope add 192.168.1.0/24 --label \"Mon réseau\"");
+                }
+                for e in s.entries {
+                    println!("{:<22} {}", e.target.to_string(), e.label);
+                }
+                println!("({})", paths.scope.display());
+            }
+            ScopeAction::Add { target, label } => match ops::scope_add(&paths, &target, &label) {
+                Ok(true) => println!("Ajouté au périmètre : {target}"),
+                Ok(false) => println!("Déjà dans le périmètre : {target}"),
+                Err(e) => return refused(e),
+            },
+            ScopeAction::AddLocal => {
+                let nets = discover::local_networks();
+                if nets.is_empty() {
+                    println!("Aucun réseau local trouvé.");
+                }
+                for n in nets {
+                    let t = n.to_string();
+                    match ops::scope_add(&paths, &t, "Réseau local") {
+                        Ok(true) => println!("Ajouté au périmètre : {t}"),
+                        Ok(false) => println!("Déjà dans le périmètre : {t}"),
+                        Err(e) => eprintln!("{t} : {e}"),
+                    }
+                }
+            }
+            ScopeAction::Remove { target } => match ops::scope_remove(&paths, &target) {
+                Ok(true) => println!("Retiré du périmètre : {target}"),
+                Ok(false) => println!("{target} n'était pas dans le périmètre"),
+                Err(e) => return refused(e),
+            },
+        },
+        NetAction::Discover { target, json } => {
+            let r = match ops::discover(&paths, &target, &cancel, |d, t| {
+                if !json {
+                    eprint!("\rDécouverte : {d}/{t} adresses");
+                }
+            }) {
+                Ok(r) => r,
+                Err(e) => return refused(e),
+            };
+            if json {
+                println!("{}", serde_json::to_string(&r)?);
+            } else {
+                eprintln!();
+                for h in &r.hosts {
+                    let mut tags = Vec::new();
+                    if h.is_self {
+                        tags.push("cet ordinateur");
+                    }
+                    if h.is_gateway {
+                        tags.push("passerelle");
+                    }
+                    println!(
+                        "APPAREIL {:<16} {:<18} {:<8} {} {}",
+                        h.ip.to_string(),
+                        h.mac.clone().unwrap_or_else(|| "-".into()),
+                        h.rtt_ms.map(|r| format!("{r} ms")).unwrap_or_else(|| "-".into()),
+                        h.hostname.clone().unwrap_or_default(),
+                        if tags.is_empty() { String::new() } else { format!("[{}]", tags.join(", ")) }
+                    );
+                }
+                println!("{} appareil(s) trouvé(s) sur {} adresse(s) en {:.1} s", r.hosts.len(), r.probed, r.seconds);
+            }
+        }
+        NetAction::Scan { target, ports, json } => {
+            let r = match ops::port_scan(&paths, &target, &ports, &cancel, |d, t| {
+                if !json {
+                    eprint!("\rScan : {d}/{t} essais");
+                }
+            }) {
+                Ok(r) => r,
+                Err(e) => return refused(e),
+            };
+            if json {
+                println!("{}", serde_json::to_string(&r)?);
+            } else {
+                eprintln!();
+                for h in &r.hosts {
+                    println!("{}", h.ip);
+                    for o in &h.open {
+                        println!(
+                            "  OUVERT {:<6} {:<24} {}",
+                            o.port,
+                            o.service.clone().unwrap_or_else(|| "?".into()),
+                            o.banner.clone().unwrap_or_default()
+                        );
+                        if let Some(risk) = &o.risk {
+                            println!("         ! {risk}");
+                        }
+                    }
+                }
+                let n: usize = r.hosts.iter().map(|h| h.open.len()).sum();
+                println!("{n} port(s) ouvert(s), {} essai(s) en {:.1} s", r.probes, r.seconds);
+            }
+        }
+        NetAction::Connections { internet, json } => {
+            let mut v = connections::list();
+            if internet {
+                v.retain(|c| c.remote_public);
+            }
+            if json {
+                println!("{}", serde_json::to_string(&v)?);
+            } else {
+                for c in &v {
+                    let remote = match (c.remote_ip, c.remote_port) {
+                        (Some(ip), Some(p)) => format!("{ip}:{p}"),
+                        _ => "-".into(),
+                    };
+                    println!(
+                        "{} {:<28} {:<40} {:<12} {:>6} {}",
+                        c.proto,
+                        format!("{}:{}", c.local_ip, c.local_port),
+                        remote,
+                        c.state,
+                        c.pid,
+                        c.process.clone().unwrap_or_else(|| "?".into())
+                    );
+                }
+                println!("{} connexion(s)", v.len());
+            }
+        }
+        NetAction::Audit { limit } => {
+            for e in cubic_net::audit::recent(&paths.audit, limit) {
+                println!("{}  {:<12} {:<20} {:<10} {}", e.time, e.action, e.target, e.user, e.detail);
+            }
+            println!("({})", paths.audit.display());
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Lit `update_url` dans `config.json` sans dépendre du service.
