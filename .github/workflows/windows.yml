@@ -169,7 +169,12 @@ jobs:
           & $cli net info
           & $cli net scope add 127.0.0.1 --label "CI"; if ($LASTEXITCODE) { throw "scope add" }
           $py = Start-Process python -ArgumentList "-m","http.server","8799","--bind","127.0.0.1" -PassThru -WindowStyle Hidden
-          Start-Sleep 3
+          # Attend que le serveur de test écoute vraiment (jusqu'à 30 s).
+          $up = $false
+          for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+            try { $t = [Net.Sockets.TcpClient]::new("127.0.0.1", 8799); $t.Close(); $up = $true } catch { Start-Sleep -Milliseconds 500 }
+          }
+          if (-not $up) { throw "serveur HTTP de test non démarré" }
           $r = & $cli net scan 127.0.0.1 --ports "135,8798-8799" --json | ConvertFrom-Json
           Stop-Process $py -ErrorAction SilentlyContinue
           $open = $r.hosts | ForEach-Object { $_.open }
