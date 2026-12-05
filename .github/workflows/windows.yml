@@ -188,6 +188,8 @@ jobs:
           Write-Host "$($d.hosts.Count) appareil(s) sur $($d.probed) adresse(s) en $([math]::Round($sw.Elapsed.TotalSeconds)) s"
           $d.hosts | ForEach-Object { Write-Host "  $($_.ip) $($_.mac) $($_.hostname) self=$($_.is_self) gw=$($_.is_gateway) rtt=$($_.rtt_ms)" }
           if (-not ($d.hosts | Where-Object { $_.is_self })) { throw "cet ordinateur absent de la découverte" }
+          # Le réseau Azure répond en ARP pour toutes les adresses avec une même MAC : elles ne doivent pas compter.
+          if ($d.hosts.Count -gt 50) { throw "réponses ARP par procuration comptées comme appareils ($($d.hosts.Count))" }
           $c = & $cli net connections --json | ConvertFrom-Json
           Write-Host "$($c.Count) connexion(s)"
           if (-not ($c | Where-Object { $_.state -eq "listen" -and $_.process })) { throw "aucun port en écoute avec son programme" }
