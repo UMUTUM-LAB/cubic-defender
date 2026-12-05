@@ -111,6 +111,11 @@ pub fn identify(ip: IpAddr, port: u16, timeout: Duration) -> ServiceInfo {
 }
 
 fn first_line(b: &[u8]) -> Option<String> {
+    // Réponse binaire (protocole inconnu) : rien de lisible à afficher.
+    let printable = b.iter().filter(|c| c.is_ascii_graphic() || **c == b' ' || **c == b'\r' || **c == b'\n' || **c == b'\t').count();
+    if printable * 10 < b.len() * 8 {
+        return None;
+    }
     let t = String::from_utf8_lossy(b);
     let l = t.lines().map(str::trim).find(|l| !l.is_empty())?;
     let clean: String = l.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect();
@@ -692,6 +697,12 @@ mod tests {
         let mut i = ServiceInfo::default();
         assert!(from_banner(&my, &mut i));
         assert_eq!((i.product.as_deref(), i.version.as_deref()), (Some("MySQL"), Some("8.0.36")));
+    }
+
+    #[test]
+    fn binary_answers_are_not_shown() {
+        assert_eq!(first_line(&[0x83, 0, 0, 1, 0x8f]), None);
+        assert_eq!(first_line(b"220 ready\r\n").as_deref(), Some("220 ready"));
     }
 
     #[test]
