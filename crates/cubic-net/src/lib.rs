@@ -9,10 +9,12 @@
 //! - [`connections`] : connexions actives de cet ordinateur, par programme.
 
 pub mod audit;
+pub mod capture;
 pub mod connections;
 pub mod discover;
 pub mod fingerprint;
 pub mod osguess;
+pub mod packets;
 pub mod portscan;
 pub mod scope;
 pub mod services;
@@ -159,6 +161,60 @@ pub mod ops {
             json!({ "addresses": targets.len(), "ports": opts.ports.len(), "udp_ports": opts.udp_ports.len(), "versions": opts.versions, "open": open, "seconds": r.seconds, "cancelled": r.cancelled }),
         );
         Ok(r)
+    }
+
+    /// Résultat d'une capture : fichier .pcapng + analyse.
+    #[derive(Debug, Clone, serde::Serialize)]
+    pub struct CaptureReport {
+        pub file: String,
+        pub capture_seconds: f64,
+        pub stopped_early: bool,
+        pub filters: Vec<String>,
+        pub analysis: crate::packets::Analysis,
+    }
+
+    /// Capture le trafic des adresses du périmètre (pktmon, administrateur).
+    pub fn capture(
+        p: &Paths,
+        seconds: u64,
+        max_mb: u64,
+        out_dir: Option<&Path>,
+        stop_file: Option<&Path>,
+        cancel: &AtomicBool,
+        progress: impl Fn(u64, u64),
+    ) -> Result<CaptureReport, String> {
+        let scope = Scope::load(&p.scope);
+        let filters: Vec<String> = scope.entries.iter().map(|e| e.target.to_string()).collect();
+        if filters.is_empty() {
+            let e = "Le périmètre est vide : ajoutez d'abord les réseaux ou adresses dont vous voulez capturer le trafic.".to_string();
+            audit::record(&p.audit, "refused", "capture", json!({ "action": "capture", "reason": e }));
+            return Err(e);
+        }
+        let seconds = seconds.clamp(5, 3600);
+        let dir = out_dir.map(Path::to_path_buf).unwrap_or_else(crate::capture::default_dir);
+        let opts = crate::capture::CaptureOptions {
+            filters: filters.clone(),
+            seconds,
+            max_mb,
+            output: crate::capture::new_file_name(&dir),
+            stop_file: stop_file.map(Path::to_path_buf),
+        };
+        let r = match crate::capture::capture(&opts, cancel, progress) {
+            Ok(r) => r,
+            Err(e) => {
+                audit::record(&p.audit, "capture_failed", &filters.join(" "), json!({ "error": e }));
+                return Err(e);
+            }
+        };
+        let bytes = std::fs::read(&r.file).map_err(|e| format!("lecture de {} impossible : {e}", r.file.display()))?;
+        let analysis = crate::packets::analyze_file(&bytes)?;
+        audit::record(
+            &p.audit,
+            "capture",
+            &filters.join(" "),
+            json!({ "seconds": r.seconds, "packets": analysis.packets, "bytes": analysis.bytes, "alerts": analysis.alerts.len(), "file": r.file }),
+        );
+        Ok(CaptureReport { file: r.file.display().to_string(), capture_seconds: r.seconds, stopped_early: r.stopped_early, filters, analysis })
     }
 
     #[cfg(test)]

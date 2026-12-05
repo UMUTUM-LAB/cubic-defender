@@ -71,6 +71,7 @@ L'écran **Réseau** de l'interface (et `cubic-defender net …` en ligne de com
 - **Scan UDP** des ports courants (`--udp top`) : DNS (version), NTP, NetBIOS (nom du poste), SNMP, UPnP, SIP, TFTP, SQL Server Browser, mDNS, Memcached. États : ouvert, fermé, ou « ouvert ou filtré » (pas de réponse).
 - **Système probable** (Windows, Linux, iPhone, imprimante, caméra, équipement réseau…) d'après le TTL du ping et les services vus, avec un niveau de confiance. Pas de paquets forgés : pas besoin de Npcap ni des droits administrateur.
 - **Connexions actives** : quel programme parle à quelle adresse, filtre « vers Internet ».
+- **Capture de paquets** avec **pktmon**, intégré à Windows 10 (2004+) : rien à installer, droits administrateur demandés. Seul le trafic des adresses du périmètre est capturé (un filtre pktmon par entrée, 32 au maximum). Le fichier `.pcapng` est conservé (ouvrable avec Wireshark) et analysé : protocoles, machines qui échangent le plus, conversations, noms DNS demandés, sites HTTPS contactés (nom annoncé en clair dans la connexion), sites HTTP en clair, et alertes (balayage de ports, usurpation ARP, identifiants envoyés en clair, sessions Telnet). Les mots de passe repérés ne sont jamais recopiés dans le rapport.
 
 ```
 cubic-defender net scope add-local                 # ajoute votre réseau local
@@ -79,6 +80,8 @@ cubic-defender net discover 192.168.1.0/24
 cubic-defender net scan 192.168.1.1 --ports top    # ou all, 1-1024, 22,80,443
 cubic-defender net scan 192.168.1.1 --udp top      # ajoute les ports UDP courants
 cubic-defender net connections --internet
+cubic-defender net capture --seconds 60          # administrateur ; trafic du périmètre
+cubic-defender net analyze capture.pcapng        # analyse d'un fichier existant
 cubic-defender net audit
 ```
 

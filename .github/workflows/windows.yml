@@ -225,6 +225,39 @@ jobs:
           foreach ($a in "refused", "scope_add", "port_scan", "discover") { if ($audit -notcontains $a) { throw "action $a absente de l'audit" } }
           Write-Host "Analyse réseau OK"
 
+      - name: Capture de paquets (pktmon, trafic réel)
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\netdata"
+          $cli = "$PWD\target\release\cubic-defender.exe"
+          if (-not (Test-Path "$env:SystemRoot\System32\PktMon.exe")) { throw "pktmon absent du runner" }
+          $scope = "$env:LOCALAPPDATA\CubicDefender\net-scope.json"
+          $audit = "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl"
+          $out = "$env:RUNNER_TEMP\captures"
+          $job = Start-Job -ScriptBlock { param($cli, $scope, $audit, $out) & $cli net capture --seconds 20 --json --scope-file $scope --audit-file $audit --out-dir $out 2>&1 } -ArgumentList $cli, $scope, $audit, $out
+          Start-Sleep 6
+          Clear-DnsClientCache
+          Resolve-DnsName github.com -DnsOnly -NoHostsFile | Out-Null
+          Invoke-WebRequest https://github.com -UseBasicParsing | Out-Null
+          try { Invoke-WebRequest http://example.com -UseBasicParsing | Out-Null } catch {}
+          $lines = Receive-Job $job -Wait -AutoRemoveJob
+          $lines | Select-Object -Last 3 | ForEach-Object { Write-Host ("$_".Substring(0, [Math]::Min(300, "$_".Length))) }
+          $r = ($lines | Where-Object { "$_".StartsWith("{") } | Select-Object -Last 1) | ConvertFrom-Json
+          if ($r.error) { throw "capture : $($r.error)" }
+          $a = $r.analysis
+          Write-Host "Capture : $($a.packets) paquets, $($a.bytes) octets, $($a.duplicates) doublons, filtres $($r.filters -join ', ')"
+          Write-Host "Protocoles : $(($a.protocols | ForEach-Object { "$($_.name)=$($_.count)" }) -join ', ')"
+          Write-Host "HTTPS : $(($a.tls_sites | ForEach-Object name) -join ', ')"
+          Write-Host "DNS : $(($a.dns | ForEach-Object name) -join ', ')"
+          Write-Host "HTTP : $(($a.http_sites | ForEach-Object name) -join ', ')"
+          if ($a.packets -lt 10) { throw "presque aucun paquet capturé" }
+          if (-not ($a.tls_sites | Where-Object { $_.name -like "*github.com" })) { throw "site HTTPS github.com absent de l'analyse" }
+          if (-not (Test-Path $r.file)) { throw "fichier .pcapng absent" }
+          & $cli net analyze $r.file | Select-Object -First 5
+          if ($LASTEXITCODE) { throw "analyse du fichier impossible" }
+          if (& "$env:SystemRoot\System32\PktMon.exe" filter list | Select-String "CubicDefender") { throw "filtres pktmon non nettoyés" }
+          Write-Host "Capture OK"
+
       - name: Faux positifs sur les fichiers de Windows
         shell: pwsh
         run: |

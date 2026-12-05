@@ -143,10 +143,11 @@
     <!-- RÉSEAU -->
     <section class="view" id="view-network">
       <h1 class="title">Réseau</h1>
-      <p class="muted">Découverte des appareils et scan de ports sur les réseaux et adresses que vous déclarez dans votre périmètre. Chaque action est inscrite au journal d'audit.</p>
+      <p class="muted">Découverte des appareils, scan de ports et capture du trafic, sur les réseaux et adresses que vous déclarez dans votre périmètre. Chaque action est inscrite au journal d'audit.</p>
       <div class="tabs" role="tablist">
         <button class="tab active" data-pane="devices">Appareils</button>
         <button class="tab" data-pane="conns">Connexions</button>
+        <button class="tab" data-pane="capture">Capture</button>
         <button class="tab" data-pane="scope">Périmètre</button>
         <button class="tab" data-pane="audit">Audit</button>
       </div>
@@ -198,6 +199,25 @@
           <thead><tr><th>Programme</th><th>PID</th><th>Protocole</th><th>Local</th><th>Distant</th><th>État</th></tr></thead>
           <tbody></tbody>
         </table></div>
+      </div>
+
+      <div class="pane" id="pane-capture">
+        <div class="card net-bar">
+          <div class="field"><span>Capture du trafic</span>
+            <p class="muted small-text" id="cap-help">Enregistre les paquets échangés avec les adresses du périmètre, grâce à pktmon (intégré à Windows), puis les analyse. Windows demandera l'autorisation administrateur.</p></div>
+          <label class="field small"><span>Durée</span>
+            <select id="cap-seconds"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select></label>
+          <button class="btn primary" id="btn-capture">Démarrer la capture</button>
+        </div>
+        <p class="msg" id="cap-msg" hidden></p>
+        <div class="card" id="cap-run" hidden>
+          <div class="run-head">
+            <div class="spinner"></div>
+            <div><h2>Capture en cours…</h2><div class="bar"><span id="cap-bar"></span></div><p class="muted small-text" id="cap-run-text">–</p></div>
+            <button class="btn ghost" id="btn-cap-stop">Arrêter</button>
+          </div>
+        </div>
+        <div id="cap-result"></div>
       </div>
 
       <div class="pane" id="pane-scope">

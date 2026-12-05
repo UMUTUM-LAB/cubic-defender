@@ -403,6 +403,63 @@ async fn net_connections() -> Result<Vec<Connection>, String> {
     background(cubic_net::connections::list).await
 }
 
+fn capture_stop_file() -> PathBuf {
+    std::env::temp_dir().join(format!("cubic-capture-stop-{}.flag", std::process::id()))
+}
+
+/// Capture avec pktmon : lance `cubic-defender.exe net capture` en
+/// administrateur (UAC), avec le périmètre et le journal de cet utilisateur.
+#[tauri::command]
+async fn net_capture(seconds: u64) -> Result<serde_json::Value, String> {
+    let p = ops::Paths::default();
+    let stop = capture_stop_file();
+    let _ = fs::remove_file(&stop);
+    let q = |x: &std::path::Path| format!("\"{}\"", x.display());
+    let args = vec![
+        "net".to_string(),
+        "capture".into(),
+        "--seconds".into(),
+        seconds.clamp(5, 3600).to_string(),
+        "--json".into(),
+        "--stop-file".into(),
+        q(&stop),
+        "--scope-file".into(),
+        q(&p.scope),
+        "--audit-file".into(),
+        q(&p.audit),
+        "--out-dir".into(),
+        q(&cubic_net::capture::default_dir()),
+    ];
+    let out = background(move || {
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        elevate::run_tool("cubic-defender.exe", &a)
+    })
+    .await?;
+    let text = match out {
+        Ok(t) => t,
+        Err(e) => {
+            // Le message d'erreur de la capture est la dernière ligne JSON ou texte.
+            let last = e.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+            return Err(last.and_then(|v| v.get("error").and_then(|x| x.as_str()).map(str::to_string)).unwrap_or(e));
+        }
+    };
+    text.lines()
+        .rev()
+        .find_map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok())
+        .ok_or_else(|| format!("Réponse inattendue de la capture : {}", text.lines().last().unwrap_or("")))
+}
+
+#[tauri::command]
+fn net_capture_stop() -> Result<(), String> {
+    fs::write(capture_stop_file(), b"stop").map_err(|e| e.to_string())
+}
+
+/// pktmon est-il disponible (Windows 10 2004+) ?
+#[tauri::command]
+fn net_capture_available() -> bool {
+    cubic_net::capture::pktmon_path().is_some()
+}
+
 #[tauri::command]
 async fn net_audit(limit: usize) -> Result<Vec<AuditEntry>, String> {
     background(move || cubic_net::audit::recent(&ops::Paths::default().audit, limit)).await
@@ -463,6 +520,9 @@ fn main() {
             net_scan,
             net_cancel,
             net_connections,
+            net_capture,
+            net_capture_stop,
+            net_capture_available,
             net_audit
         ])
         .run(tauri::generate_context!())

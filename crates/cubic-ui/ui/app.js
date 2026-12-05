@@ -280,6 +280,7 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
   if (t.dataset.pane === "conns") loadConnections();
   if (t.dataset.pane === "audit") loadAudit();
   if (t.dataset.pane === "scope") loadNetwork();
+  if (t.dataset.pane === "capture") checkCapture();
 }));
 
 async function loadNetwork() {
@@ -542,7 +543,7 @@ $("#btn-conns").addEventListener("click", loadConnections);
 $("#conn-internet").addEventListener("change", loadConnections);
 $("#conn-listen").addEventListener("change", loadConnections);
 
-const AUDIT_TEXT = { scope_add: "Ajout au périmètre", scope_remove: "Retrait du périmètre", discover: "Découverte", port_scan: "Scan de ports", refused: "Refusé (hors périmètre)" };
+const AUDIT_TEXT = { scope_add: "Ajout au périmètre", scope_remove: "Retrait du périmètre", discover: "Découverte", port_scan: "Scan de ports", capture: "Capture de paquets", capture_failed: "Capture échouée", refused: "Refusé (hors périmètre)" };
 async function loadAudit() {
   try {
     const items = await invoke("net_audit", { limit: 200 });
@@ -554,6 +555,8 @@ async function loadAudit() {
       if (d.open) bits.push(d.open.length + " port(s) ouvert(s) sur " + d.ports + " testé(s)");
       if (d.label) bits.push(d.label);
       if (d.reason) bits.push(d.reason);
+      if (d.packets != null) bits.push(d.packets + " paquet(s), " + d.alerts + " alerte(s)");
+      if (d.error) bits.push(d.error);
       if (d.cancelled) bits.push("arrêté");
       return `<li>
         <div class="when">${fmtDate(e.time)}</div>
@@ -566,6 +569,76 @@ async function loadAudit() {
     $("#audit-empty").hidden = false;
     $("#audit-empty p").textContent = "Journal d'audit illisible : " + errText(e);
   }
+}
+
+
+/* ---------- capture (pktmon) ---------- */
+let capTimer = null;
+const fmtBytes = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + " Go" : n >= 1e6 ? (n / 1e6).toFixed(1) + " Mo" : n >= 1e3 ? (n / 1e3).toFixed(0) + " ko" : n + " o";
+
+async function checkCapture() {
+  try {
+    const ok = await invoke("net_capture_available");
+    if (!ok) {
+      $("#btn-capture").disabled = true;
+      $("#cap-help").textContent = "pktmon est absent : la capture demande Windows 10 version 2004 (mai 2020) ou plus récent.";
+    }
+  } catch (_) {}
+}
+
+$("#btn-capture").addEventListener("click", async () => {
+  const seconds = parseInt($("#cap-seconds").value, 10);
+  showMsg($("#cap-msg"), "Windows va vous demander l'autorisation administrateur.", false);
+  $("#btn-capture").disabled = true;
+  $("#cap-run").hidden = false;
+  $("#cap-result").innerHTML = "";
+  const t0 = Date.now();
+  capTimer = setInterval(() => {
+    const el = Math.floor((Date.now() - t0) / 1000);
+    $("#cap-bar").style.width = Math.min(100, (100 * el) / seconds) + "%";
+    $("#cap-run-text").textContent = el < seconds ? `${el} s / ${seconds} s` : "Analyse des paquets…";
+  }, 500);
+  try {
+    const r = await invoke("net_capture", { seconds }, 0);
+    showMsg($("#cap-msg"), "", false);
+    renderCapture(r);
+  } catch (e) {
+    showMsg($("#cap-msg"), errText(e), true);
+  } finally {
+    clearInterval(capTimer);
+    $("#cap-run").hidden = true;
+    $("#btn-capture").disabled = false;
+  }
+});
+$("#btn-cap-stop").addEventListener("click", () => invoke("net_capture_stop").catch(() => {}));
+
+function countList(items, empty) {
+  return items.length ? `<ul class="paths">${items.map((c) => `<li>${esc(c.name)} <span class="muted">× ${c.count}</span></li>`).join("")}</ul>` : `<p class="muted small-text">${empty}</p>`;
+}
+
+function renderCapture(r) {
+  const a = r.analysis;
+  const high = a.alerts.filter((x) => x.severity === "élevée").length;
+  const banner = `<div class="result-banner ${high ? "bad" : "ok"}"><strong>${a.alerts.length ? a.alerts.length + " alerte(s)" : "Aucune alerte"} · ${a.packets.toLocaleString("fr-FR")} paquets, ${fmtBytes(a.bytes)}</strong>` +
+    `<span>Capture de ${r.capture_seconds.toFixed(0)} s${r.stopped_early ? " (arrêtée)" : ""} · fichier ${esc(r.file)} (ouvrable avec Wireshark)</span></div>`;
+  const alerts = a.alerts.length ? `<div class="card port-card"><h3>Alertes</h3><ul class="reasons">${a.alerts.map((x) =>
+    `<li><span class="tag ${x.severity === "élevée" ? "" : "warn"}">${esc(x.severity)}</span> ${esc(x.text)}</li>`).join("")}</ul></div>` : "";
+  const protos = `<p class="muted">${a.protocols.map((c) => `${esc(c.name)} <strong>${c.count}</strong>`).join(" · ")}</p>`;
+  const hosts = `<div class="table-wrap"><table class="table"><thead><tr><th>Machine</th><th>Envoyé</th><th>Reçu</th><th>Paquets</th></tr></thead><tbody>${a.hosts.slice(0, 15).map((h) => `
+    <tr><td class="mono">${esc(h.ip)}${h.public ? ' <span class="tag info">Internet</span>' : ""}</td><td>${fmtBytes(h.bytes_sent)}</td><td>${fmtBytes(h.bytes_received)}</td><td>${h.packets}</td></tr>`).join("")}</tbody></table></div>`;
+  const convs = `<div class="table-wrap"><table class="table"><thead><tr><th>Entre</th><th>Et</th><th>Service</th><th>Volume</th></tr></thead><tbody>${a.conversations.slice(0, 15).map((c) => `
+    <tr><td class="mono">${esc(c.a)}</td><td class="mono">${esc(c.b)}</td><td>${esc(c.service || c.proto)}${c.port ? " (" + c.port + ")" : ""}</td><td>${fmtBytes(c.bytes)}</td></tr>`).join("")}</tbody></table></div>`;
+  $("#cap-result").innerHTML = banner + alerts + `
+    <div class="card port-card"><h3>Protocoles</h3>${protos}</div>
+    <div class="net-grid port-card">
+      <div class="card"><h3>Machines qui échangent le plus</h3>${hosts}</div>
+      <div class="card"><h3>Conversations</h3>${convs}</div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Sites HTTPS contactés</h3>${countList(a.tls_sites, "Aucun.")}</div>
+      <div class="card"><h3>Noms DNS demandés</h3>${countList(a.dns, "Aucun.")}</div>
+    </div>
+    ${a.http_sites.length ? `<div class="card port-card"><h3>Sites HTTP en clair</h3>${countList(a.http_sites, "")}</div>` : ""}`;
 }
 
 /* ---------- journal ---------- */
