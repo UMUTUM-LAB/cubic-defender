@@ -62,6 +62,25 @@ Réglages dans `config.json` : `behavior`, `canaries`, `kill_ransomware` (tous `
 par défaut). Un faux rançongiciel inoffensif (`crates/cubic-testtools`, jamais livré)
 sert à tester cette protection dans la CI.
 
+## Analyse réseau
+
+L'écran **Réseau** de l'interface (et `cubic-defender net …` en ligne de commande) agit uniquement sur le **périmètre autorisé** : les réseaux et adresses que vous déclarez avoir le droit d'analyser (votre réseau, un client sous mandat, un laboratoire). Toute action, y compris un refus, est inscrite dans un journal d'audit (date, utilisateur Windows, cible, résultat). Une action vise au maximum 4096 adresses ; il n'y a pas de scan « au hasard » d'Internet.
+
+- **Découverte** : ping de chaque adresse puis lecture de la table ARP de Windows (les appareils qui ne répondent pas au ping apparaissent quand même), avec adresse MAC, nom et temps de réponse. Carte du réseau autour de la passerelle.
+- **Scan de ports TCP** (connexion complète, sans droits administrateur) : service, réponse du service (bannière), ports sensibles signalés (partage Windows, bureau à distance, bases de données…).
+- **Connexions actives** : quel programme parle à quelle adresse, filtre « vers Internet ».
+
+```
+cubic-defender net scope add-local                 # ajoute votre réseau local
+cubic-defender net scope add 10.0.0.0/24 --label "Client X, mandat du 12/01"
+cubic-defender net discover 192.168.1.0/24
+cubic-defender net scan 192.168.1.1 --ports top    # ou all, 1-1024, 22,80,443
+cubic-defender net connections --internet
+cubic-defender net audit
+```
+
+Périmètre et journal : `%LOCALAPPDATA%\CubicDefender\net-scope.json` et `net-audit.jsonl`. Une cible hors périmètre est refusée (code de sortie 3).
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :
@@ -108,6 +127,7 @@ cubic-defender scan -v C:\dossier-de-test
 | `crates/cubic-cli` | Exécutable `cubic-defender.exe` (scanner à la demande) |
 | `crates/cubic-monitor` | Surveillance des dossiers en temps réel + configuration |
 | `crates/cubic-service` | Exécutable `cubic-defender-service.exe` (service Windows) |
+| `crates/cubic-net` | Analyse réseau : périmètre, audit, découverte, scan de ports, connexions |
 | `crates/cubic-ui` | Exécutable `cubic-defender-ui.exe` (interface Tauri, pages dans `ui/`) |
 | `.github/workflows` | Compilation et tests automatiques sous Windows |
 

@@ -53,6 +53,7 @@ function show(view) {
   if (view === "home") refreshStatus();
   if (view === "quarantine") loadQuarantine();
   if (view === "journal") loadJournal();
+  if (view === "network") loadNetwork();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 
@@ -264,6 +265,293 @@ $("#q-table").addEventListener("click", async (ev) => {
   loadQuarantine();
   refreshStatus();
 });
+
+
+/* ---------- réseau ---------- */
+let netBusy = false;
+let netHosts = [];
+let netSelected = null;
+let netOverview = null;
+const errText = (e) => (e && e.message ? e.message : String(e));
+
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+  document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + t.dataset.pane));
+  if (t.dataset.pane === "conns") loadConnections();
+  if (t.dataset.pane === "audit") loadAudit();
+  if (t.dataset.pane === "scope") loadNetwork();
+}));
+
+async function loadNetwork() {
+  try {
+    netOverview = await invoke("net_overview", undefined, 15000);
+  } catch (e) {
+    showMsg($("#net-msg"), "Lecture du réseau impossible : " + errText(e), true);
+    return;
+  }
+  const o = netOverview;
+  const sel = $("#net-target");
+  const prev = sel.value;
+  sel.innerHTML = o.scope.length
+    ? o.scope.map((e) => `<option value="${esc(e.target)}">${esc(e.target)}${e.label ? " · " + esc(e.label) : ""}</option>`).join("")
+    : `<option value="">Périmètre vide : ajoutez une cible</option>`;
+  if (prev && o.scope.some((e) => e.target === prev)) sel.value = prev;
+  $("#btn-discover").disabled = !o.scope.length;
+  $("#btn-portscan").disabled = !o.scope.length;
+  $("#scope-empty").hidden = o.scope.length > 0;
+  $("#scope-table").hidden = o.scope.length === 0;
+  $("#scope-table tbody").innerHTML = o.scope.map((e) => `
+    <tr>
+      <td class="mono">${esc(e.target)}</td>
+      <td>${esc(e.label || "–")}</td>
+      <td class="date">${fmtDate(e.added_at)}</td>
+      <td class="actions"><button class="btn small danger" data-remove="${esc(e.target)}">Retirer</button></td>
+    </tr>`).join("");
+  $("#if-list").innerHTML = o.interfaces.filter((i) => i.up).map((i) =>
+    `<li><strong>${esc(i.name)}</strong> ${i.addrs.filter((a) => a.ip.includes(".")).map((a) => esc(a.ip + "/" + a.prefix)).join(", ")}` +
+    (i.gateways.length ? ` · passerelle ${esc(i.gateways.join(", "))}` : "") + `</li>`).join("") || "<li>Aucune carte réseau active.</li>";
+  if (!o.scope.length && o.local_networks.length) {
+    $("#btn-scope-local").textContent = "Ajouter mon réseau local (" + o.local_networks.join(", ") + ")";
+  }
+}
+
+$("#scope-table").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-remove]");
+  if (!b) return;
+  if (!b.dataset.confirm) {
+    b.dataset.confirm = "1";
+    b.textContent = "Confirmer ?";
+    setTimeout(() => { if (b.isConnected) { delete b.dataset.confirm; b.textContent = "Retirer"; } }, 4000);
+    return;
+  }
+  try { await invoke("net_scope_remove", { target: b.dataset.remove }); } catch (e) { showMsg($("#scope-msg"), errText(e), true); }
+  loadNetwork();
+});
+$("#btn-scope-add").addEventListener("click", async () => {
+  const target = $("#scope-target").value.trim();
+  if (!target) return;
+  try {
+    const added = await invoke("net_scope_add", { target, label: $("#scope-label").value });
+    showMsg($("#scope-msg"), added ? target + " ajouté au périmètre." : target + " est déjà dans le périmètre.", false);
+    $("#scope-target").value = "";
+    $("#scope-label").value = "";
+  } catch (e) {
+    showMsg($("#scope-msg"), errText(e), true);
+  }
+  loadNetwork();
+});
+$("#btn-scope-local").addEventListener("click", async () => {
+  try {
+    const added = await invoke("net_scope_add_local", undefined, 15000);
+    showMsg($("#scope-msg"), added.length ? "Ajouté : " + added.join(", ") : "Votre réseau local est déjà dans le périmètre.", false);
+  } catch (e) {
+    showMsg($("#scope-msg"), errText(e), true);
+  }
+  loadNetwork();
+});
+
+function netRunning(on, title) {
+  netBusy = on;
+  $("#net-run").hidden = !on;
+  $("#btn-discover").disabled = on;
+  $("#btn-portscan").disabled = on;
+  if (on) {
+    $("#net-run-title").textContent = title;
+    $("#net-bar").style.width = "0";
+    $("#net-run-text").textContent = "Démarrage…";
+  }
+}
+T.event.listen("net-progress", (ev) => {
+  const { done, total, phase } = ev.payload;
+  $("#net-bar").style.width = (total ? (100 * done) / total : 0) + "%";
+  $("#net-run-text").textContent = phase === "discover"
+    ? `${done.toLocaleString("fr-FR")} / ${total.toLocaleString("fr-FR")} adresses testées`
+    : `${done.toLocaleString("fr-FR")} / ${total.toLocaleString("fr-FR")} ports testés`;
+});
+$("#btn-net-cancel").addEventListener("click", () => invoke("net_cancel").catch(() => {}));
+
+$("#btn-discover").addEventListener("click", async () => {
+  const target = $("#net-target").value;
+  if (netBusy || !target) return;
+  showMsg($("#net-msg"), "", false);
+  netRunning(true, "Découverte de " + target + "…");
+  try {
+    const r = await invoke("net_discover", { target }, 0);
+    netHosts = r.hosts;
+    netSelected = null;
+    renderHosts();
+    showMsg($("#net-msg"), `${r.hosts.length} appareil(s) trouvé(s) en ${r.seconds.toFixed(1)} s` + (r.cancelled ? " (arrêté)" : "") + ".", false);
+  } catch (e) {
+    showMsg($("#net-msg"), errText(e), true);
+  } finally {
+    netRunning(false);
+  }
+});
+
+async function portScan(target) {
+  if (netBusy || !target) return;
+  const ports = $("#net-ports").value.trim() || "top";
+  showMsg($("#net-msg"), "", false);
+  netRunning(true, "Scan des ports de " + target + "…");
+  try {
+    const r = await invoke("net_scan", { target, ports }, 0);
+    renderPorts(r, target);
+  } catch (e) {
+    showMsg($("#net-msg"), errText(e), true);
+  } finally {
+    netRunning(false);
+  }
+}
+$("#btn-portscan").addEventListener("click", () => portScan(netSelected || $("#net-target").value));
+
+function hostLabel(h) {
+  if (h.is_self) return "Cet ordinateur";
+  if (h.is_gateway) return h.hostname || "Box / routeur";
+  return h.hostname || "";
+}
+
+function renderHosts() {
+  $("#hosts-count").textContent = netHosts.length ? `(${netHosts.length})` : "";
+  $("#net-hosts").hidden = netHosts.length === 0;
+  $("#net-hosts tbody").innerHTML = netHosts.map((h) => `
+    <tr data-ip="${esc(h.ip)}" class="${h.ip === netSelected ? "sel" : ""}">
+      <td class="mono">${esc(h.ip)}${h.is_gateway ? ' <span class="tag info">passerelle</span>' : ""}${h.is_self ? ' <span class="tag ok">vous</span>' : ""}</td>
+      <td>${esc(hostLabel(h) || "–")}</td>
+      <td class="mono">${esc(h.mac || "–")}</td>
+      <td>${h.rtt_ms == null ? "–" : h.rtt_ms + " ms"}</td>
+      <td class="actions"><button class="btn small" data-scan="${esc(h.ip)}">Ports</button></td>
+    </tr>`).join("");
+  drawTopology();
+}
+$("#net-hosts").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-scan]");
+  if (b) { selectHost(b.dataset.scan); portScan(b.dataset.scan); return; }
+  const tr = ev.target.closest("tr[data-ip]");
+  if (tr) selectHost(tr.dataset.ip);
+});
+function selectHost(ip) {
+  netSelected = netSelected === ip ? null : ip;
+  $("#btn-portscan").textContent = netSelected ? "Scanner les ports de " + netSelected : "Scanner les ports";
+  renderHosts();
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+function el(name, attrs, parent) {
+  const n = document.createElementNS(SVG, name);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function drawTopology() {
+  const svg = $("#topo");
+  svg.innerHTML = "";
+  $("#topo-empty").hidden = netHosts.length > 0;
+  if (!netHosts.length) return;
+  const W = 640, H = 400, cx = W / 2, cy = H / 2;
+  const gw = netHosts.find((h) => h.is_gateway);
+  const others = netHosts.filter((h) => h !== gw);
+  const center = gw ? { h: gw, x: cx, y: cy } : { h: null, x: cx, y: cy };
+  const ring1 = Math.min(others.length, 18);
+  const pos = others.map((h, i) => {
+    const inFirst = i < ring1;
+    const n = inFirst ? ring1 : others.length - ring1;
+    const k = inFirst ? i : i - ring1;
+    const r = inFirst ? 120 : 175;
+    const a = (2 * Math.PI * k) / n - Math.PI / 2 + (inFirst ? 0 : Math.PI / n);
+    return { h, x: cx + r * 1.45 * Math.cos(a), y: cy + r * Math.sin(a) };
+  });
+  for (const p of pos) el("line", { class: "edge", x1: center.x, y1: center.y, x2: p.x, y2: p.y }, svg);
+  const node = (p, cls, title, sub) => {
+    const g = el("g", { class: "node " + cls, tabindex: "0" }, svg);
+    el("circle", { cx: p.x, cy: p.y, r: cls.includes("gw") ? 20 : 13 }, g);
+    const t = el("text", { x: p.x, y: p.y + (cls.includes("gw") ? 34 : 26) }, g);
+    t.textContent = title;
+    if (sub) { const s2 = el("text", { class: "sub", x: p.x, y: p.y + (cls.includes("gw") ? 46 : 38) }, g); s2.textContent = sub; }
+    const tip = el("title", {}, g);
+    tip.textContent = [p.h ? p.h.ip : "Réseau", p.h && p.h.hostname, p.h && p.h.mac].filter(Boolean).join("\n");
+    if (p.h) g.addEventListener("click", () => selectHost(p.h.ip));
+  };
+  node(center, "gw" + (center.h && center.h.ip === netSelected ? " sel" : ""), center.h ? center.h.ip : $("#net-target").value, center.h ? hostLabel(center.h) : "réseau");
+  for (const p of pos) {
+    const name = hostLabel(p.h);
+    const short = name.length > 18 ? name.slice(0, 17) + "…" : name;
+    node(p, (p.h.is_self ? "me" : "") + (p.h.ip === netSelected ? " sel" : ""), p.h.ip, short);
+  }
+}
+
+function renderPorts(r, target) {
+  const box = $("#net-ports-result");
+  const n = r.hosts.reduce((a, h) => a + h.open.length, 0);
+  const head = `<div class="result-banner ${n ? "" : "ok"}"><strong>${n} port${n > 1 ? "s" : ""} ouvert${n > 1 ? "s" : ""} sur ${esc(target)}</strong>` +
+    `<span>${r.probes.toLocaleString("fr-FR")} ports testés en ${r.seconds.toFixed(1)} s${r.cancelled ? " · scan arrêté" : ""}</span></div>`;
+  box.innerHTML = head + r.hosts.map((h) => `
+    <div class="card port-card">
+      <h3 class="mono">${esc(h.ip)}</h3>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Port</th><th>Service</th><th>Réponse du service</th><th>Remarque</th></tr></thead>
+        <tbody>${h.open.map((o) => `
+          <tr>
+            <td class="mono">${o.port}</td>
+            <td>${esc(o.service || "inconnu")}</td>
+            <td class="path">${esc(o.banner || "–")}</td>
+            <td>${o.risk ? `<span class="tag warn">${esc(o.risk)}</span>` : ""}</td>
+          </tr>`).join("")}</tbody>
+      </table></div>
+    </div>`).join("");
+}
+
+async function loadConnections() {
+  const tb = $("#conn-table tbody");
+  try {
+    let list = await invoke("net_connections", undefined, 15000);
+    const total = list.length;
+    if (!$("#conn-listen").checked) list = list.filter((c) => c.remote_ip);
+    if ($("#conn-internet").checked) list = list.filter((c) => c.remote_public);
+    list.sort((a, b) => (a.process || "").localeCompare(b.process || "") || a.pid - b.pid);
+    $("#conn-count").textContent = `${list.length} connexion(s) affichée(s) sur ${total}.`;
+    const addr = (ip, port) => (ip && ip.includes(":") ? `[${ip}]` : ip) + ":" + port;
+    tb.innerHTML = list.map((c) => `
+      <tr>
+        <td title="${esc(c.path || "")}">${esc(c.process || "?")}</td>
+        <td class="mono">${c.pid}</td>
+        <td>${c.proto}</td>
+        <td class="mono">${esc(addr(c.local_ip, c.local_port))}</td>
+        <td class="mono">${c.remote_ip ? esc(addr(c.remote_ip, c.remote_port)) : "–"}</td>
+        <td class="state-${c.state}">${esc(c.state.replace("_", " "))}</td>
+      </tr>`).join("");
+  } catch (e) {
+    $("#conn-count").textContent = "Lecture impossible : " + errText(e);
+  }
+}
+$("#btn-conns").addEventListener("click", loadConnections);
+$("#conn-internet").addEventListener("change", loadConnections);
+$("#conn-listen").addEventListener("change", loadConnections);
+
+const AUDIT_TEXT = { scope_add: "Ajout au périmètre", scope_remove: "Retrait du périmètre", discover: "Découverte", port_scan: "Scan de ports", refused: "Refusé (hors périmètre)" };
+async function loadAudit() {
+  try {
+    const items = await invoke("net_audit", { limit: 200 });
+    $("#audit-empty").hidden = items.length > 0;
+    $("#audit-list").innerHTML = items.map((e) => {
+      const d = e.detail || {};
+      const bits = [];
+      if (d.found != null) bits.push(d.found + " appareil(s) sur " + d.addresses + " adresse(s)");
+      if (d.open) bits.push(d.open.length + " port(s) ouvert(s) sur " + d.ports + " testé(s)");
+      if (d.label) bits.push(d.label);
+      if (d.reason) bits.push(d.reason);
+      if (d.cancelled) bits.push("arrêté");
+      return `<li>
+        <div class="when">${fmtDate(e.time)}</div>
+        <div class="what"><span class="tag ${e.action === "refused" ? "" : "info"}">${esc(AUDIT_TEXT[e.action] || e.action)}</span>
+          <strong class="mono">${esc(e.target)}</strong> <span class="muted">par ${esc(e.user)}</span>
+          ${bits.length ? `<div class="mono">${esc(bits.join(" · "))}</div>` : ""}</div>
+      </li>`;
+    }).join("");
+  } catch (e) {
+    $("#audit-empty").hidden = false;
+    $("#audit-empty p").textContent = "Journal d'audit illisible : " + errText(e);
+  }
+}
 
 /* ---------- journal ---------- */
 function behaviorWho(e) {

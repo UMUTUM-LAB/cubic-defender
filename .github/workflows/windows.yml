@@ -159,6 +159,44 @@ jobs:
           }
           Write-Host "Interface OK"
 
+      - name: Analyse réseau (périmètre, scan de ports, découverte, connexions)
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\netdata"
+          $cli = "$PWD\target\release\cubic-defender.exe"
+          & $cli net scan 127.0.0.1 --ports 135
+          if ($LASTEXITCODE -ne 3) { throw "scan hors périmètre non refusé (code $LASTEXITCODE)" }
+          & $cli net info
+          & $cli net scope add 127.0.0.1 --label "CI"; if ($LASTEXITCODE) { throw "scope add" }
+          $py = Start-Process python -ArgumentList "-m","http.server","8799","--bind","127.0.0.1" -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          $r = & $cli net scan 127.0.0.1 --ports "135,8798-8799" --json | ConvertFrom-Json
+          Stop-Process $py -ErrorAction SilentlyContinue
+          $open = $r.hosts | ForEach-Object { $_.open }
+          $open | ForEach-Object { Write-Host "ouvert $($_.port) $($_.service) $($_.banner)" }
+          if (-not ($open | Where-Object { $_.port -eq 135 })) { throw "port 135 (RPC) non vu" }
+          $http = $open | Where-Object { $_.port -eq 8799 }
+          if (-not $http -or $http.banner -notmatch "HTTP") { throw "serveur HTTP de test non vu ou sans bannière" }
+          if ($open | Where-Object { $_.port -eq 8798 }) { throw "port fermé vu ouvert" }
+          & $cli net scope add-local
+          $scope = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-scope.json" -Raw | ConvertFrom-Json
+          $target = ($scope.entries | Where-Object { $_.target -ne "127.0.0.1/32" } | Select-Object -First 1).target
+          if (-not $target) { throw "réseau local non trouvé" }
+          Write-Host "Découverte de $target"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $d = & $cli net discover $target --json | ConvertFrom-Json
+          Write-Host "$($d.hosts.Count) appareil(s) sur $($d.probed) adresse(s) en $([math]::Round($sw.Elapsed.TotalSeconds)) s"
+          $d.hosts | ForEach-Object { Write-Host "  $($_.ip) $($_.mac) $($_.hostname) self=$($_.is_self) gw=$($_.is_gateway) rtt=$($_.rtt_ms)" }
+          if (-not ($d.hosts | Where-Object { $_.is_self })) { throw "cet ordinateur absent de la découverte" }
+          $c = & $cli net connections --json | ConvertFrom-Json
+          Write-Host "$($c.Count) connexion(s)"
+          if (-not ($c | Where-Object { $_.state -eq "listen" -and $_.process })) { throw "aucun port en écoute avec son programme" }
+          & $cli net connections --internet | Select-Object -Last 5
+          $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
+          Write-Host "Audit : $($audit -join ', ')"
+          foreach ($a in "refused", "scope_add", "port_scan", "discover") { if ($audit -notcontains $a) { throw "action $a absente de l'audit" } }
+          Write-Host "Analyse réseau OK"
+
       - name: Faux positifs sur les fichiers de Windows
         shell: pwsh
         run: |

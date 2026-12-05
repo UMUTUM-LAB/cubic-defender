@@ -1,0 +1,15 @@
+[package]
+name = "cubic-net"
+description = "CUBIC DEFENDER - analyse réseau sur périmètre déclaré (découverte, ports, connexions)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ipnet = { version = "2.10", features = ["serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
