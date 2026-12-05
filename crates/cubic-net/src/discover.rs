@@ -55,6 +55,9 @@ pub struct DiscoverReport {
     pub cancelled: bool,
 }
 
+/// Au-delà, une adresse MAC partagée est une réponse ARP par procuration.
+const PROXY_ARP_THRESHOLD: usize = 8;
+
 /// Réseaux IPv4 des cartes actives (hors boucle locale), ex. `192.168.1.0/24`.
 pub fn local_networks() -> Vec<ipnet::IpNet> {
     let mut v: Vec<ipnet::IpNet> = interfaces()
@@ -145,6 +148,20 @@ pub fn discover(targets: &[IpAddr], cancel: &AtomicBool, progress: impl Fn(u64, 
             add(*ip, mac.clone(), Some(0));
         }
     }
+    // Réponse ARP « par procuration » (réseaux virtuels, certains routeurs) :
+    // une même adresse MAC répond pour des dizaines d'adresses. Ces entrées ne
+    // prouvent pas qu'un appareil existe : on ne garde que celles qui ont
+    // répondu au ping, plus la passerelle.
+    let mut per_mac: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for h in hosts.values() {
+        if let Some(m) = &h.mac {
+            *per_mac.entry(m.clone()).or_default() += 1;
+        }
+    }
+    hosts.retain(|_, h| {
+        let shared = h.mac.as_ref().is_some_and(|m| per_mac[m] > PROXY_ARP_THRESHOLD);
+        !shared || h.rtt_ms.is_some() || h.is_gateway || h.is_self
+    });
     // Noms (DNS inverse / NetBIOS), en parallèle.
     let mut list: Vec<Host> = hosts.into_values().collect();
     if !cancel.load(Ordering::Relaxed) {
