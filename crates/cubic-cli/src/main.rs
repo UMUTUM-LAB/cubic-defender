@@ -105,6 +105,35 @@ enum NetAction {
         #[arg(long)]
         json: bool,
     },
+    /// Capture le trafic des adresses du périmètre avec pktmon (administrateur), puis l'analyse
+    Capture {
+        /// Durée en secondes (5 à 3600)
+        #[arg(long, default_value_t = 30)]
+        seconds: u64,
+        /// Taille maximale de la capture brute, en Mo
+        #[arg(long, default_value_t = 256)]
+        max_mb: u64,
+        /// Dossier où enregistrer le .pcapng (par défaut : %LOCALAPPDATA%\CubicDefender\captures)
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Arrête la capture dès que ce fichier existe
+        #[arg(long, hide = true)]
+        stop_file: Option<PathBuf>,
+        /// Périmètre à utiliser (par défaut : celui de l'utilisateur)
+        #[arg(long, hide = true)]
+        scope_file: Option<PathBuf>,
+        /// Journal d'audit à utiliser
+        #[arg(long, hide = true)]
+        audit_file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Analyse un fichier de capture existant (.pcapng ou .pcap)
+    Analyze {
+        file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Dernières entrées du journal d'audit réseau
     Audit {
         #[arg(long, default_value_t = 30)]
@@ -499,6 +528,50 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                 println!("{} connexion(s)", v.len());
             }
         }
+        NetAction::Capture { seconds, max_mb, out_dir, stop_file, scope_file, audit_file, json } => {
+            let mut p = paths.clone();
+            if let Some(s) = scope_file {
+                p.scope = s;
+            }
+            if let Some(a) = audit_file {
+                p.audit = a;
+            }
+            if !json {
+                println!("Capture pendant {seconds} s du trafic des adresses du périmètre…");
+            }
+            let r = ops::capture(&p, seconds, max_mb, out_dir.as_deref(), stop_file.as_deref(), &cancel, |e, t| {
+                if !json {
+                    eprint!("\rCapture : {e}/{t} s");
+                }
+            });
+            match r {
+                Ok(r) => {
+                    if json {
+                        println!("{}", serde_json::to_string(&r)?);
+                    } else {
+                        eprintln!();
+                        print_analysis(&r.analysis);
+                        println!("Fichier : {}", r.file);
+                    }
+                }
+                Err(e) if e.contains("périmètre") => return refused(e),
+                Err(e) => {
+                    if json {
+                        println!("{}", serde_json::json!({ "error": e }));
+                    }
+                    anyhow::bail!(e)
+                }
+            }
+        }
+        NetAction::Analyze { file, json } => {
+            let bytes = std::fs::read(&file).with_context(|| format!("lecture de {}", file.display()))?;
+            let a = cubic_net::packets::analyze_file(&bytes).map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string(&a)?);
+            } else {
+                print_analysis(&a);
+            }
+        }
         NetAction::Audit { limit } => {
             for e in cubic_net::audit::recent(&paths.audit, limit) {
                 println!("{}  {:<12} {:<20} {:<10} {}", e.time, e.action, e.target, e.user, e.detail);
@@ -507,6 +580,27 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_analysis(a: &cubic_net::packets::Analysis) {
+    println!("{} paquet(s), {} octet(s) sur {:.1} s ({} doublon(s) ignoré(s))", a.packets, a.bytes, a.seconds, a.duplicates);
+    for al in &a.alerts {
+        println!("ALERTE [{}] {}", al.severity, al.text);
+    }
+    println!("Protocoles : {}", a.protocols.iter().map(|c| format!("{} {}", c.name, c.count)).collect::<Vec<_>>().join(", "));
+    println!("Machines :");
+    for h in a.hosts.iter().take(10) {
+        println!("  {:<40} {:>10} envoyés {:>10} reçus{}", h.ip.to_string(), h.bytes_sent, h.bytes_received, if h.public { "  (Internet)" } else { "" });
+    }
+    if !a.dns.is_empty() {
+        println!("Noms DNS demandés : {}", a.dns.iter().take(20).map(|c| c.name.clone()).collect::<Vec<_>>().join(", "));
+    }
+    if !a.tls_sites.is_empty() {
+        println!("Sites HTTPS : {}", a.tls_sites.iter().take(20).map(|c| c.name.clone()).collect::<Vec<_>>().join(", "));
+    }
+    if !a.http_sites.is_empty() {
+        println!("Sites HTTP (en clair) : {}", a.http_sites.iter().take(20).map(|c| c.name.clone()).collect::<Vec<_>>().join(", "));
+    }
 }
 
 /// Lit `update_url` dans `config.json` sans dépendre du service.
