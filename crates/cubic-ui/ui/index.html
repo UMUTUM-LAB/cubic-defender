@@ -157,6 +157,10 @@
           <button class="btn primary" id="btn-discover">Découvrir les appareils</button>
           <label class="field small"><span>Ports</span><input id="net-ports" value="top" spellcheck="false" title="top, all, 1-1024, 22,80,443…"></label>
           <button class="btn" id="btn-portscan">Scanner les ports</button>
+          <div class="net-opts">
+            <label class="check"><input type="checkbox" id="net-versions" checked> Identifier services et versions</label>
+            <label class="check"><input type="checkbox" id="net-udp"> Inclure les ports UDP courants (plus lent)</label>
+          </div>
         </div>
         <p class="msg" id="net-msg" hidden></p>
         <div class="card" id="net-run" hidden>
@@ -175,7 +179,7 @@
           <div class="card">
             <h2>Appareils <span class="muted small-text" id="hosts-count"></span></h2>
             <div class="table-wrap"><table class="table" id="net-hosts" hidden>
-              <thead><tr><th>Adresse</th><th>Nom</th><th>Adresse MAC</th><th>Ping</th><th></th></tr></thead>
+              <thead><tr><th>Adresse</th><th>Nom</th><th>Système (TTL)</th><th>Adresse MAC</th><th>Ping</th><th></th></tr></thead>
               <tbody></tbody>
             </table></div>
           </div>

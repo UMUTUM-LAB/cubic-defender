@@ -81,13 +81,19 @@ enum NetAction {
         #[arg(long)]
         json: bool,
     },
-    /// Scan de ports TCP sur une cible du périmètre
+    /// Scan de ports (TCP, et UDP sur demande) avec identification des services
     Scan {
         /// Réseau, adresse ou nom d'hôte
         target: String,
-        /// top (défaut), all, 1-1024, 22,80,443...
+        /// Ports TCP : top (défaut), all, 1-1024, 22,80,443... ou none
         #[arg(long, default_value = "top")]
         ports: String,
+        /// Ports UDP : top, 53,161... (par défaut : pas de scan UDP)
+        #[arg(long, default_value = "")]
+        udp: String,
+        /// Ne pas identifier les services et versions (plus rapide)
+        #[arg(long)]
+        no_version: bool,
         #[arg(long)]
         json: bool,
     },
@@ -395,10 +401,11 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                         tags.push("passerelle");
                     }
                     println!(
-                        "APPAREIL {:<16} {:<18} {:<8} {} {}",
+                        "APPAREIL {:<16} {:<18} {:<8} {:<34} {} {}",
                         h.ip.to_string(),
                         h.mac.clone().unwrap_or_else(|| "-".into()),
                         h.rtt_ms.map(|r| format!("{r} ms")).unwrap_or_else(|| "-".into()),
+                        h.os.as_ref().map(|o| o.family.clone()).unwrap_or_else(|| "-".into()),
                         h.hostname.clone().unwrap_or_default(),
                         if tags.is_empty() { String::new() } else { format!("[{}]", tags.join(", ")) }
                     );
@@ -406,8 +413,9 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                 println!("{} appareil(s) trouvé(s) sur {} adresse(s) en {:.1} s", r.hosts.len(), r.probed, r.seconds);
             }
         }
-        NetAction::Scan { target, ports, json } => {
-            let r = match ops::port_scan(&paths, &target, &ports, &cancel, |d, t| {
+        NetAction::Scan { target, ports, udp, no_version, json } => {
+            let req = ops::PortScanRequest { tcp: ports, udp, versions: !no_version };
+            let r = match ops::port_scan(&paths, &target, &req, &cancel, |d, t| {
                 if !json {
                     eprint!("\rScan : {d}/{t} essais");
                 }
@@ -420,20 +428,48 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
             } else {
                 eprintln!();
                 for h in &r.hosts {
-                    println!("{}", h.ip);
+                    let os = h.os.as_ref().map(|o| format!("  système probable : {} (confiance {})", o.family, o.confidence)).unwrap_or_default();
+                    let ttl = h.ttl.map(|t| format!("  TTL {t}")).unwrap_or_default();
+                    println!("{}{ttl}{os}", h.ip);
                     for o in &h.open {
+                        let what = [o.product.clone(), o.version.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
                         println!(
-                            "  OUVERT {:<6} {:<24} {}",
-                            o.port,
+                            "  {:<9} {:<22} {}",
+                            format!("{}/tcp", o.port),
                             o.service.clone().unwrap_or_else(|| "?".into()),
-                            o.banner.clone().unwrap_or_default()
+                            if what.is_empty() { o.banner.clone().unwrap_or_default() } else { what }
                         );
-                        if let Some(risk) = &o.risk {
-                            println!("         ! {risk}");
+                        if !o.extra.is_empty() {
+                            println!("            {}", o.extra.join(" · "));
+                        }
+                        if let Some(t) = &o.tls {
+                            println!(
+                                "            {} · certificat {} · émis par {} · expire {}{}",
+                                t.version,
+                                t.subject.as_deref().unwrap_or("?"),
+                                t.issuer.as_deref().unwrap_or("?"),
+                                t.not_after.as_deref().unwrap_or("?"),
+                                if t.self_signed { " · auto-signé" } else { "" }
+                            );
+                        }
+                        for w in o.weakness.iter().chain(o.risk.iter()) {
+                            println!("            ! {w}");
+                        }
+                    }
+                    for u in &h.udp {
+                        println!(
+                            "  {:<9} {:<22} {:<14} {}",
+                            format!("{}/udp", u.port),
+                            u.service.clone().unwrap_or_else(|| "?".into()),
+                            u.state,
+                            u.detail.clone().unwrap_or_default()
+                        );
+                        if let Some(w) = &u.weakness {
+                            println!("            ! {w}");
                         }
                     }
                 }
-                let n: usize = r.hosts.iter().map(|h| h.open.len()).sum();
+                let n: usize = r.hosts.iter().map(|h| h.open.len() + h.udp.iter().filter(|u| u.state == "open").count()).sum();
                 println!("{n} port(s) ouvert(s), {} essai(s) en {:.1} s", r.probes, r.seconds);
             }
         }

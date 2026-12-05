@@ -67,7 +67,9 @@ sert à tester cette protection dans la CI.
 L'écran **Réseau** de l'interface (et `cubic-defender net …` en ligne de commande) agit uniquement sur le **périmètre autorisé** : les réseaux et adresses que vous déclarez avoir le droit d'analyser (votre réseau, un client sous mandat, un laboratoire). Toute action, y compris un refus, est inscrite dans un journal d'audit (date, utilisateur Windows, cible, résultat). Une action vise au maximum 4096 adresses ; il n'y a pas de scan « au hasard » d'Internet.
 
 - **Découverte** : ping de chaque adresse puis lecture de la table ARP de Windows (les appareils qui ne répondent pas au ping apparaissent quand même), avec adresse MAC, nom et temps de réponse. Carte du réseau autour de la passerelle.
-- **Scan de ports TCP** (connexion complète, sans droits administrateur) : service, réponse du service (bannière), ports sensibles signalés (partage Windows, bureau à distance, bases de données…).
+- **Scan de ports TCP** (connexion complète, sans droits administrateur), avec **identification des services et versions** par nos propres sondes : HTTP (serveur, titre de page), TLS (version, certificat, expiration, auto-signé), SSH, FTP, SMTP, POP3, IMAP, VNC, Telnet, SMB (version, signature exigée ou non), bureau à distance (NLA), MySQL/MariaDB, PostgreSQL, Redis. Faiblesses constatées et ports sensibles signalés.
+- **Scan UDP** des ports courants (`--udp top`) : DNS (version), NTP, NetBIOS (nom du poste), SNMP, UPnP, SIP, TFTP, SQL Server Browser, mDNS, Memcached. États : ouvert, fermé, ou « ouvert ou filtré » (pas de réponse).
+- **Système probable** (Windows, Linux, iPhone, imprimante, caméra, équipement réseau…) d'après le TTL du ping et les services vus, avec un niveau de confiance. Pas de paquets forgés : pas besoin de Npcap ni des droits administrateur.
 - **Connexions actives** : quel programme parle à quelle adresse, filtre « vers Internet ».
 
 ```
@@ -75,6 +77,7 @@ cubic-defender net scope add-local                 # ajoute votre réseau local
 cubic-defender net scope add 10.0.0.0/24 --label "Client X, mandat du 12/01"
 cubic-defender net discover 192.168.1.0/24
 cubic-defender net scan 192.168.1.1 --ports top    # ou all, 1-1024, 22,80,443
+cubic-defender net scan 192.168.1.1 --udp top      # ajoute les ports UDP courants
 cubic-defender net connections --internet
 cubic-defender net audit
 ```

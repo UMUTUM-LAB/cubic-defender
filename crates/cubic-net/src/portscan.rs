@@ -1,8 +1,11 @@
-//! Scan de ports TCP par connexion complète (pas de paquets forgés : aucun
-//! droit administrateur ni pilote requis), avec lecture de la bannière.
+//! Scan de ports par connexion complète (pas de paquets forgés : aucun droit
+//! administrateur ni pilote requis), puis identification des services
+//! ([`crate::fingerprint`]), scan UDP ([`crate::udp`]) et estimation du
+//! système ([`crate::osguess`]).
 
+use crate::fingerprint::{self, TlsInfo};
+use crate::udp::{self, UdpPort};
 use serde::Serialize;
-use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -11,32 +14,50 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct ScanOptions {
     pub ports: Vec<u16>,
+    pub udp_ports: Vec<u16>,
     /// Délai de connexion par port.
     pub timeout: Duration,
     /// Connexions simultanées.
     pub workers: usize,
-    pub banners: bool,
+    /// Identifier services et versions (sinon simple bannière).
+    pub versions: bool,
 }
 
 impl Default for ScanOptions {
     fn default() -> Self {
-        Self { ports: crate::services::TOP_PORTS.to_vec(), timeout: Duration::from_millis(800), workers: 128, banners: true }
+        Self {
+            ports: crate::services::TOP_PORTS.to_vec(),
+            udp_ports: Vec::new(),
+            timeout: Duration::from_millis(800),
+            workers: 128,
+            versions: true,
+        }
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OpenPort {
     pub port: u16,
+    /// Service : celui identifié, sinon le nom usuel du port.
     pub service: Option<String>,
+    pub product: Option<String>,
+    pub version: Option<String>,
     pub banner: Option<String>,
-    /// Remarque de sécurité si le port est sensible.
+    pub extra: Vec<String>,
+    pub tls: Option<TlsInfo>,
+    /// Remarque de sécurité liée au port (service sensible).
     pub risk: Option<String>,
+    /// Faiblesse constatée par la sonde.
+    pub weakness: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HostPorts {
     pub ip: IpAddr,
     pub open: Vec<OpenPort>,
+    pub udp: Vec<UdpPort>,
+    pub ttl: Option<u8>,
+    pub os: Option<crate::osguess::OsGuess>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -47,110 +68,119 @@ pub struct ScanReport {
     pub cancelled: bool,
 }
 
-/// Lance le scan. `progress(fait, total)` est appelé régulièrement.
-pub fn scan(targets: &[IpAddr], opts: &ScanOptions, cancel: &AtomicBool, progress: impl Fn(u64, u64) + Sync) -> ScanReport {
-    let start = std::time::Instant::now();
-    let total = (targets.len() * opts.ports.len()) as u64;
+/// Exécute `f` sur chaque élément avec `workers` fils, en s'arrêtant si `cancel`.
+fn parallel<T: Sync, R: Send>(items: &[T], workers: usize, cancel: &AtomicBool, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
-    let done = AtomicU64::new(0);
-    let found: Mutex<Vec<(IpAddr, OpenPort)>> = Mutex::new(Vec::new());
-    let workers = opts.workers.clamp(1, 512).min(total.max(1) as usize);
+    let out = Mutex::new(Vec::new());
     std::thread::scope(|s| {
-        for _ in 0..workers {
+        for _ in 0..workers.clamp(1, 512).min(items.len().max(1)) {
             s.spawn(|| loop {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                if i as u64 >= total {
-                    return;
-                }
-                let ip = targets[i / opts.ports.len()];
-                let port = opts.ports[i % opts.ports.len()];
-                if let Some(p) = probe(ip, port, opts) {
-                    found.lock().unwrap().push((ip, p));
-                }
-                let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if d.is_multiple_of(64) || d == total {
-                    progress(d, total);
-                }
+                let Some(it) = items.get(i) else { return };
+                let r = f(it);
+                out.lock().unwrap().push(r);
             });
         }
     });
-    let mut hosts: Vec<HostPorts> = Vec::new();
-    let mut all = found.into_inner().unwrap();
-    all.sort_by_key(|a| (a.0, a.1.port));
-    for (ip, p) in all {
-        match hosts.last_mut() {
-            Some(h) if h.ip == ip => h.open.push(p),
-            _ => hosts.push(HostPorts { ip, open: vec![p] }),
+    out.into_inner().unwrap()
+}
+
+/// Lance le scan. `progress(fait, total)` est appelé régulièrement.
+pub fn scan(targets: &[IpAddr], opts: &ScanOptions, cancel: &AtomicBool, progress: impl Fn(u64, u64) + Sync) -> ScanReport {
+    let start = std::time::Instant::now();
+    let jobs: Vec<(IpAddr, u16)> = targets.iter().flat_map(|ip| opts.ports.iter().map(move |p| (*ip, *p))).collect();
+    let udp_jobs: Vec<(IpAddr, u16)> = targets.iter().flat_map(|ip| opts.udp_ports.iter().map(move |p| (*ip, *p))).collect();
+    let total = (jobs.len() + udp_jobs.len()) as u64;
+    let done = AtomicU64::new(0);
+    let tick = || {
+        let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if d.is_multiple_of(32) || d == total {
+            progress(d, total);
         }
+    };
+
+    // 1. Connexions TCP.
+    let mut open: Vec<(IpAddr, u16)> = parallel(&jobs, opts.workers, cancel, |(ip, port)| {
+        let ok = TcpStream::connect_timeout(&SocketAddr::new(*ip, *port), opts.timeout).is_ok();
+        tick();
+        ok.then_some((*ip, *port))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    open.sort();
+
+    // 2. Identification des services ouverts.
+    let mut ports: Vec<(IpAddr, OpenPort)> = parallel(&open, 32, cancel, |(ip, port)| {
+        let info = if opts.versions {
+            fingerprint::identify(*ip, *port, opts.timeout.max(Duration::from_millis(1500)))
+        } else {
+            Default::default()
+        };
+        (
+            *ip,
+            OpenPort {
+                port: *port,
+                service: info.protocol.clone().or_else(|| crate::services::name(*port).map(str::to_string)),
+                product: info.product,
+                version: info.version,
+                banner: info.banner,
+                extra: info.extra,
+                tls: info.tls,
+                risk: crate::services::risk(*port).map(str::to_string),
+                weakness: info.weakness,
+            },
+        )
+    });
+    ports.sort_by_key(|(ip, p)| (*ip, p.port));
+
+    // 3. UDP (moins de fils : les réponses « port injoignable » sont limitées en débit).
+    let mut udps: Vec<(IpAddr, UdpPort)> = parallel(&udp_jobs, 16, cancel, |(ip, port)| {
+        let r = udp::probe(*ip, *port, Duration::from_millis(1200));
+        tick();
+        (*ip, r)
+    });
+    udps.sort_by_key(|(ip, u)| (*ip, u.port));
+
+    // 4. Regroupement par machine, TTL et estimation du système.
+    let mut hosts: Vec<HostPorts> = Vec::new();
+    for ip in targets {
+        let open: Vec<OpenPort> = ports.iter().filter(|(i, _)| i == ip).map(|(_, p)| p.clone()).collect();
+        let udp: Vec<UdpPort> = udps.iter().filter(|(i, _)| i == ip).map(|(_, u)| u.clone()).collect();
+        if open.is_empty() && !udp.iter().any(|u| u.state == "open") {
+            continue;
+        }
+        hosts.push(HostPorts { ip: *ip, open, udp, ttl: None, os: None });
+    }
+    let ttls: Vec<(IpAddr, Option<u8>)> = parallel(&hosts.iter().map(|h| h.ip).collect::<Vec<_>>(), 32, cancel, |ip| {
+        (*ip, crate::discover::ping(*ip, 800).map(|(_, t)| t).filter(|t| *t > 0))
+    });
+    for h in hosts.iter_mut() {
+        h.ttl = ttls.iter().find(|(ip, _)| *ip == h.ip).and_then(|(_, t)| *t);
+        let tcp: Vec<u16> = h.open.iter().map(|o| o.port).collect();
+        let udp_open: Vec<u16> = h.udp.iter().filter(|u| u.state == "open").map(|u| u.port).collect();
+        let hints: Vec<String> = h
+            .open
+            .iter()
+            .flat_map(|o| o.extra.iter().cloned().chain(o.product.clone()).chain(o.banner.clone()))
+            .chain(h.udp.iter().filter_map(|u| u.detail.clone()))
+            .collect();
+        h.os = crate::osguess::guess(h.ttl, &tcp, &udp_open, &hints);
     }
     ScanReport { hosts, probes: done.load(Ordering::Relaxed), seconds: start.elapsed().as_secs_f64(), cancelled: cancel.load(Ordering::Relaxed) }
-}
-
-fn probe(ip: IpAddr, port: u16, opts: &ScanOptions) -> Option<OpenPort> {
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::new(ip, port), opts.timeout).ok()?;
-    let banner = if opts.banners { grab_banner(&mut stream, ip, port) } else { None };
-    Some(OpenPort {
-        port,
-        service: crate::services::name(port).map(str::to_string),
-        banner,
-        risk: crate::services::risk(port).map(str::to_string),
-    })
-}
-
-const TLS_PORTS: &[u16] = &[443, 465, 636, 990, 993, 995, 2376, 4443, 5986, 6443, 8443, 9443];
-
-fn grab_banner(stream: &mut TcpStream, ip: IpAddr, port: u16) -> Option<String> {
-    if TLS_PORTS.contains(&port) {
-        return None;
-    }
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
-    let mut buf = [0u8; 512];
-    // Beaucoup de services (SSH, FTP, SMTP...) parlent en premier.
-    let mut n = stream.read(&mut buf).unwrap_or(0);
-    if n == 0 && (crate::services::name(port) == Some("HTTP") || port >= 8000) {
-        let host = match ip {
-            IpAddr::V6(a) => format!("[{a}]"),
-            IpAddr::V4(a) => a.to_string(),
-        };
-        let req = format!("HEAD / HTTP/1.0\r\nHost: {host}\r\nUser-Agent: CubicDefender\r\n\r\n");
-        if stream.write_all(req.as_bytes()).is_ok() {
-            n = stream.read(&mut buf).unwrap_or(0);
-        }
-    }
-    summarize(&buf[..n])
-}
-
-/// Garde l'essentiel d'une réponse : première ligne + en-tête `Server:`.
-fn summarize(b: &[u8]) -> Option<String> {
-    if b.is_empty() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(b);
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let first = lines.next()?.to_string();
-    let server = text.lines().find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.trim().eq_ignore_ascii_case("server").then(|| v.trim().to_string())
-    });
-    let s = match server {
-        Some(sv) if first.starts_with("HTTP/") => format!("{first} · {sv}"),
-        _ => first,
-    };
-    let clean: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect();
-    (!clean.trim().is_empty()).then_some(clean)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::net::TcpListener;
 
     #[test]
-    fn finds_open_port_and_banner() {
+    fn finds_open_port_and_identifies_it() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -158,7 +188,6 @@ mod tests {
                 let _ = c.write_all(b"SSH-2.0-OpenSSH_9.6 test\r\n");
             }
         });
-        // Un port fermé à côté.
         let closed = TcpListener::bind("127.0.0.1:0").unwrap();
         let closed_port = closed.local_addr().unwrap().port();
         drop(closed);
@@ -166,15 +195,11 @@ mod tests {
         let r = scan(&["127.0.0.1".parse().unwrap()], &opts, &AtomicBool::new(false), |_, _| {});
         assert_eq!(r.probes, 2);
         assert_eq!(r.hosts.len(), 1);
-        assert_eq!(r.hosts[0].open.len(), 1);
-        assert_eq!(r.hosts[0].open[0].port, port);
-        assert_eq!(r.hosts[0].open[0].banner.as_deref(), Some("SSH-2.0-OpenSSH_9.6 test"));
-    }
-
-    #[test]
-    fn http_summary() {
-        let s = summarize(b"HTTP/1.1 200 OK\r\nServer: nginx/1.25\r\nContent-Length: 0\r\n\r\n").unwrap();
-        assert_eq!(s, "HTTP/1.1 200 OK · nginx/1.25");
+        let o = &r.hosts[0].open;
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].port, port);
+        assert_eq!(o[0].service.as_deref(), Some("SSH"));
+        assert_eq!((o[0].product.as_deref(), o[0].version.as_deref()), (Some("OpenSSH"), Some("9.6")));
     }
 
     #[test]
