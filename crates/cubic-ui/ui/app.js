@@ -170,6 +170,7 @@ function renderModules(s) {
   if (s) lastStatus = s;
   s = lastStatus;
   if (!s) return;
+  evaluate();
   const on = s.service === "running";
   setMod("rt", on ? "ok" : "warn", on ? `Actif · ${s.watch_paths.length || 4} dossiers surveillés` : "Désactivée : les nouveaux fichiers ne sont pas analysés");
   setMod("rw", on ? "ok" : "warn", on ? "Actif · surveillance des écritures de fichiers" : "Inactif (fonctionne avec la protection en temps réel)");
@@ -183,6 +184,135 @@ function renderModules(s) {
     liveConns == null ? "Lecture des connexions…" : liveBlocked ? `${liveBlocked} connexion(s) vers une adresse listée !` : `${liveConns} connexion(s) Internet surveillée(s), aucune adresse listée`);
 }
 
+/* ---------- indicateurs expliqués : verdict, phrase, graphique ---------- */
+const VERDICT = { ok: "✓ Bon", warn: "! À surveiller", bad: "✕ Danger", idle: "…" };
+function setKpi(id, v, label, meaning) {
+  const k = document.getElementById(id);
+  if (!k) return;
+  k.dataset.v = v;
+  const chip = k.querySelector(".verdict");
+  chip.dataset.v = v;
+  chip.textContent = label || VERDICT[v];
+  if (meaning != null) k.querySelector(".meaning").innerHTML = meaning;
+}
+const plural = (n, one, many) => `${n.toLocaleString("fr-FR")} ${n > 1 ? many : one}`;
+function ago(secs) {
+  const d = Date.now() / 1000 - secs;
+  if (d < 3600) return "il y a " + Math.max(1, Math.round(d / 60)) + " min";
+  if (d < 86400) return "il y a " + Math.round(d / 3600) + " h";
+  const j = Math.round(d / 86400);
+  return j === 1 ? "hier" : `il y a ${j} jours`;
+}
+// La version des règles est une date : AAAAMMJJNN.
+function rulesAgeDays(v) {
+  const m = String(v || "").match(/^(\d{4})(\d{2})(\d{2})/);
+  if (!m) return null;
+  return Math.max(0, Math.floor((Date.now() - new Date(+m[1], +m[2] - 1, +m[3]).getTime()) / 86400000));
+}
+let threatEvents = [];
+async function loadThreatStats() {
+  try { threatEvents = await invoke("recent_events", { limit: 500 }); } catch (_) {}
+  evaluate();
+}
+
+function evaluate() {
+  const s = lastStatus;
+  if (!s) return;
+  const now = Date.now() / 1000;
+  const todo = [];
+  let score = 0;
+  // 1. Protection en temps réel (40 points).
+  const on = s.service === "running";
+  if (on) score += 40; else todo.push(["Activer la protection en temps réel", 40]);
+  // 2. Signatures (20 points) : à jour si moins de 15 jours.
+  const age = rulesAgeDays(s.rules_version);
+  if (s.rules) {
+    const v = age == null ? "ok" : age <= 14 ? "ok" : age <= 45 ? "warn" : "bad";
+    const fresh = age == null ? "" : age === 0 ? "mises à jour aujourd'hui" : `mises à jour ${age === 1 ? "hier" : "il y a " + age + " jours"}`;
+    setKpi("k-rules", v, v === "ok" ? "✓ À jour" : v === "warn" ? "! Bientôt périmées" : "✕ Périmées",
+      `<b>${plural(s.rules, "famille", "familles")} de virus</b> reconnues. Signatures ${fresh}${v === "ok" ? "." : " : cliquez sur « Mettre à jour »."}`);
+    $("#g-rules").style.width = Math.max(6, 100 - (age || 0) * (100 / 45)) + "%";
+    $("#g-rules").dataset.v = v;
+    if (v === "ok") score += 20; else if (v === "warn") { score += 10; todo.push(["Mettre à jour les signatures de virus", 10]); } else todo.push(["Mettre à jour les signatures de virus", 20]);
+  } else {
+    setKpi("k-rules", "idle", "Chargement…", "Chargement des signatures de virus…");
+  }
+  // 3. Menaces : dernière semaine, et menace active non isolée (10 points).
+  const threats = threatEvents.filter((e) => e.event !== "behavior" || e.level === "block");
+  const day = 86400;
+  const last24 = threats.filter((e) => now - e.time < day);
+  const loose = last24.filter((e) => e.event !== "behavior" && !e.quarantine_id);
+  const week = threats.filter((e) => now - e.time < 7 * day).length;
+  if (loose.length) {
+    setKpi("k-threats", "bad", "✕ Action requise", `<b>${plural(loose.length, "fichier dangereux", "fichiers dangereux")}</b> détecté${loose.length > 1 ? "s" : ""} aujourd'hui mais <b>pas isolé${loose.length > 1 ? "s" : ""}</b> : lancez une analyse.`);
+    todo.push(["Isoler les menaces détectées aujourd'hui", 10]);
+  } else {
+    score += 10;
+    if (last24.length) setKpi("k-threats", "warn", "! Attaque bloquée", `<b>${plural(last24.length, "attaque arrêtée", "attaques arrêtées")}</b> aujourd'hui, tout a été neutralisé. ${s.threats_total} depuis l'installation.`);
+    else if (s.threats_total) setKpi("k-threats", "ok", "✓ Rien aujourd'hui", `Aucune menace aujourd'hui. <b>${week}</b> cette semaine, ${s.threats_total} arrêtée${s.threats_total > 1 ? "s" : ""} depuis l'installation${threats[0] ? " (dernière " + ago(threats[0].time) + ")" : ""}.`);
+    else setKpi("k-threats", "ok", "✓ Rien à signaler", "Aucune menace rencontrée depuis l'installation.");
+  }
+  // Histogramme des 7 derniers jours.
+  const days = [];
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  for (let i = 6; i >= 0; i--) {
+    const start = today.getTime() / 1000 - i * day;
+    days.push({ label: new Date(start * 1000).toLocaleDateString("fr-FR", { weekday: "narrow" }), n: threats.filter((e) => e.time >= start && e.time < start + day).length });
+  }
+  const dmax = Math.max(1, ...days.map((d) => d.n));
+  $("#week").innerHTML = days.map((d, i) => `<div class="wd${d.n ? " hit" : ""}${i === 6 ? " today" : ""}"><span class="wn">${d.n || ""}</span><span class="wb" style="height:${d.n ? 12 + (d.n / dmax) * 88 : 6}%"></span><span class="wl">${d.label}</span></div>`).join("");
+  // Quarantaine.
+  const q = s.quarantine_count;
+  setKpi("k-q", "ok", q ? "✓ Sous contrôle" : "✓ Vide",
+    q ? `<b>${plural(q, "fichier dangereux enfermé", "fichiers dangereux enfermés")}</b> : ils ne peuvent plus s'exécuter. Vous pouvez les supprimer définitivement.`
+      : "Aucun fichier isolé. Les fichiers dangereux détectés seront enfermés ici.");
+  // 4. Listes de menaces (10 points).
+  if (homeOsint) {
+    if (now - homeOsint.last_update < 3 * day) score += 10;
+    else todo.push(["Mettre à jour les listes d'adresses malveillantes (vue Carte)", 10]);
+  }
+  // 5. Connexions (20 points) : aucune vers une adresse malveillante.
+  if (liveConns != null) {
+    const hist = connHistory.slice(0, -1);
+    const avg = hist.length ? hist.reduce((a, b) => a + b, 0) / hist.length : liveConns;
+    const diff = avg ? (liveConns - avg) / avg : 0;
+    const tr = $("#t-conns");
+    tr.textContent = hist.length < 3 ? "" : diff > 0.25 ? "▲" : diff < -0.25 ? "▼" : "▬";
+    tr.dataset.dir = diff > 0.25 ? "up" : diff < -0.25 ? "down" : "flat";
+    tr.title = hist.length < 3 ? "" : `moyenne récente : ${Math.round(avg)}`;
+    const trend = hist.length < 3 ? "" : diff > 0.25 ? ", plus que d'habitude" : diff < -0.25 ? ", moins que d'habitude" : ", comme d'habitude";
+    if (liveBlocked) {
+      setKpi("k-conns", "bad", "✕ Danger", `<b>${plural(liveBlocked, "connexion", "connexions")} vers une adresse malveillante connue !</b> Ouvrez la Carte pour voir le programme en cause.`);
+      todo.push(["Couper la connexion vers l'adresse malveillante (vue Carte)", 20]);
+    } else {
+      score += 20;
+      const unusual = hist.length >= 3 && diff > 1 && liveConns > 50;
+      setKpi("k-conns", unusual ? "warn" : "ok", unusual ? "! Inhabituel" : "✓ Normal",
+        `<b>${liveApps} programme${liveApps > 1 ? "s" : ""}</b> échange${liveApps > 1 ? "nt" : ""} avec <b>${liveCountries} pays</b>${trend}. Aucune adresse malveillante.`);
+    }
+  }
+  // Le titre ne doit jamais rassurer à tort.
+  if (on && liveBlocked) {
+    $("#hero-title").textContent = "Protégé, mais une connexion est suspecte";
+    $("#hero-sub").textContent = "Un programme communique avec une adresse malveillante connue : ouvrez la Carte pour le voir.";
+    $("#hero").dataset.state = "risk";
+  } else if (on && $("#hero").dataset.state === "risk") {
+    $("#hero").dataset.state = "running";
+    $("#hero-title").textContent = STATE_TEXT.running[0];
+    $("#hero-sub").textContent = STATE_TEXT.running[1];
+  }
+  // Score global.
+  const sv = score >= 80 ? "ok" : score >= 50 ? "warn" : "bad";
+  const box = $("#score");
+  box.dataset.v = sv;
+  $("#score-v").textContent = `${score}/100 · ${sv === "ok" ? "Bon" : sv === "warn" ? "À améliorer" : "En danger"}`;
+  $("#score-fill").style.width = score + "%";
+  $("#score-todo").innerHTML = todo.length
+    ? todo.sort((a, b) => b[1] - a[1]).map(([t, p]) => `<li>${esc(t)} <span>+${p}</span></li>`).join("")
+    : `<li class="done">Tout est en ordre : rien à faire.</li>`;
+}
+$("#btn-goto-q").addEventListener("click", () => show("quarantine"));
+
 /* ---------- accueil : activité en direct ---------- */
 const ipInfo = new Map();
 const seenConn = new Set();
@@ -192,6 +322,8 @@ let liveBusy = false;
 let liveConns = null;
 let liveBlocked = 0;
 let liveFirst = true;
+let liveApps = 0;
+let liveCountries = 0;
 const feedItems = [];
 
 function feedPush(kind, text, time) {
@@ -216,6 +348,8 @@ function drawSpark() {
   const line = "M" + pts.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" L");
   $("#spark .line").setAttribute("d", line);
   $("#spark .area").setAttribute("d", line + " L120,30 L0,30 Z");
+  const avg = v.reduce((a, b) => a + b, 0) / n, ay = (28 - ((avg - min) / (max - min || 1)) * 24).toFixed(1);
+  $("#spark .avg").setAttribute("d", `M0,${ay} L120,${ay}`);
 }
 
 async function liveTick() {
@@ -261,6 +395,8 @@ async function liveTick() {
     liveFirst = false;
     liveConns = conns.length;
     liveBlocked = blocked;
+    liveApps = Object.keys(byApp).length;
+    liveCountries = Object.keys(countries).length;
     countUp($("#st-conns"), conns.length);
     connHistory.push(conns.length);
     if (connHistory.length > 30) connHistory.shift();
@@ -878,6 +1014,8 @@ $("#ba-more").addEventListener("click", () => show("journal"));
 refreshStatus();
 refreshAlert();
 loadFeedHistory();
+loadThreatStats();
+setInterval(loadThreatStats, 60000);
 setTimeout(liveTick, 400);
 setInterval(() => { if ($("#view-home").classList.contains("active")) { refreshStatus(); refreshAlert(); liveTick(); } }, 5000);
 

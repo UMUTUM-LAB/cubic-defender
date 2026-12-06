@@ -71,6 +71,12 @@
             <span class="eyebrow">Centre de sécurité</span>
             <h1 id="hero-title">Vérification…</h1>
             <p id="hero-sub">Lecture de l'état de la protection.</p>
+            <div class="score" id="score" data-v="idle">
+              <div class="score-head"><span>Niveau de sécurité</span><strong id="score-v">–</strong></div>
+              <div class="score-bar"><span id="score-fill"></span><i style="left:50%"></i><i style="left:80%"></i></div>
+              <div class="score-scale"><span>Danger</span><span>À améliorer</span><span>Bon</span></div>
+              <ul class="score-todo" id="score-todo"></ul>
+            </div>
             <div class="hero-actions">
               <button class="btn primary" id="btn-protect" disabled>…</button>
               <button class="btn" id="btn-quick-home">Analyse rapide</button>
@@ -78,12 +84,31 @@
           </div>
         </header>
         <div class="kpis">
-          <div class="kpi" data-tone="accent"><span class="k">Règles de détection</span><span class="v" id="st-rules">–</span>
-            <span class="sub"><span id="st-rules-v">–</span> · <button class="link" id="btn-update">Mettre à jour</button></span></div>
-          <div class="kpi" data-tone="bad"><span class="k">Menaces bloquées</span><span class="v" id="st-threats">–</span><span class="sub">depuis l'installation</span></div>
-          <div class="kpi" data-tone="warn"><span class="k">En quarantaine</span><span class="v" id="st-q">–</span><span class="sub">fichiers isolés</span></div>
-          <div class="kpi" data-tone="accent2"><span class="k">Connexions Internet</span><span class="v" id="st-conns">–</span>
-            <svg class="spark" id="spark" viewBox="0 0 120 30" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
+          <div class="kpi" id="k-rules" data-tone="accent">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-shield"/></svg></span><span class="k">Virus reconnus</span><span class="verdict" data-v="idle">…</span></div>
+            <span class="v" id="st-rules">–</span>
+            <p class="meaning" id="m-rules">Signatures de logiciels malveillants que l'antivirus sait reconnaître.</p>
+            <div class="gauge" title="Fraîcheur des signatures"><span id="g-rules"></span></div>
+            <span class="sub"><span id="st-rules-v">–</span> · <button class="link" id="btn-update">Mettre à jour</button></span>
+          </div>
+          <div class="kpi" id="k-threats" data-tone="bad">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-alert"/></svg></span><span class="k">Menaces arrêtées</span><span class="verdict" data-v="idle">…</span></div>
+            <span class="v" id="st-threats">–</span>
+            <p class="meaning" id="m-threats">Fichiers dangereux bloqués avant qu'ils puissent agir.</p>
+            <div class="week" id="week" title="Menaces arrêtées sur les 7 derniers jours"></div>
+          </div>
+          <div class="kpi" id="k-q" data-tone="warn">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-box"/></svg></span><span class="k">En quarantaine</span><span class="verdict" data-v="idle">…</span></div>
+            <span class="v" id="st-q">–</span>
+            <p class="meaning" id="m-q">Fichiers isolés : ils ne peuvent plus s'exécuter.</p>
+            <button class="link" id="btn-goto-q">Voir les fichiers isolés</button>
+          </div>
+          <div class="kpi" id="k-conns" data-tone="accent2">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-globe"/></svg></span><span class="k">Connexions Internet</span><span class="verdict" data-v="idle">…</span></div>
+            <span class="v"><span id="st-conns">–</span> <span class="trend" id="t-conns"></span></span>
+            <p class="meaning" id="m-conns">Échanges en cours entre vos programmes et Internet.</p>
+            <svg class="spark" id="spark" viewBox="0 0 120 30" preserveAspectRatio="none"><path class="area"/><path class="avg"/><path class="line"/></svg>
+          </div>
         </div>
       </div>
       <p class="msg error" id="status-error" hidden>
