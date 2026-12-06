@@ -494,7 +494,7 @@ impl Analyzer {
             .map(|(ip, (p, s, r))| HostStat { ip, packets: p, bytes_sent: s, bytes_received: r, public: crate::connections::is_public(ip) })
             .collect();
         hosts.sort_by_key(|h| std::cmp::Reverse(h.bytes_sent + h.bytes_received));
-        hosts.truncate(30);
+        hosts.truncate(300);
         let mut conversations: Vec<Conversation> = self
             .convs
             .into_iter()

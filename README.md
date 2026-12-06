@@ -87,6 +87,26 @@ cubic-defender net audit
 
 Périmètre et journal : `%LOCALAPPDATA%\CubicDefender\net-scope.json` et `net-audit.jsonl`. Une cible hors périmètre est refusée (code de sortie 3).
 
+## Carte des menaces (OSINT)
+
+La vue **Carte** montre sur une carte du monde où se trouvent les machines avec lesquelles cet ordinateur communique (connexions actives et, au choix, la dernière capture de paquets), avec des liaisons depuis votre pays. Chaque adresse est comparée à des listes publiques d'adresses malveillantes : une correspondance déclenche une alerte qui nomme le programme responsable. L'onglet Réseau › Connexions affiche aussi le pays et l'opérateur de chaque adresse.
+
+Tout est **local et passif** : aucune adresse n'est envoyée à un service en ligne, et il n'y a aucun scan d'Internet.
+
+- **Pays** : base DB-IP « IP to Country Lite » intégrée au programme (hors ligne).
+- **Opérateur** (AS) : tables de routage BGP publiques, téléchargées à la demande (~40 Mo).
+- **Listes de blocage** : abuse.ch Feodo Tracker (serveurs de commande de botnets), mise à jour automatique une fois par jour (quelques Ko), plus vos **listes personnelles** : fichiers `.txt` (une IP ou un réseau CIDR par ligne) dans `%LOCALAPPDATA%\CubicDefender\osint\listes-personnelles`.
+
+```
+cubic-defender osint status
+cubic-defender osint update                     # --lists-only : seulement les listes
+cubic-defender osint lookup 8.8.8.8 41.202.219.1
+cubic-defender osint map                        # --latest-capture, --capture f.pcapng, --json
+cubic-defender osint home CM                    # pays « chez moi » (sinon réglage de Windows)
+```
+
+Sources et licences : `crates/cubic-osint/data/SOURCES.txt`. Géolocalisation IP par DB-IP (https://db-ip.com), CC BY 4.0 ; fond de carte Natural Earth (domaine public).
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :
@@ -134,6 +154,7 @@ cubic-defender scan -v C:\dossier-de-test
 | `crates/cubic-monitor` | Surveillance des dossiers en temps réel + configuration |
 | `crates/cubic-service` | Exécutable `cubic-defender-service.exe` (service Windows) |
 | `crates/cubic-net` | Analyse réseau : périmètre, audit, découverte, scan de ports, connexions |
+| `crates/cubic-osint` | OSINT : pays et opérateur des IP, listes de blocage, carte des menaces |
 | `crates/cubic-ui` | Exécutable `cubic-defender-ui.exe` (interface Tauri, pages dans `ui/`) |
 | `.github/workflows` | Compilation et tests automatiques sous Windows |
 

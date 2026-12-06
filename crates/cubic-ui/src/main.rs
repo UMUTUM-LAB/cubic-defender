@@ -28,6 +28,7 @@ struct AppState {
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     net_cancel: Arc<AtomicBool>,
+    osint: Arc<std::sync::Mutex<Option<Arc<cubic_osint::Osint>>>>,
 }
 
 impl AppState {
@@ -403,6 +404,99 @@ async fn net_connections() -> Result<Vec<Connection>, String> {
     background(cubic_net::connections::list).await
 }
 
+// ------------------------------------------------------------------ OSINT ----
+
+/// Bases OSINT chargées (attend le chargement initial si besoin, hors thread principal).
+fn osint_db(slot: &std::sync::Mutex<Option<Arc<cubic_osint::Osint>>>) -> Arc<cubic_osint::Osint> {
+    if let Some(o) = slot.lock().unwrap().clone() {
+        return o;
+    }
+    let o = Arc::new(cubic_osint::Osint::load(&cubic_osint::default_dir()));
+    slot.lock().unwrap().get_or_insert(o).clone()
+}
+
+fn osint_reload(slot: &std::sync::Mutex<Option<Arc<cubic_osint::Osint>>>) -> Arc<cubic_osint::Osint> {
+    let o = Arc::new(cubic_osint::Osint::load(&cubic_osint::default_dir()));
+    *slot.lock().unwrap() = Some(o.clone());
+    o
+}
+
+#[tauri::command]
+async fn osint_status(state: State<'_, AppState>) -> Result<cubic_osint::Status, String> {
+    let slot = state.osint.clone();
+    background(move || osint_db(&slot).status().clone()).await
+}
+
+/// Télécharge les listes publiques. `full` : aussi les opérateurs (~40 Mo, une minute environ).
+#[tauri::command]
+async fn osint_update(state: State<'_, AppState>, full: bool) -> Result<Vec<cubic_osint::UpdateItem>, String> {
+    let slot = state.osint.clone();
+    background(move || {
+        let items = cubic_osint::update_audited(&cubic_osint::default_dir(), &ops::Paths::default().audit, full, |_| {});
+        osint_reload(&slot);
+        items
+    })
+    .await
+}
+
+#[tauri::command]
+async fn osint_map(state: State<'_, AppState>, connections: bool, capture: bool) -> Result<cubic_osint::map::ThreatMap, String> {
+    let slot = state.osint.clone();
+    background(move || {
+        let req = cubic_osint::map::MapRequest { connections, capture: capture.then_some(None) };
+        cubic_osint::map::collect(&osint_db(&slot), &req)
+    })
+    .await
+}
+
+/// `code` vide ou `auto` : pays des réglages régionaux de Windows.
+#[tauri::command]
+async fn osint_set_home(state: State<'_, AppState>, code: String) -> Result<cubic_osint::Status, String> {
+    let slot = state.osint.clone();
+    background(move || {
+        let code = code.trim().to_ascii_uppercase();
+        let home = match code.as_str() {
+            "" | "AUTO" => None,
+            c if c.len() == 2 && c.chars().all(|x| x.is_ascii_uppercase()) => Some(c.to_string()),
+            _ => return Err("code pays invalide".to_string()),
+        };
+        cubic_osint::Settings { home }.save(&cubic_osint::default_dir())?;
+        Ok(osint_reload(&slot).status().clone())
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn osint_lookup(state: State<'_, AppState>, ips: Vec<String>) -> Result<Vec<cubic_osint::IpInfo>, String> {
+    let slot = state.osint.clone();
+    background(move || {
+        let o = osint_db(&slot);
+        ips.iter().filter_map(|s| s.parse().ok()).take(2000).map(|ip| o.lookup(ip)).collect()
+    })
+    .await
+}
+
+/// Ouvre le dossier des listes personnelles dans l'Explorateur.
+#[tauri::command]
+async fn osint_open_custom(state: State<'_, AppState>) -> Result<(), String> {
+    let slot = state.osint.clone();
+    background(move || {
+        let dir = cubic_osint::default_dir().join(cubic_osint::CUSTOM_DIR);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let readme = dir.join("LISEZMOI.txt");
+        if !readme.exists() {
+            let _ = std::fs::write(
+                &readme,
+                "Déposez ici vos listes de blocage (fichiers .txt) : une adresse IP ou un réseau CIDR par ligne,\r\n\
+                 lignes commençant par # ignorées. Puis cliquez sur « Actualiser » dans la vue Carte.\r\n",
+            );
+        }
+        osint_reload(&slot);
+        std::process::Command::new("explorer").arg(&dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 fn capture_stop_file() -> PathBuf {
     std::env::temp_dir().join(format!("cubic-capture-stop-{}.flag", std::process::id()))
 }
@@ -489,7 +583,17 @@ fn main() {
         cancel: Arc::new(AtomicBool::new(false)),
         paused: Arc::new(AtomicBool::new(false)),
         net_cancel: Arc::new(AtomicBool::new(false)),
+        osint: Default::default(),
     };
+    // Bases OSINT (géolocalisation, opérateurs, listes) chargées en arrière-plan.
+    {
+        let slot = state.osint.clone();
+        std::thread::spawn(move || {
+            lower_thread_priority();
+            let o = Arc::new(cubic_osint::Osint::load(&cubic_osint::default_dir()));
+            slot.lock().unwrap().get_or_insert(o);
+        });
+    }
     // Compilation des règles en arrière-plan, à priorité réduite.
     {
         let (slot, err) = (state.engine.clone(), state.engine_error.clone());
@@ -523,7 +627,13 @@ fn main() {
             net_capture,
             net_capture_stop,
             net_capture_available,
-            net_audit
+            net_audit,
+            osint_status,
+            osint_update,
+            osint_map,
+            osint_set_home,
+            osint_lookup,
+            osint_open_custom
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer l'interface");

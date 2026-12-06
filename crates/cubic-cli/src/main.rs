@@ -63,6 +63,46 @@ enum Command {
         #[command(subcommand)]
         action: NetAction,
     },
+    /// Renseignement en sources ouvertes : pays et opérateur des IP, listes de blocage, carte des menaces
+    Osint {
+        #[command(subcommand)]
+        action: OsintAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum OsintAction {
+    /// État des bases (géolocalisation, opérateurs, listes de blocage)
+    Status,
+    /// Télécharge les listes publiques (abuse.ch Feodo Tracker, opérateurs BGP ~40 Mo)
+    Update {
+        /// Seulement les listes de blocage (quelques Ko)
+        #[arg(long)]
+        lists_only: bool,
+    },
+    /// Pays, opérateur et listes de blocage d'une ou plusieurs adresses (hors ligne)
+    Lookup {
+        #[arg(required = true)]
+        ips: Vec<std::net::IpAddr>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Carte des menaces : pays des machines avec lesquelles l'ordinateur communique
+    Map {
+        /// N'utilise pas les connexions actives
+        #[arg(long)]
+        no_connections: bool,
+        /// Inclut la capture la plus récente
+        #[arg(long)]
+        latest_capture: bool,
+        /// Inclut ce fichier de capture (.pcapng / .pcap)
+        #[arg(long)]
+        capture: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Définit le pays de « chez soi » (code ISO à deux lettres, ou « auto »)
+    Home { code: String },
 }
 
 #[derive(Subcommand)]
@@ -316,6 +356,7 @@ fn run() -> Result<ExitCode> {
         }
 
         Command::Net { action } => run_net(action),
+        Command::Osint { action } => run_osint(action),
 
         Command::Quarantine { action } => {
             let vault = Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?;
@@ -341,6 +382,107 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn human_bytes(b: u64) -> String {
+    match b {
+        b if b >= 1 << 30 => format!("{:.1} Go", b as f64 / (1u64 << 30) as f64),
+        b if b >= 1 << 20 => format!("{:.1} Mo", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{:.1} Ko", b as f64 / 1024.0),
+        b => format!("{b} o"),
+    }
+}
+
+fn run_osint(action: OsintAction) -> Result<ExitCode> {
+    use cubic_osint::{map, Osint, Settings};
+    let dir = cubic_osint::default_dir();
+    match action {
+        OsintAction::Status => {
+            let o = Osint::load(&dir);
+            let s = o.status();
+            println!("Dossier : {}", s.dir);
+            println!("Géolocalisation : DB-IP édition {} (intégrée) - {}", s.geo_edition, s.geo_attribution);
+            println!("Opérateurs (AS) : {} plages{}", s.asn_entries, if s.asn_entries == 0 { " - lancez « osint update »" } else { "" });
+            for l in &s.lists {
+                println!("Liste {} [{}] : {} adresse(s){}", l.name, l.license, l.entries, if l.updated == 0 && !l.custom { ", jamais téléchargée" } else { "" });
+            }
+            match (&s.home, s.home_from) {
+                (Some(h), Some(f)) => println!("Chez soi : {h} ({f})"),
+                _ => println!("Chez soi : inconnu (cubic-defender osint home XX)"),
+            }
+        }
+        OsintAction::Update { lists_only } => {
+            let items = cubic_osint::update_audited(&dir, &cubic_net::audit::default_path(), !lists_only, |name| println!("Téléchargement : {name}..."));
+            let mut failed = 0;
+            for i in &items {
+                match &i.error {
+                    None => println!("  {} : {} entrée(s), {}", i.name, i.entries, human_bytes(i.bytes)),
+                    Some(e) => {
+                        failed += 1;
+                        println!("  {} : ÉCHEC - {e}", i.name)
+                    }
+                }
+            }
+            if failed == items.len() {
+                return Ok(ExitCode::from(1));
+            }
+        }
+        OsintAction::Lookup { ips, json } => {
+            let o = Osint::load(&dir);
+            for ip in ips {
+                let i = o.lookup(ip);
+                if json {
+                    println!("{}", serde_json::to_string(&i)?);
+                    continue;
+                }
+                let place = if !i.public { "adresse locale ou réservée".to_string() } else { i.country.clone().unwrap_or_else(|| "pays inconnu".into()) };
+                let op = match (i.asn, &i.org) {
+                    (Some(a), Some(o)) => format!(", AS{a} {o}"),
+                    _ => String::new(),
+                };
+                println!("{ip} : {place}{op}");
+                for h in &i.blocklists {
+                    println!("  LISTÉE par {} : {}", h.list, h.meaning);
+                }
+            }
+        }
+        OsintAction::Map { no_connections, latest_capture, capture, json } => {
+            let o = Osint::load(&dir);
+            let req = map::MapRequest {
+                connections: !no_connections,
+                capture: if capture.is_some() { Some(capture) } else if latest_capture { Some(None) } else { None },
+            };
+            let m = map::collect(&o, &req);
+            if json {
+                println!("{}", serde_json::to_string(&m)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            if let Some(f) = &m.capture_file {
+                println!("Capture : {f}");
+            }
+            if let Some(e) = &m.capture_error {
+                println!("Capture : {e}");
+            }
+            println!("{} adresse(s) publique(s) dans {} pays ({} de pays inconnu). Chez soi : {}", m.endpoints.len(), m.countries.len(), m.unknown, m.home.as_deref().unwrap_or("?"));
+            for c in &m.countries {
+                println!("  {}  {:>4} machine(s)  {:>4} connexion(s)  {:>9}{}", c.code, c.endpoints, c.connections, human_bytes(c.bytes), if c.blocked > 0 { format!("  {} LISTÉE(S)", c.blocked) } else { String::new() });
+            }
+            for a in &m.alerts {
+                println!("ALERTE ({}) : {}", a.severity, a.text);
+            }
+        }
+        OsintAction::Home { code } => {
+            let code = code.trim().to_ascii_uppercase();
+            let home = match code.as_str() {
+                "AUTO" | "" => None,
+                c if c.len() == 2 && c.chars().all(|x| x.is_ascii_uppercase()) => Some(c.to_string()),
+                _ => anyhow::bail!("code pays attendu : deux lettres (FR, CM, SN...) ou « auto »"),
+            };
+            Settings { home }.save(&dir).map_err(anyhow::Error::msg)?;
+            println!("Chez soi : {}", Osint::load(&dir).status().home.as_deref().unwrap_or("inconnu"));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_net(action: NetAction) -> Result<ExitCode> {
