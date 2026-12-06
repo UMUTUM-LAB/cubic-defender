@@ -46,14 +46,46 @@
   <main>
     <!-- ACCUEIL -->
     <section class="view active" id="view-home">
-      <header class="hero" id="hero" data-state="unknown">
-        <div class="hero-icon"><svg class="shield"><use href="#i-shield"/></svg><svg class="mark"><use href="#i-check"/></svg></div>
-        <div class="hero-text">
-          <h1 id="hero-title">Vérification…</h1>
-          <p id="hero-sub">Lecture de l'état de la protection.</p>
+      <div class="cmd-top">
+        <header class="card hero" id="hero" data-state="unknown">
+          <div class="radar" aria-hidden="true">
+            <svg class="radar-svg" viewBox="0 0 200 200">
+              <defs>
+                <radialGradient id="rg-core"><stop offset="0" stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+                <linearGradient id="rg-sweep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="currentColor" stop-opacity="0"/><stop offset="1" stop-color="currentColor" stop-opacity=".55"/></linearGradient>
+              </defs>
+              <circle cx="100" cy="100" r="96" class="ring r0"/>
+              <circle cx="100" cy="100" r="80" class="ring r1"/>
+              <circle cx="100" cy="100" r="62" class="ring r2"/>
+              <circle cx="100" cy="100" r="44" class="ring r3"/>
+              <path class="cross" d="M100 4v192M4 100h192"/>
+              <g class="sweep"><path d="M100 100L100 4A96 96 0 0 1 183 52Z" fill="url(#rg-sweep)"/></g>
+              <g class="orbit o1"><circle cx="100" cy="20" r="3"/></g>
+              <g class="orbit o2"><circle cx="100" cy="38" r="2.4"/></g>
+              <g class="orbit o3"><circle cx="100" cy="56" r="2"/></g>
+              <circle cx="100" cy="100" r="60" fill="url(#rg-core)" class="core-glow"/>
+            </svg>
+            <div class="hero-icon"><svg class="shield"><use href="#i-shield"/></svg><svg class="mark"><use href="#i-check"/></svg></div>
+          </div>
+          <div class="hero-text">
+            <span class="eyebrow">Centre de sécurité</span>
+            <h1 id="hero-title">Vérification…</h1>
+            <p id="hero-sub">Lecture de l'état de la protection.</p>
+            <div class="hero-actions">
+              <button class="btn primary" id="btn-protect" disabled>…</button>
+              <button class="btn" id="btn-quick-home">Analyse rapide</button>
+            </div>
+          </div>
+        </header>
+        <div class="kpis">
+          <div class="kpi" data-tone="accent"><span class="k">Règles de détection</span><span class="v" id="st-rules">–</span>
+            <span class="sub"><span id="st-rules-v">–</span> · <button class="link" id="btn-update">Mettre à jour</button></span></div>
+          <div class="kpi" data-tone="bad"><span class="k">Menaces bloquées</span><span class="v" id="st-threats">–</span><span class="sub">depuis l'installation</span></div>
+          <div class="kpi" data-tone="warn"><span class="k">En quarantaine</span><span class="v" id="st-q">–</span><span class="sub">fichiers isolés</span></div>
+          <div class="kpi" data-tone="accent2"><span class="k">Connexions Internet</span><span class="v" id="st-conns">–</span>
+            <svg class="spark" id="spark" viewBox="0 0 120 30" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
         </div>
-        <button class="btn primary" id="btn-protect" disabled>…</button>
-      </header>
+      </div>
       <p class="msg error" id="status-error" hidden>
         <span id="status-error-text"></span>
         <button class="link" id="btn-retry">Réessayer</button>
@@ -65,22 +97,31 @@
         <button class="link" id="ba-more">Voir le journal</button>
       </div>
 
-      <div class="stats">
-        <div class="stat"><span class="k">Règles de détection</span><span class="v" id="st-rules">–</span>
-          <span class="sub"><span id="st-rules-v">–</span> · <button class="link" id="btn-update">Mettre à jour</button></span></div>
-        <div class="stat"><span class="k">Menaces bloquées</span><span class="v" id="st-threats">–</span></div>
-        <div class="stat"><span class="k">En quarantaine</span><span class="v" id="st-q">–</span></div>
-      </div>
-
-      <div class="grid2">
-        <div class="card">
-          <h2>Analyse rapide</h2>
-          <p class="muted">Vérifie vos Téléchargements, Bureau et Documents.</p>
-          <button class="btn" id="btn-quick-home">Lancer l'analyse rapide</button>
+      <div class="cmd-grid">
+        <div class="card live-map">
+          <div class="card-head"><h2><span class="live-dot"></span>Communications en direct</h2>
+            <button class="link" id="btn-open-map">Ouvrir la carte</button></div>
+          <svg id="home-world" class="world" role="img" aria-label="Pays contactés en ce moment"></svg>
+          <p class="muted small-text" id="home-world-info">–</p>
         </div>
-        <div class="card">
-          <h2>Dossiers surveillés en temps réel</h2>
-          <ul class="paths" id="watch-list"><li class="muted">–</li></ul>
+        <div class="card modules">
+          <div class="card-head"><h2>Modules de défense</h2></div>
+          <ul class="mod-list" id="mod-list">
+            <li data-mod="rt"><i></i><div><strong>Protection en temps réel</strong><span>–</span></div></li>
+            <li data-mod="rw"><i></i><div><strong>Anti-rançongiciel</strong><span>–</span></div></li>
+            <li data-mod="rules"><i></i><div><strong>Règles de détection</strong><span>–</span></div></li>
+            <li data-mod="osint"><i></i><div><strong>Renseignement sur les menaces</strong><span>–</span></div></li>
+            <li data-mod="net"><i></i><div><strong>Surveillance réseau</strong><span>–</span></div></li>
+          </ul>
+          <details class="watch"><summary>Dossiers surveillés</summary><ul class="paths" id="watch-list"><li class="muted">–</li></ul></details>
+        </div>
+        <div class="card feed">
+          <div class="card-head"><h2>Activité</h2><span class="muted small-text">en direct</span></div>
+          <ul class="feed-list" id="feed"><li class="muted">En attente d'activité…</li></ul>
+        </div>
+        <div class="card topapps">
+          <div class="card-head"><h2>Programmes connectés à Internet</h2></div>
+          <ul class="bars" id="top-apps"><li class="muted">–</li></ul>
         </div>
       </div>
     </section>
@@ -277,7 +318,7 @@
       </div>
       <div class="card map-card">
         <div class="map-wrap">
-          <svg id="world" role="img" aria-label="Carte du monde des communications"></svg>
+          <svg id="world" class="world" role="img" aria-label="Carte du monde des communications"></svg>
           <div class="map-tip" id="map-tip" hidden></div>
         </div>
         <div class="legend">
