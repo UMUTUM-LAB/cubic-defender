@@ -301,7 +301,8 @@ function evaluate() {
     $("#hero-title").textContent = STATE_TEXT.running[0];
     $("#hero-sub").textContent = STATE_TEXT.running[1];
   }
-  // Score global.
+  // Score global : une connexion vers une adresse malveillante empêche d'être « Bon ».
+  if (liveBlocked) score = Math.min(score, 60);
   const sv = score >= 80 ? "ok" : score >= 50 ? "warn" : "bad";
   const box = $("#score");
   box.dataset.v = sv;
