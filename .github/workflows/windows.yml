@@ -258,6 +258,47 @@ jobs:
           if (& "$env:SystemRoot\System32\PktMon.exe" filter list | Select-String "CubicDefender") { throw "filtres pktmon non nettoyés" }
           Write-Host "Capture OK"
 
+      - name: OSINT et carte des menaces (géolocalisation, listes de blocage)
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\netdata"
+          $cli = "$PWD\target\release\cubic-defender.exe"
+          & $cli osint status
+          # Géolocalisation hors ligne (base intégrée), avant tout téléchargement.
+          $g = & $cli osint lookup 8.8.8.8 10.1.2.3 --json | ForEach-Object { $_ | ConvertFrom-Json }
+          if ($g[0].country -ne "US") { throw "8.8.8.8 non localisée aux États-Unis : $($g[0].country)" }
+          if ($g[1].public -or $g[1].country) { throw "adresse privée traitée comme publique" }
+          # Téléchargement réel des sources publiques.
+          & $cli osint update
+          if ($LASTEXITCODE) { throw "mise à jour OSINT en échec complet" }
+          $st = & $cli osint status
+          $st | Write-Host
+          if (-not ($st | Select-String "Opérateurs \(AS\) : [1-9]")) { throw "base des opérateurs vide après mise à jour" }
+          if ($st | Select-String "Feodo.*jamais") { throw "liste Feodo Tracker non téléchargée" }
+          $o = & $cli osint lookup 8.8.8.8 --json | ConvertFrom-Json
+          if ($o.org -notmatch "Google") { throw "opérateur de 8.8.8.8 inconnu : $($o.org)" }
+          # Liste personnelle + connexion ouverte vers 1.1.1.1 : la carte doit lever une alerte.
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\CubicDefender\osint\listes-personnelles" | Out-Null
+          Set-Content "$env:LOCALAPPDATA\CubicDefender\osint\listes-personnelles\test-ci.txt" "# test`n1.1.1.1"
+          $tcp = [Net.Sockets.TcpClient]::new("1.1.1.1", 443)
+          & $cli osint home CM
+          $m = & $cli osint map --json | ConvertFrom-Json
+          & $cli osint map | Select-Object -First 12
+          $tcp.Close()
+          if ($m.home -ne "CM") { throw "pays « chez moi » non pris en compte" }
+          $one = $m.endpoints | Where-Object { $_.ip -eq "1.1.1.1" }
+          if (-not $one) { throw "connexion vers 1.1.1.1 absente de la carte" }
+          if ($one.country -ne "AU" -or -not ($one.blocklists | Where-Object { $_.list -eq "test-ci" })) { throw "1.1.1.1 : pays $($one.country), listes $($one.blocklists.list)" }
+          if (-not ($m.alerts | Where-Object { $_.ip -eq "1.1.1.1" })) { throw "aucune alerte pour l'adresse listée" }
+          # Carte construite à partir de la capture de l'étape précédente.
+          $cap = Get-ChildItem "$env:RUNNER_TEMP\captures\*.pcapng" | Sort-Object LastWriteTime | Select-Object -Last 1
+          $mc = & $cli osint map --no-connections --capture $cap.FullName --json | ConvertFrom-Json
+          Write-Host "Capture : $($mc.endpoints.Count) machine(s) publique(s) dans $(($mc.countries | ForEach-Object code) -join ', ')"
+          if (-not ($mc.countries | Where-Object { $_.code -eq "US" })) { throw "trafic vers github.com non localisé aux États-Unis" }
+          $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
+          if ($audit -notcontains "osint_update") { throw "mise à jour OSINT absente de l'audit" }
+          Write-Host "OSINT OK"
+
       - name: Faux positifs sur les fichiers de Windows
         shell: pwsh
         run: |
@@ -360,6 +401,7 @@ jobs:
           Copy-Item README.md, LICENSE dist\
           New-Item -ItemType Directory -Force dist\licences | Out-Null
           Copy-Item rules\third_party\reversinglabs\LICENSE dist\licences\ReversingLabs-YARA-rules-MIT.txt
+          Copy-Item crates\cubic-osint\data\SOURCES.txt dist\licences\Sources-OSINT.txt
           Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Out-File dist\SHA256SUMS.txt -Encoding ascii
 
       - uses: actions/upload-artifact@v4

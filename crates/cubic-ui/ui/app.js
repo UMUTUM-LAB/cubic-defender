@@ -54,6 +54,7 @@ function show(view) {
   if (view === "quarantine") loadQuarantine();
   if (view === "journal") loadJournal();
   if (view === "network") loadNetwork();
+  if (view === "map") loadMap();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 
@@ -533,8 +534,20 @@ async function loadConnections() {
         <td>${c.proto}</td>
         <td class="mono">${esc(addr(c.local_ip, c.local_port))}</td>
         <td class="mono">${c.remote_ip ? esc(addr(c.remote_ip, c.remote_port)) : "–"}</td>
+        <td class="cc" data-ip="${esc(c.remote_ip || "")}">${c.remote_ip && !c.remote_public ? '<span class="muted">local</span>' : "–"}</td>
         <td class="state-${c.state}">${esc(c.state.replace("_", " "))}</td>
       </tr>`).join("");
+    const pub = [...new Set(list.filter((c) => c.remote_public).map((c) => c.remote_ip))];
+    if (pub.length) {
+      const infos = await invoke("osint_lookup", { ips: pub }, 30000);
+      const by = Object.fromEntries(infos.map((i) => [i.ip, i]));
+      tb.querySelectorAll("td.cc").forEach((td) => {
+        const i = by[td.dataset.ip];
+        if (!i) return;
+        td.innerHTML = (i.country ? esc(cname(i.country)) : "?") + (i.org ? `<br><span class="muted small-text">${esc(i.org)}</span>` : "") +
+          i.blocklists.map((h) => ` <span class="tag" title="${esc(h.meaning)}">${esc(h.list)}</span>`).join("");
+      });
+    }
   } catch (e) {
     $("#conn-count").textContent = "Lecture impossible : " + errText(e);
   }
@@ -703,3 +716,223 @@ $("#ba-more").addEventListener("click", () => show("journal"));
 refreshStatus();
 refreshAlert();
 setInterval(() => { if ($("#view-home").classList.contains("active")) { refreshStatus(); refreshAlert(); } }, 5000);
+
+/* ---------- carte des menaces ---------- */
+const W = window.WORLD;
+const cname = (cc) => (cc && W.countries[cc] ? W.countries[cc].n : cc || "inconnu");
+let mapData = null;
+let mapSel = null;
+let mapBusy = false;
+let mapTimer = null;
+let osintStatus = null;
+let osintAutoDone = false;
+
+function buildWorld() {
+  const svg = $("#world");
+  if (svg.dataset.ready) return;
+  svg.setAttribute("viewBox", `0 0 ${W.w} ${W.h}`);
+  const paths = Object.entries(W.countries).filter(([, c]) => c.d)
+    .map(([cc, c]) => `<path class="cty" data-cc="${cc}" d="${c.d}"/>`).join("");
+  svg.innerHTML = `<rect class="sea" width="${W.w}" height="${W.h}"/><g id="w-land">${paths}</g><g id="w-arcs"></g><g id="w-dots"></g>`;
+  svg.dataset.ready = "1";
+  const tip = $("#map-tip");
+  svg.addEventListener("mousemove", (ev) => {
+    const cc = ev.target.dataset && ev.target.dataset.cc;
+    if (!cc) { tip.hidden = true; return; }
+    const st = mapData && mapData.countries.find((c) => c.code === cc);
+    const home = mapData && mapData.home === cc;
+    tip.innerHTML = `<strong>${esc(cname(cc))}</strong>` + (home ? " · chez moi" : "") +
+      (st ? `<br>${st.endpoints} machine(s), ${st.connections} connexion(s)${st.bytes ? ", " + fmtBytes(st.bytes) : ""}` +
+        (st.blocked ? `<br><b class="bad">${st.blocked} adresse(s) listée(s)</b>` : "") : "<br>aucune communication");
+    const r = svg.parentElement.getBoundingClientRect();
+    tip.style.left = Math.min(ev.clientX - r.left + 14, r.width - 230) + "px";
+    tip.style.top = (ev.clientY - r.top + 14) + "px";
+    tip.hidden = false;
+  });
+  svg.addEventListener("mouseleave", () => { tip.hidden = true; });
+  svg.addEventListener("click", (ev) => {
+    const cc = ev.target.dataset && ev.target.dataset.cc;
+    selectCountry(cc && cc !== mapSel ? cc : null);
+  });
+  const sel = $("#map-home");
+  const opts = Object.entries(W.countries).map(([cc, c]) => [cc, c.n]).sort((a, b) => a[1].localeCompare(b[1], "fr"));
+  sel.innerHTML = `<option value="">Automatique (Windows)</option>` + opts.map(([cc, n]) => `<option value="${cc}">${esc(n)}</option>`).join("");
+}
+
+function selectCountry(cc) {
+  mapSel = cc;
+  renderMap();
+}
+
+function renderMap() {
+  const m = mapData;
+  if (!m) return;
+  const byCc = Object.fromEntries(m.countries.map((c) => [c.code, c]));
+  const max = Math.max(1, ...m.countries.map((c) => c.endpoints));
+  const level = (n) => (n <= 0 ? 0 : Math.min(4, 1 + Math.floor((Math.log(n) / Math.log(max + 1)) * 4)));
+  document.querySelectorAll("#w-land .cty").forEach((p) => {
+    const cc = p.dataset.cc, st = byCc[cc];
+    p.setAttribute("class", "cty" + (st ? " l" + level(st.endpoints) : "") + (st && st.blocked ? " blk" : "") +
+      (cc === m.home ? " home" : "") + (cc === mapSel ? " sel" : ""));
+  });
+  const home = m.home && W.countries[m.home] ? W.countries[m.home].c : null;
+  let arcs = "", dots = "";
+  for (const c of [...m.countries].reverse()) {
+    const w = W.countries[c.code];
+    if (!w) continue;
+    const [x, y] = w.c;
+    const bad = c.blocked > 0;
+    const cls = (bad ? " blk" : "") + (c.code === mapSel ? " sel" : "");
+    if (home && c.code !== m.home) {
+      const [hx, hy] = home;
+      const dx = x - hx, dy = y - hy, d = Math.hypot(dx, dy);
+      const cx = (hx + x) / 2 + (dy / d) * d * 0.18, cy = (hy + y) / 2 - Math.abs(dx / d) * d * 0.18 - d * 0.05;
+      const sw = (0.6 + Math.log2(1 + c.endpoints) * 0.45).toFixed(2);
+      arcs += `<path class="arc${cls}" data-cc="${c.code}" style="stroke-width:${sw}" d="M${hx},${hy} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x},${y}"/>`;
+    }
+    const r = (2 + Math.sqrt(c.endpoints) * 1.1).toFixed(1);
+    dots += `<circle class="dot${cls}" data-cc="${c.code}" cx="${x}" cy="${y}" r="${r}"/>`;
+    if (bad) dots += `<circle class="pulse" cx="${x}" cy="${y}" r="${r}"/>`;
+  }
+  if (home) dots += `<circle class="homept" cx="${home[0]}" cy="${home[1]}" r="4"/><circle class="pulse home" cx="${home[0]}" cy="${home[1]}" r="4"/>`;
+  $("#w-arcs").innerHTML = arcs;
+  $("#w-dots").innerHTML = dots;
+
+  const blocked = m.endpoints.filter((e) => e.blocklists.length).length;
+  $("#ms-countries").textContent = m.countries.length;
+  $("#ms-endpoints").textContent = m.endpoints.length;
+  $("#ms-unknown").textContent = m.unknown ? `dont ${m.unknown} de pays inconnu` : "";
+  $("#ms-blocked").textContent = blocked;
+  $("#ms-blocked-card").classList.toggle("bad", blocked > 0);
+  const nb = $("#nav-map");
+  nb.textContent = blocked;
+  nb.hidden = blocked === 0;
+  $("#map-sel-info").textContent = home ? "" : "Choisissez « Chez moi » pour tracer les liaisons.";
+
+  $("#map-alerts").innerHTML = m.alerts.map((a) => `
+    <div class="alert"><strong>Adresse malveillante connue</strong><span>${esc(a.text)}</span>
+    <button class="link" data-ip="${esc(a.ip)}">Voir</button></div>`).join("");
+
+  $("#map-countries tbody").innerHTML = m.countries.map((c) => `
+    <tr data-cc="${c.code}" class="${c.code === mapSel ? "sel" : ""}"><td>${esc(cname(c.code))} <span class="muted mono">${c.code}</span></td>
+    <td>${c.endpoints}</td><td>${c.connections}</td><td>${c.bytes ? fmtBytes(c.bytes) : "–"}</td>
+    <td>${c.blocked ? `<span class="tag">${c.blocked}</span>` : "–"}</td></tr>`).join("") ||
+    `<tr><td colspan="5" class="muted">Aucune communication avec Internet dans les sources choisies.</td></tr>`;
+
+  const eps = mapSel ? m.endpoints.filter((e) => e.country === mapSel) : m.endpoints;
+  $("#map-ep-filter").innerHTML = mapSel ? `· ${esc(cname(mapSel))} <button class="link" id="map-unsel">tout afficher</button>` : "";
+  $("#map-endpoints tbody").innerHTML = eps.slice(0, 250).map((e) => `
+    <tr class="${e.blocklists.length ? "risk" : ""}"><td class="mono">${esc(e.ip)}</td>
+    <td>${e.country ? esc(cname(e.country)) : "–"}</td>
+    <td>${e.asn ? `<span class="mono">AS${e.asn}</span> ${esc(e.org || "")}` : "–"}</td>
+    <td>${esc(e.processes.join(", ") || (e.sources.includes("capture") ? "(capture)" : "–"))}</td>
+    <td class="mono">${esc(e.ports.slice(0, 6).join(", "))}${e.ports.length > 6 ? "…" : ""}</td>
+    <td>${e.blocklists.map((h) => `<span class="tag" title="${esc(h.meaning)}">${esc(h.list)}</span>`).join(" ") || "–"}</td></tr>`).join("") ||
+    `<tr><td colspan="6" class="muted">Aucune machine.</td></tr>`;
+  const un = $("#map-unsel");
+  if (un) un.addEventListener("click", () => selectCountry(null));
+}
+
+function renderOsintStatus(s) {
+  osintStatus = s;
+  const total = s.lists.reduce((a, l) => a + l.entries, 0);
+  $("#ms-lists").textContent = total.toLocaleString("fr-FR");
+  $("#ms-lists-date").textContent = s.last_update ? "à jour du " + fmtDate(s.last_update) : "jamais téléchargées";
+  $("#map-geo").textContent = `DB-IP (édition ${s.geo_edition}, CC BY 4.0)`;
+  $("#map-sources").textContent = s.lists.map((l) => `${l.name} : ${l.entries.toLocaleString("fr-FR")}`).join(" · ") +
+    ` · opérateurs : ${s.asn_entries ? s.asn_entries.toLocaleString("fr-FR") + " plages" : "non téléchargés"}`;
+  const sel = $("#map-home");
+  sel.value = s.home_from === "réglages" ? s.home : "";
+  if (s.home_from === "windows") sel.options[0].textContent = `Automatique (Windows : ${cname(s.home)})`;
+}
+
+async function osintUpdate(full) {
+  const b = $("#btn-osint-update");
+  b.disabled = true;
+  showMsg($("#map-msg"), full ? "Téléchargement des listes et des bases d'opérateurs (~40 Mo)…" : "Mise à jour des listes de blocage…", false);
+  try {
+    const items = await invoke("osint_update", { full }, full ? 600000 : 60000);
+    const bad = items.filter((i) => !i.ok);
+    showMsg($("#map-msg"), bad.length
+      ? "Mise à jour incomplète : " + bad.map((i) => `${i.name} (${i.error})`).join(" ; ")
+      : "Listes à jour : " + items.map((i) => `${i.name} ${i.entries.toLocaleString("fr-FR")}`).join(", ") + ".", bad.length > 0);
+    renderOsintStatus(await invoke("osint_status"));
+    await refreshMap();
+  } catch (e) {
+    showMsg($("#map-msg"), "Mise à jour impossible : " + errText(e), true);
+  } finally {
+    b.disabled = false;
+  }
+}
+
+async function refreshMap() {
+  if (mapBusy) return;
+  const conns = $("#map-conns").checked, capture = $("#map-capture").checked;
+  if (!conns && !capture) {
+    showMsg($("#map-msg"), "Choisissez au moins une source : connexions actives ou dernière capture.", true);
+    return;
+  }
+  mapBusy = true;
+  $("#btn-map").disabled = true;
+  try {
+    mapData = await invoke("osint_map", { connections: conns, capture }, 60000);
+    if (mapData.capture_error && capture) showMsg($("#map-msg"), "Capture : " + mapData.capture_error + ".", true);
+    else if ($("#map-msg").classList.contains("error") && !$("#btn-osint-update").disabled) showMsg($("#map-msg"), "", false);
+    renderMap();
+  } catch (e) {
+    showMsg($("#map-msg"), "Construction de la carte impossible : " + errText(e), true);
+  } finally {
+    mapBusy = false;
+    $("#btn-map").disabled = false;
+  }
+}
+
+async function loadMap() {
+  buildWorld();
+  try {
+    renderOsintStatus(await invoke("osint_status", undefined, 30000));
+  } catch (e) {
+    showMsg($("#map-msg"), "Lecture des bases impossible : " + errText(e), true);
+  }
+  await refreshMap();
+  // Listes de blocage (quelques Ko) rafraîchies automatiquement une fois par jour.
+  if (osintStatus && !osintAutoDone && Date.now() / 1000 - osintStatus.last_update > 86400) {
+    osintAutoDone = true;
+    osintUpdate(osintStatus.asn_entries === 0);
+  }
+}
+
+function mapLiveTick() {
+  if ($("#map-live").checked && $("#view-map").classList.contains("active")) refreshMap();
+}
+$("#map-live").addEventListener("change", () => {
+  clearInterval(mapTimer);
+  if ($("#map-live").checked) mapTimer = setInterval(mapLiveTick, 10000);
+});
+$("#btn-map").addEventListener("click", refreshMap);
+$("#map-conns").addEventListener("change", refreshMap);
+$("#map-capture").addEventListener("change", refreshMap);
+$("#btn-osint-update").addEventListener("click", () => osintUpdate(true));
+$("#btn-osint-custom").addEventListener("click", async () => {
+  try { await invoke("osint_open_custom"); } catch (e) { showMsg($("#map-msg"), "Ouverture impossible : " + errText(e), true); }
+});
+$("#map-home").addEventListener("change", async (ev) => {
+  try {
+    renderOsintStatus(await invoke("osint_set_home", { code: ev.target.value }));
+    await refreshMap();
+  } catch (e) {
+    showMsg($("#map-msg"), "Enregistrement impossible : " + errText(e), true);
+  }
+});
+$("#map-countries").addEventListener("click", (ev) => {
+  const tr = ev.target.closest("tr[data-cc]");
+  if (tr) selectCountry(tr.dataset.cc === mapSel ? null : tr.dataset.cc);
+});
+$("#map-alerts").addEventListener("click", (ev) => {
+  const ip = ev.target.dataset && ev.target.dataset.ip;
+  const e = ip && mapData && mapData.endpoints.find((x) => x.ip === ip);
+  if (e) {
+    selectCountry(e.country || null);
+    $("#map-endpoints").scrollIntoView({ behavior: "smooth" });
+  }
+});

@@ -1,0 +1,19 @@
+Données de renseignement en sources ouvertes utilisées par CUBIC DEFENDER
+=========================================================================
+
+Intégrées au programme
+----------------------
+- geoip.bin.z : « IP to Country Lite » de DB-IP, édition 2026-12, compactée par
+  tools/make_geoip.py.
+  IP Geolocation by DB-IP (https://db-ip.com)
+  Licence : Creative Commons Attribution 4.0 International (CC BY 4.0),
+  https://creativecommons.org/licenses/by/4.0/
+  Copie obtenue via https://github.com/sapics/ip-location-db (dossier dbip-country).
+- crates/cubic-ui/ui/world.js : fond de carte Natural Earth 1:110m et 1:50m
+  (https://www.naturalearthdata.com), domaine public, généré par tools/make_worldmap.py.
+
+Téléchargées à la demande (« Mettre à jour » dans la vue Carte, ou cubic-defender osint update)
+-------------------------------------------------------------------------------------------------
+- abuse.ch Feodo Tracker, liste recommandée (https://feodotracker.abuse.ch), CC0.
+- Opérateurs (AS) « origin-asn » de ip-location-db, construits à partir des tables
+  BGP publiques (RIPE RIS, Route Views), PDDL 1.0 (domaine public).

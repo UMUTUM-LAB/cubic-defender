@@ -43,6 +43,7 @@ Source: "{#SrcDir}\cubic-defender-service.exe"; DestDir: "{app}"; Flags: ignorev
 Source: "{#SrcDir}\cubic-defender.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\crates\cubic-osint\data\SOURCES.txt"; DestDir: "{app}\licences"; DestName: "Sources-OSINT.txt"; Flags: ignoreversion
 Source: "..\rules\third_party\reversinglabs\LICENSE"; DestDir: "{app}\licences"; DestName: "ReversingLabs-YARA-rules-MIT.txt"; Flags: ignoreversion
 
 [Icons]

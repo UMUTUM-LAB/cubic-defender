@@ -17,6 +17,7 @@ tauri-build.workspace = true
 cubic-engine = { path = "../cubic-engine" }
 cubic-monitor = { path = "../cubic-monitor" }
 cubic-net = { path = "../cubic-net" }
+cubic-osint = { path = "../cubic-osint" }
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 serde.workspace = true
