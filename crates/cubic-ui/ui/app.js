@@ -82,11 +82,12 @@ async function refreshStatus() {
       $("#st-rules-v").textContent = s.engine_error ? s.engine_error : "chargement des règles";
       setTimeout(refreshStatus, 1500);
     } else {
-      $("#st-rules").textContent = s.rules.toLocaleString("fr-FR");
+      countUp($("#st-rules"), s.rules);
       $("#st-rules-v").textContent = "version " + s.rules_version;
     }
-    $("#st-threats").textContent = s.threats_total;
-    $("#st-q").textContent = s.quarantine_count;
+    countUp($("#st-threats"), s.threats_total);
+    countUp($("#st-q"), s.quarantine_count);
+    renderModules(s);
     $("#version").textContent = "version " + s.version;
     const nq = $("#nav-q");
     nq.hidden = s.quarantine_count === 0;
@@ -141,6 +142,167 @@ $("#btn-update").addEventListener("click", async () => {
   refreshStatus();
 });
 $("#btn-quick-home").addEventListener("click", () => { show("scan"); startQuick(); });
+
+/* Compteur animé : la valeur monte jusqu'au chiffre réel. */
+function countUp(el, value) {
+  const target = Number(value) || 0;
+  const from = Number(el.dataset.n || 0);
+  el.dataset.n = target;
+  if (from === target && el.textContent !== "–") { el.textContent = target.toLocaleString("fr-FR"); return; }
+  const t0 = performance.now(), dur = 900;
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    el.textContent = Math.round(from + (target - from) * e).toLocaleString("fr-FR");
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/* Modules de défense : voyant vert, orange ou rouge. */
+let lastStatus = null;
+function setMod(id, state, text) {
+  const li = document.querySelector(`#mod-list li[data-mod="${id}"]`);
+  if (!li) return;
+  li.dataset.state = state;
+  li.querySelector("span").textContent = text;
+}
+function renderModules(s) {
+  if (s) lastStatus = s;
+  s = lastStatus;
+  if (!s) return;
+  const on = s.service === "running";
+  setMod("rt", on ? "ok" : "warn", on ? `Actif · ${s.watch_paths.length || 4} dossiers surveillés` : "Désactivée : les nouveaux fichiers ne sont pas analysés");
+  setMod("rw", on ? "ok" : "warn", on ? "Actif · surveillance des écritures de fichiers" : "Inactif (fonctionne avec la protection en temps réel)");
+  setMod("rules", s.rules ? "ok" : "warn", s.rules ? `${s.rules.toLocaleString("fr-FR")} règles · version ${s.rules_version}` : "Chargement des règles…");
+  if (homeOsint) {
+    const n = homeOsint.lists.reduce((a, l) => a + l.entries, 0);
+    const fresh = Date.now() / 1000 - homeOsint.last_update < 3 * 86400;
+    setMod("osint", n && fresh ? "ok" : "warn", n ? `${n.toLocaleString("fr-FR")} adresses malveillantes connues${fresh ? "" : " · listes à mettre à jour"}` : "Listes jamais téléchargées : ouvrez la Carte");
+  }
+  setMod("net", liveConns == null ? "idle" : liveBlocked ? "bad" : "ok",
+    liveConns == null ? "Lecture des connexions…" : liveBlocked ? `${liveBlocked} connexion(s) vers une adresse listée !` : `${liveConns} connexion(s) Internet surveillée(s), aucune adresse listée`);
+}
+
+/* ---------- accueil : activité en direct ---------- */
+const ipInfo = new Map();
+const seenConn = new Set();
+const connHistory = [];
+let homeOsint = null;
+let liveBusy = false;
+let liveConns = null;
+let liveBlocked = 0;
+let liveFirst = true;
+const feedItems = [];
+
+function feedPush(kind, text, time) {
+  feedItems.unshift({ kind, text, time: time || Date.now() / 1000, fresh: true });
+  feedItems.length = Math.min(feedItems.length, 40);
+}
+function renderFeed() {
+  const ul = $("#feed");
+  if (!feedItems.length) { ul.innerHTML = '<li class="muted">En attente d\'activité…</li>'; return; }
+  const icon = { conn: "i-net", threat: "i-alert", block: "i-alert", info: "i-check" };
+  ul.innerHTML = feedItems.map((f) => `
+    <li class="fi ${f.kind}${f.fresh ? " fresh" : ""}"><span class="fi-ic"><svg><use href="#${icon[f.kind] || "i-check"}"/></svg></span>
+      <span class="fi-t">${f.text}</span><span class="fi-w">${new Date(f.time * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span></li>`).join("");
+  feedItems.forEach((f) => { f.fresh = false; });
+}
+
+function drawSpark() {
+  const v = connHistory, n = v.length;
+  if (n < 2) return;
+  const max = Math.max(...v), min = Math.max(0, Math.min(...v) - 2);
+  const pts = v.map((y, i) => [(i / (n - 1)) * 120, 28 - ((y - min) / (max - min || 1)) * 24]);
+  const line = "M" + pts.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" L");
+  $("#spark .line").setAttribute("d", line);
+  $("#spark .area").setAttribute("d", line + " L120,30 L0,30 Z");
+}
+
+async function liveTick() {
+  if (liveBusy || !$("#view-home").classList.contains("active") || document.hidden) return;
+  liveBusy = true;
+  try {
+    if (!homeOsint) {
+      try { homeOsint = await invoke("osint_status", undefined, 30000); } catch (_) {}
+    }
+    const conns = (await invoke("net_connections", undefined, 15000)).filter((c) => c.remote_ip && c.remote_public && c.state !== "listen");
+    const unknown = [...new Set(conns.map((c) => c.remote_ip))].filter((ip) => !ipInfo.has(ip));
+    if (unknown.length) {
+      try {
+        for (const i of await invoke("osint_lookup", { ips: unknown }, 30000)) ipInfo.set(i.ip, i);
+      } catch (_) {}
+    }
+    // Nouvelles connexions -> fil d'activité (pas au premier passage : ce serait une avalanche).
+    const byApp = {};
+    const countries = {};
+    let blocked = 0;
+    for (const c of conns) {
+      const i = ipInfo.get(c.remote_ip) || {};
+      const app = c.process || "programme inconnu";
+      byApp[app] = (byApp[app] || 0) + 1;
+      const isBad = (i.blocklists || []).length > 0;
+      if (isBad) blocked++;
+      if (i.country) {
+        const st = countries[i.country] || (countries[i.country] = { code: i.country, endpoints: 0, ips: new Set(), blocked: 0 });
+        if (!st.ips.has(c.remote_ip)) { st.ips.add(c.remote_ip); st.endpoints++; if (isBad) st.blocked++; }
+      }
+      const key = `${c.pid}|${c.remote_ip}|${c.remote_port}`;
+      if (!seenConn.has(key)) {
+        seenConn.add(key);
+        if (!liveFirst || isBad) {
+          const where = [i.country ? cname(i.country) : null, i.org].filter(Boolean).join(", ");
+          feedPush(isBad ? "block" : "conn", isBad
+            ? `<b>${esc(app)}</b> contacte <span class="mono">${esc(c.remote_ip)}</span>, adresse listée par ${esc(i.blocklists.map((h) => h.list).join(", "))}`
+            : `<b>${esc(app)}</b> → ${esc(where || c.remote_ip)} <span class="mono muted">:${c.remote_port}</span>`);
+        }
+      }
+    }
+    if (seenConn.size > 5000) seenConn.clear();
+    liveFirst = false;
+    liveConns = conns.length;
+    liveBlocked = blocked;
+    countUp($("#st-conns"), conns.length);
+    connHistory.push(conns.length);
+    if (connHistory.length > 30) connHistory.shift();
+    drawSpark();
+    // Programmes les plus connectés.
+    const apps = Object.entries(byApp).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const top = Math.max(1, ...apps.map((a) => a[1]));
+    $("#top-apps").innerHTML = apps.map(([a, n]) => `<li><span class="b-name">${esc(a)}</span><span class="b-track"><span class="b-fill" style="width:${(n / top) * 100}%"></span></span><span class="b-n">${n}</span></li>`).join("") ||
+      '<li class="muted">Aucun programme connecté à Internet.</li>';
+    // Mini-carte.
+    const svg = $("#home-world");
+    initWorld(svg);
+    const list = Object.values(countries).sort((a, b) => b.endpoints - a.endpoints);
+    paintWorld(svg, { home: homeOsint && homeOsint.home, countries: list });
+    $("#home-world-info").textContent = list.length
+      ? `${conns.length} connexion(s) vers ${list.length} pays : ${list.slice(0, 4).map((c) => cname(c.code)).join(", ")}${list.length > 4 ? "…" : ""}`
+      : "Aucune connexion Internet en ce moment.";
+    const nb = $("#nav-map");
+    nb.textContent = blocked;
+    nb.hidden = blocked === 0;
+    renderModules();
+    renderFeed();
+  } catch (_) {
+    // lecture impossible : on réessaiera au prochain passage
+  } finally {
+    liveBusy = false;
+  }
+}
+
+async function loadFeedHistory() {
+  try {
+    const items = await invoke("recent_events", { limit: 8 });
+    for (const e of items.reverse()) {
+      if (e.event === "behavior") feedPush("threat", `<b>${esc(behaviorWho(e))}</b> : ${e.level === "block" ? "rançongiciel bloqué" : "comportement suspect"}`, e.time);
+      else feedPush("threat", `Menace <b>${esc((e.detections || []).map((d) => d.rule.split(":").pop()).join(", "))}</b> ${e.quarantine_id ? "mise en quarantaine" : "détectée"} : <span class="mono">${esc(String(e.path || "").split(/[\\/]/).pop())}</span>`, e.time);
+    }
+  } catch (_) {}
+  feedPush("info", "Tableau de bord démarré : surveillance en direct des connexions.");
+  renderFeed();
+}
+$("#btn-open-map").addEventListener("click", () => show("map"));
+
 
 /* ---------- analyse ---------- */
 let scanning = false;
@@ -715,7 +877,9 @@ $("#ba-more").addEventListener("click", () => show("journal"));
 
 refreshStatus();
 refreshAlert();
-setInterval(() => { if ($("#view-home").classList.contains("active")) { refreshStatus(); refreshAlert(); } }, 5000);
+loadFeedHistory();
+setTimeout(liveTick, 400);
+setInterval(() => { if ($("#view-home").classList.contains("active")) { refreshStatus(); refreshAlert(); liveTick(); } }, 5000);
 
 /* ---------- carte des menaces ---------- */
 const W = window.WORLD;
@@ -727,14 +891,58 @@ let mapTimer = null;
 let osintStatus = null;
 let osintAutoDone = false;
 
-function buildWorld() {
-  const svg = $("#world");
-  if (svg.dataset.ready) return;
+function initWorld(svg) {
+  if (svg.dataset.ready) return false;
   svg.setAttribute("viewBox", `0 0 ${W.w} ${W.h}`);
   const paths = Object.entries(W.countries).filter(([, c]) => c.d)
     .map(([cc, c]) => `<path class="cty" data-cc="${cc}" d="${c.d}"/>`).join("");
-  svg.innerHTML = `<rect class="sea" width="${W.w}" height="${W.h}"/><g id="w-land">${paths}</g><g id="w-arcs"></g><g id="w-dots"></g>`;
+  svg.innerHTML = `<rect class="sea" width="${W.w}" height="${W.h}"/><g class="w-land">${paths}</g><g class="w-arcs"></g><g class="w-dots"></g>`;
   svg.dataset.ready = "1";
+  return true;
+}
+
+// Dessine pays colorés, liaisons depuis « chez moi » et points sur une carte du monde.
+function paintWorld(svg, m, sel) {
+  const byCc = Object.fromEntries(m.countries.map((c) => [c.code, c]));
+  const max = Math.max(1, ...m.countries.map((c) => c.endpoints));
+  const level = (n) => (n <= 0 ? 0 : Math.min(4, 1 + Math.floor((Math.log(n) / Math.log(max + 1)) * 4)));
+  svg.querySelectorAll(".w-land .cty").forEach((p) => {
+    const cc = p.dataset.cc, st = byCc[cc];
+    p.setAttribute("class", "cty" + (st ? " l" + level(st.endpoints) : "") + (st && st.blocked ? " blk" : "") +
+      (cc === m.home ? " home" : "") + (cc === sel ? " sel" : ""));
+  });
+  const home = m.home && W.countries[m.home] ? W.countries[m.home].c : null;
+  let arcs = "", dots = "";
+  for (const c of [...m.countries].reverse()) {
+    const w = W.countries[c.code];
+    if (!w) continue;
+    const [x, y] = w.c;
+    const bad = c.blocked > 0;
+    const cls = (bad ? " blk" : "") + (c.code === sel ? " sel" : "");
+    if (home && c.code !== m.home) {
+      const [hx, hy] = home;
+      const dx = x - hx, dy = y - hy, d = Math.hypot(dx, dy) || 1;
+      const cx = (hx + x) / 2 + (dy / d) * d * 0.18, cy = (hy + y) / 2 - Math.abs(dx / d) * d * 0.18 - d * 0.05;
+      const sw = (0.6 + Math.log2(1 + c.endpoints) * 0.45).toFixed(2);
+      const path = `M${hx},${hy} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x},${y}`;
+      arcs += `<path class="arc${cls}" style="stroke-width:${sw}" d="${path}"/>`;
+      // Paquet lumineux qui voyage le long de la liaison.
+      const dur = (2.2 + (d / 400)).toFixed(1);
+      arcs += `<circle class="packet${cls}" r="${bad ? 2.4 : 1.6}"><animateMotion dur="${dur}s" repeatCount="indefinite" path="${path}" begin="-${(Math.random() * dur).toFixed(1)}s"/></circle>`;
+    }
+    const r = (2 + Math.sqrt(c.endpoints) * 1.1).toFixed(1);
+    dots += `<circle class="dot${cls}" data-cc="${c.code}" cx="${x}" cy="${y}" r="${r}"/>`;
+    if (bad) dots += `<circle class="pulse" cx="${x}" cy="${y}" r="${r}"/>`;
+  }
+  if (home) dots += `<circle class="homept" cx="${home[0]}" cy="${home[1]}" r="4"/><circle class="pulse home" cx="${home[0]}" cy="${home[1]}" r="4"/>`;
+  svg.querySelector(".w-arcs").innerHTML = arcs;
+  svg.querySelector(".w-dots").innerHTML = dots;
+  return home;
+}
+
+function buildWorld() {
+  const svg = $("#world");
+  if (!initWorld(svg)) return;
   const tip = $("#map-tip");
   svg.addEventListener("mousemove", (ev) => {
     const cc = ev.target.dataset && ev.target.dataset.cc;
@@ -767,36 +975,7 @@ function selectCountry(cc) {
 function renderMap() {
   const m = mapData;
   if (!m) return;
-  const byCc = Object.fromEntries(m.countries.map((c) => [c.code, c]));
-  const max = Math.max(1, ...m.countries.map((c) => c.endpoints));
-  const level = (n) => (n <= 0 ? 0 : Math.min(4, 1 + Math.floor((Math.log(n) / Math.log(max + 1)) * 4)));
-  document.querySelectorAll("#w-land .cty").forEach((p) => {
-    const cc = p.dataset.cc, st = byCc[cc];
-    p.setAttribute("class", "cty" + (st ? " l" + level(st.endpoints) : "") + (st && st.blocked ? " blk" : "") +
-      (cc === m.home ? " home" : "") + (cc === mapSel ? " sel" : ""));
-  });
-  const home = m.home && W.countries[m.home] ? W.countries[m.home].c : null;
-  let arcs = "", dots = "";
-  for (const c of [...m.countries].reverse()) {
-    const w = W.countries[c.code];
-    if (!w) continue;
-    const [x, y] = w.c;
-    const bad = c.blocked > 0;
-    const cls = (bad ? " blk" : "") + (c.code === mapSel ? " sel" : "");
-    if (home && c.code !== m.home) {
-      const [hx, hy] = home;
-      const dx = x - hx, dy = y - hy, d = Math.hypot(dx, dy);
-      const cx = (hx + x) / 2 + (dy / d) * d * 0.18, cy = (hy + y) / 2 - Math.abs(dx / d) * d * 0.18 - d * 0.05;
-      const sw = (0.6 + Math.log2(1 + c.endpoints) * 0.45).toFixed(2);
-      arcs += `<path class="arc${cls}" data-cc="${c.code}" style="stroke-width:${sw}" d="M${hx},${hy} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x},${y}"/>`;
-    }
-    const r = (2 + Math.sqrt(c.endpoints) * 1.1).toFixed(1);
-    dots += `<circle class="dot${cls}" data-cc="${c.code}" cx="${x}" cy="${y}" r="${r}"/>`;
-    if (bad) dots += `<circle class="pulse" cx="${x}" cy="${y}" r="${r}"/>`;
-  }
-  if (home) dots += `<circle class="homept" cx="${home[0]}" cy="${home[1]}" r="4"/><circle class="pulse home" cx="${home[0]}" cy="${home[1]}" r="4"/>`;
-  $("#w-arcs").innerHTML = arcs;
-  $("#w-dots").innerHTML = dots;
+  const home = paintWorld($("#world"), m, mapSel);
 
   const blocked = m.endpoints.filter((e) => e.blocklists.length).length;
   $("#ms-countries").textContent = m.countries.length;
