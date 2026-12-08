@@ -373,7 +373,7 @@ async function liveTick() {
     let blocked = 0;
     for (const c of conns) {
       const i = ipInfo.get(c.remote_ip) || {};
-      const app = c.process || "programme inconnu";
+      const app = (c.process || "programme inconnu") + ((c.services || []).length === 1 ? ` (${c.services[0]})` : "");
       byApp[app] = (byApp[app] || 0) + 1;
       const isBad = (i.blocklists || []).length > 0;
       if (isBad) blocked++;
@@ -828,7 +828,7 @@ async function loadConnections() {
     const addr = (ip, port) => (ip && ip.includes(":") ? `[${ip}]` : ip) + ":" + port;
     tb.innerHTML = list.map((c) => `
       <tr>
-        <td title="${esc(c.path || "")}">${esc(c.process || "?")}</td>
+        <td title="${esc(c.path || (c.protected ? "Programme d'un compte système : chemin visible seulement en administrateur" : ""))}">${esc(c.process || "programme inconnu")}${c.protected ? ' <span class="muted" title="processus système">🔒</span>' : ""}${(c.services || []).length ? `<br><span class="muted small-text">service${c.services.length > 1 ? "s" : ""} : ${esc(c.services.slice(0, 3).join(", "))}${c.services.length > 3 ? "…" : ""}</span>` : ""}</td>
         <td class="mono">${c.pid}</td>
         <td>${c.proto}</td>
         <td class="mono">${esc(addr(c.local_ip, c.local_port))}</td>

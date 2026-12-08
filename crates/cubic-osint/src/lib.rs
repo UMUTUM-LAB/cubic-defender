@@ -14,6 +14,7 @@ pub mod asn;
 pub mod blocklist;
 pub mod geo;
 pub mod map;
+pub mod vulns;
 
 use blocklist::Blocklist;
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,8 @@ pub struct Source {
 pub enum SourceKind {
     Blocklist,
     Asn,
+    /// Catalogue KEV de la CISA (CVE activement exploitées).
+    Kev,
 }
 
 /// Sources publiques, à licence compatible avec Apache 2.0.
@@ -51,6 +54,15 @@ pub const SOURCES: &[Source] = &[
         license: "CC0",
         kind: SourceKind::Blocklist,
         meaning: "serveur de commande d'un botnet (Emotet, QakBot, Dridex...)",
+    },
+    Source {
+        id: "kev",
+        name: "CISA KEV (vulnérabilités activement exploitées)",
+        url: vulns::KEV_URL,
+        file: vulns::KEV_FILE,
+        license: "CC0",
+        kind: SourceKind::Kev,
+        meaning: "",
     },
     Source {
         id: "asn4",
@@ -297,6 +309,14 @@ fn validate(s: &Source, body: &[u8]) -> Result<usize, String> {
                 return Err("contenu inattendu (ce n'est pas la liste Feodo Tracker)".into());
             }
             Ok(Blocklist::parse(s.name, s.meaning, text).len())
+        }
+        SourceKind::Kev => {
+            let j: serde_json::Value = serde_json::from_str(text).map_err(|_| "contenu inattendu (ce n'est pas le catalogue KEV)".to_string())?;
+            let n = j["vulnerabilities"].as_array().map(Vec::len).unwrap_or(0);
+            if n < 100 {
+                return Err(format!("contenu inattendu ({n} vulnérabilités seulement)"));
+            }
+            Ok(n)
         }
         SourceKind::Asn => {
             let n = asn::AsnDb::default().add_csv(text);

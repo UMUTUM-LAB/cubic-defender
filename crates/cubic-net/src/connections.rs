@@ -18,6 +18,11 @@ pub struct Connection {
     /// Nom de l'exécutable (ex. `chrome.exe`), si lisible.
     pub process: Option<String>,
     pub path: Option<String>,
+    /// Services Windows hébergés par ce processus (ex. `Dnscache` dans svchost.exe).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
+    /// Programme d'un autre compte (SYSTEM...) : chemin complet illisible sans droits administrateur.
+    pub protected: bool,
     /// La machine distante est-elle sur Internet (et non sur le réseau local) ?
     pub remote_public: bool,
 }
@@ -111,12 +116,74 @@ mod win {
         None
     }
 
+    /// Nom de l'exécutable de chaque processus (sans droits particuliers).
+    fn snapshot_names() -> HashMap<u32, String> {
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+        let mut out = HashMap::new();
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap.is_null() || snap as isize == -1 {
+                return out;
+            }
+            let mut e: PROCESSENTRY32W = std::mem::zeroed();
+            e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut ok = Process32FirstW(snap, &mut e);
+            while ok != 0 {
+                let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+                out.insert(e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..n]));
+                ok = Process32NextW(snap, &mut e);
+            }
+            CloseHandle(snap);
+        }
+        out
+    }
+
+    /// Services Windows actifs, par processus hôte.
+    fn services_by_pid() -> HashMap<u32, Vec<String>> {
+        use windows_sys::Win32::System::Services::*;
+        let mut out: HashMap<u32, Vec<String>> = HashMap::new();
+        unsafe {
+            let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ENUMERATE_SERVICE);
+            if scm.is_null() {
+                return out;
+            }
+            let (mut needed, mut count, mut resume) = (0u32, 0u32, 0u32);
+            EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, std::ptr::null_mut(), 0, &mut needed, &mut count, &mut resume, std::ptr::null());
+            let mut buf = vec![0u64; needed as usize / 8 + 512];
+            resume = 0;
+            let size = (buf.len() * 8) as u32;
+            if EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, buf.as_mut_ptr() as *mut u8, size, &mut needed, &mut count, &mut resume, std::ptr::null()) != 0 {
+                let items = std::slice::from_raw_parts(buf.as_ptr() as *const ENUM_SERVICE_STATUS_PROCESSW, count as usize);
+                for s in items {
+                    let pid = s.ServiceStatusProcess.dwProcessId;
+                    if pid == 0 || s.lpServiceName.is_null() {
+                        continue;
+                    }
+                    let mut n = 0;
+                    while *s.lpServiceName.add(n) != 0 {
+                        n += 1;
+                    }
+                    out.entry(pid).or_default().push(String::from_utf16_lossy(std::slice::from_raw_parts(s.lpServiceName, n)));
+                }
+            }
+            CloseServiceHandle(scm);
+        }
+        out
+    }
+
     pub fn list() -> Vec<Connection> {
         let mut out = Vec::new();
         let mut names: HashMap<u32, Option<String>> = HashMap::new();
+        let snap = snapshot_names();
+        let mut services = services_by_pid();
         let mut push = |out: &mut Vec<Connection>, proto, lip, lport, rip: Option<IpAddr>, rport, state, pid: u32| {
             let path = names.entry(pid).or_insert_with(|| image(pid)).clone();
-            let process = path.as_ref().map(|p| p.rsplit(['\\', '/']).next().unwrap_or(p).to_string());
+            let protected = path.is_none();
+            let process = path
+                .as_ref()
+                .map(|p| p.rsplit(['\\', '/']).next().unwrap_or(p).to_string())
+                .or_else(|| snap.get(&pid).cloned());
+            let svcs = services.get_mut(&pid).map(|v| { v.sort(); v.clone() }).unwrap_or_default();
             let rip = rip.filter(|ip: &IpAddr| !ip.is_unspecified());
             out.push(Connection {
                 proto,
@@ -129,6 +196,8 @@ mod win {
                 pid,
                 process,
                 path,
+                services: svcs,
+                protected,
             });
         };
         unsafe {
