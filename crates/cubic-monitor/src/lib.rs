@@ -50,6 +50,19 @@ pub enum MonitorEvent {
         actions: Vec<String>,
     },
     RulesUpdated { time: u64, from: u64, to: u64 },
+    /// Début d'une analyse automatique (`kind` : quick, full, usb).
+    ScanStarted { time: u64, kind: String, reason: String, targets: Vec<PathBuf> },
+    /// Fin d'une analyse automatique.
+    ScanFinished {
+        time: u64,
+        kind: String,
+        reason: String,
+        scanned: u64,
+        threats: u64,
+        errors: u64,
+        seconds: f64,
+        cancelled: bool,
+    },
     UpdateFailed { time: u64, error: String },
     Stopped,
 }

@@ -155,15 +155,28 @@
     <section class="view" id="view-scan">
       <h1 class="title">Analyse</h1>
       <div class="card scan-start" id="scan-start">
-        <div class="choices">
+        <div class="choices three">
           <button class="choice" id="btn-quick">
             <strong>Analyse rapide</strong>
-            <span>Téléchargements, Bureau et Documents</span>
+            <span>Dossiers sensibles, programmes lancés au démarrage et en cours d'exécution. Quelques minutes.</span>
           </button>
-          <button class="choice" id="btn-folder">
-            <strong>Analyser un dossier…</strong>
-            <span>Choisissez un dossier ou un disque</span>
+          <button class="choice" id="btn-full">
+            <strong>Analyse complète</strong>
+            <span>Tous les fichiers de tous les disques. Peut durer une heure ou plus.</span>
           </button>
+          <button class="choice" id="btn-custom">
+            <strong>Analyse personnalisée</strong>
+            <span>Les dossiers, fichiers ou disques (clé USB…) de votre choix.</span>
+          </button>
+        </div>
+        <div class="custom-box" id="custom-box" hidden>
+          <div class="custom-actions">
+            <button class="btn" id="btn-add-folder">Ajouter des dossiers…</button>
+            <button class="btn" id="btn-add-files">Ajouter des fichiers…</button>
+            <span class="muted small-text">Pour un disque entier ou une clé USB, choisissez sa racine (ex. E:\).</span>
+          </div>
+          <ul class="custom-list" id="custom-list"><li class="muted">Aucun élément choisi.</li></ul>
+          <button class="btn primary" id="btn-custom-go" disabled>Analyser la sélection</button>
         </div>
         <label class="check"><input type="checkbox" id="opt-quarantine" checked> Mettre automatiquement les menaces en quarantaine</label>
       </div>
@@ -183,6 +196,8 @@
         <div class="run-stats">
           <div><span class="v" id="run-count">0</span><span class="k">fichiers analysés</span></div>
           <div><span class="v" id="run-threats">0</span><span class="k">menaces</span></div>
+          <div><span class="v" id="run-rate">0</span><span class="k">fichiers par seconde</span></div>
+          <div><span class="v" id="run-elapsed">0:00</span><span class="k">écoulé</span></div>
         </div>
       </div>
 
@@ -193,6 +208,33 @@
           <tbody></tbody>
         </table>
         <button class="btn" id="btn-again">Nouvelle analyse</button>
+      </div>
+
+      <div class="card auto-card" id="auto-card">
+        <h2>Analyses automatiques</h2>
+        <p class="msg warn-msg" id="auto-service" hidden>La protection en temps réel est désactivée : les analyses automatiques ne se feront pas. Activez-la depuis l'accueil.</p>
+        <div class="auto-grid">
+          <div class="auto-block">
+            <label class="check"><input type="checkbox" id="sch-on"> <strong>Analyse planifiée</strong></label>
+            <div class="sch-row">
+              <select id="sch-kind"><option value="quick">rapide</option><option value="full">complète</option></select>
+              <select id="sch-freq"><option value="daily">chaque jour</option><option value="weekly">chaque semaine</option></select>
+              <select id="sch-day" hidden><option value="1">le lundi</option><option value="2">le mardi</option><option value="3">le mercredi</option><option value="4">le jeudi</option><option value="5">le vendredi</option><option value="6">le samedi</option><option value="7">le dimanche</option></select>
+              <span>à</span><input type="time" id="sch-time" value="12:30">
+            </div>
+            <p class="muted small-text">Si l'ordinateur est éteint à l'heure prévue, l'analyse est faite dès son prochain démarrage. Elle tourne en arrière-plan, à priorité basse.</p>
+          </div>
+          <div class="auto-block">
+            <label class="check"><input type="checkbox" id="usb-on"> <strong>Analyser les clés USB et disques branchés</strong></label>
+            <p class="muted small-text">Dès qu'un disque apparaît, il est analysé entièrement, même si cette fenêtre est fermée. Les menaces sont mises en quarantaine.</p>
+          </div>
+        </div>
+        <div class="auto-actions"><button class="btn primary" id="btn-sch-save" disabled>Enregistrer</button><p class="msg" id="sch-msg" hidden></p></div>
+        <h3>Dernières analyses automatiques</h3>
+        <div class="table-wrap"><table class="table" id="sch-history">
+          <thead><tr><th>Date</th><th>Analyse</th><th>Origine</th><th>Fichiers</th><th>Menaces</th><th>Durée</th></tr></thead>
+          <tbody><tr><td colspan="6" class="muted">Aucune analyse automatique pour l'instant.</td></tr></tbody>
+        </table></div>
       </div>
     </section>
 

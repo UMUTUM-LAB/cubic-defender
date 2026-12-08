@@ -122,6 +122,20 @@ exploitées activement sont signalées grâce au catalogue KEV de la CISA (CC0),
 Pendant une capture de paquets, l'interface affiche en direct les paquets, le débit, les sites
 contactés et les protocoles (session ETW du fournisseur Microsoft-Windows-PktMon).
 
+### Analyses rapide, complète, personnalisée et automatiques
+
+```
+cubic-defender scan --quick                 # dossiers sensibles, démarrage automatique, programmes lancés
+cubic-defender scan --full                  # tous les disques fixes
+cubic-defender scan D:\Projets E:\ --exclude D:\Projets\cache --threads 4
+cubic-defender scan --quick --list-targets  # affiche seulement les cibles
+cubic-defender-service configure --schedule quick --frequency weekly --day 3 --time 12:30 --usb on
+```
+
+L'analyse se fait sur plusieurs cœurs (la moitié par défaut). Le service lance l'analyse
+planifiée (avec rattrapage si l'ordinateur était éteint) et analyse chaque clé USB ou disque
+branché ; les résultats apparaissent dans la vue Analyse de l'interface.
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :

@@ -52,6 +52,7 @@ function show(view) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
   if (view === "home") refreshStatus();
   if (view === "quarantine") loadQuarantine();
+  if (view === "scan") loadScanSettings();
   if (view === "journal") loadJournal();
   if (view === "network") loadNetwork();
   if (view === "map") loadMap();
@@ -443,9 +444,21 @@ $("#btn-open-map").addEventListener("click", () => show("map"));
 
 /* ---------- analyse ---------- */
 let scanning = false;
-async function runScan(targets) {
+let scanT0 = 0, scanTimer = null, lastCount = 0, scanTitle = "Analyse";
+async function runScan(targets, title = "Analyse") {
   if (scanning || !targets.length) return;
   scanning = true;
+  scanTitle = title;
+  scanT0 = Date.now();
+  lastCount = 0;
+  $("#run-rate").textContent = "0";
+  $("#run-elapsed").textContent = "0:00";
+  clearInterval(scanTimer);
+  scanTimer = setInterval(() => {
+    const el = Math.floor((Date.now() - scanT0) / 1000);
+    $("#run-elapsed").textContent = el >= 3600 ? `${Math.floor(el / 3600)}:${String(Math.floor((el % 3600) / 60)).padStart(2, "0")}:${String(el % 60).padStart(2, "0")}` : `${Math.floor(el / 60)}:${String(el % 60).padStart(2, "0")}`;
+    $("#run-rate").textContent = el ? Math.round(lastCount / el).toLocaleString("fr-FR") : "0";
+  }, 1000);
   $("#scan-start").hidden = true;
   $("#scan-result").hidden = true;
   $("#scan-run").hidden = false;
@@ -460,27 +473,138 @@ async function runScan(targets) {
     renderResult(null, String(e));
   } finally {
     scanning = false;
+    clearInterval(scanTimer);
     $("#scan-run").hidden = true;
     refreshStatus();
   }
 }
-async function startQuick() {
+async function startProfile(kind) {
   try {
-    runScan(await invoke("quick_scan_paths"));
+    runScan(await invoke("scan_targets", { kind }, 30000), kind === "full" ? "Analyse complète" : "Analyse rapide");
   } catch (e) {
-    renderResult(null, String(e));
+    renderResult(null, errText(e));
   }
 }
+const startQuick = () => startProfile("quick");
 $("#btn-quick").addEventListener("click", startQuick);
-$("#btn-folder").addEventListener("click", async () => {
-  const dir = await T.dialog.open({ directory: true, multiple: false, title: "Dossier à analyser" });
-  if (dir) runScan([dir]);
+// L'analyse complète demande une confirmation (elle peut être longue).
+$("#btn-full").addEventListener("click", () => {
+  const b = $("#btn-full");
+  if (!b.classList.contains("active")) {
+    b.classList.add("active");
+    b.querySelector("span").textContent = "Cliquez encore pour lancer l'analyse de tous les disques.";
+    setTimeout(() => { b.classList.remove("active"); b.querySelector("span").textContent = "Tous les fichiers de tous les disques. Peut durer une heure ou plus."; }, 5000);
+    return;
+  }
+  b.classList.remove("active");
+  startProfile("full");
 });
+/* Analyse personnalisée : plusieurs dossiers et fichiers. */
+let customItems = [];
+function renderCustom() {
+  $("#custom-list").innerHTML = customItems.length
+    ? customItems.map((p, i) => `<li><span>${/\.[a-z0-9]{1,5}$/i.test(p) ? "📄" : "📁"}</span><span class="mono" title="${esc(p)}">${esc(p)}</span><button data-rm="${i}" title="Retirer">×</button></li>`).join("")
+    : '<li class="muted">Aucun élément choisi.</li>';
+  $("#btn-custom-go").disabled = !customItems.length;
+  $("#btn-custom-go").textContent = customItems.length ? `Analyser la sélection (${customItems.length})` : "Analyser la sélection";
+}
+function addCustom(sel) {
+  const list = Array.isArray(sel) ? sel : sel ? [sel] : [];
+  for (const p of list) if (!customItems.includes(p)) customItems.push(p);
+  renderCustom();
+}
+$("#btn-custom").addEventListener("click", () => {
+  const box = $("#custom-box");
+  box.hidden = !box.hidden;
+  $("#btn-custom").classList.toggle("active", !box.hidden);
+  if (!box.hidden && !customItems.length) $("#btn-add-folder").click();
+});
+$("#btn-add-folder").addEventListener("click", async () => addCustom(await T.dialog.open({ directory: true, multiple: true, title: "Dossiers ou disques à analyser" })));
+$("#btn-add-files").addEventListener("click", async () => addCustom(await T.dialog.open({ directory: false, multiple: true, title: "Fichiers à analyser" })));
+$("#custom-list").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-rm]");
+  if (!b) return;
+  customItems.splice(+b.dataset.rm, 1);
+  renderCustom();
+});
+$("#btn-custom-go").addEventListener("click", () => runScan([...customItems], "Analyse personnalisée"));
+
+/* Analyses automatiques (service). */
+const KIND_LABEL = { quick: "rapide", full: "complète", usb: "disque entier" };
+function fmtDur(s) {
+  s = Math.round(s || 0);
+  return s >= 3600 ? `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}` : s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")}` : `${s} s`;
+}
+let settingsLoaded = false;
+async function loadScanSettings() {
+  $("#auto-service").hidden = serviceState === "running" || serviceState === "unknown";
+  try {
+    const r = await invoke("scan_settings");
+    if (!settingsLoaded) {
+      const sc = r.schedule;
+      $("#sch-on").checked = sc.enabled;
+      $("#sch-kind").value = sc.kind;
+      $("#sch-freq").value = sc.frequency;
+      $("#sch-day").value = String(sc.weekday);
+      $("#sch-time").value = `${String(sc.hour).padStart(2, "0")}:${String(sc.minute).padStart(2, "0")}`;
+      $("#usb-on").checked = r.usb_autoscan;
+      settingsLoaded = true;
+      schUi();
+      $("#btn-sch-save").disabled = true;
+    }
+    // Historique : une ligne par analyse terminée ; une analyse commencée sans fin est « en cours ».
+    const rows = [];
+    const finished = new Set();
+    for (const e of r.history) {
+      const key = e.kind + "|" + e.reason;
+      if (e.event === "scan_finished") {
+        rows.push(e);
+        finished.add(key);
+      } else if (!finished.has(key) && !rows.some((x) => x.running)) {
+        rows.push({ ...e, running: true });
+      }
+    }
+    $("#sch-history tbody").innerHTML = rows.slice(0, 10).map((e) => `<tr>
+      <td class="date">${fmtDate(e.time)}</td>
+      <td>${esc(KIND_LABEL[e.kind] || e.kind)}</td>
+      <td>${esc(e.reason)}</td>
+      <td>${e.running ? '<span class="tag info">en cours…</span>' : e.scanned.toLocaleString("fr-FR")}</td>
+      <td>${e.running ? "–" : e.threats ? `<span class="tag">${e.threats}</span>` : '<span class="tag ok">0</span>'}</td>
+      <td>${e.running ? "–" : fmtDur(e.seconds) + (e.cancelled ? " (arrêtée)" : "")}</td></tr>`).join("") ||
+      '<tr><td colspan="6" class="muted">Aucune analyse automatique pour l\'instant.</td></tr>';
+  } catch (_) {}
+}
+function schUi() {
+  $("#sch-day").hidden = $("#sch-freq").value !== "weekly";
+  $("#sch-on").closest(".auto-block").classList.toggle("off", !$("#sch-on").checked);
+  $("#btn-sch-save").disabled = false;
+}
+["#sch-on", "#sch-kind", "#sch-freq", "#sch-day", "#sch-time", "#usb-on"].forEach((k) => $(k).addEventListener("change", schUi));
+$("#btn-sch-save").addEventListener("click", async () => {
+  const b = $("#btn-sch-save");
+  b.disabled = true;
+  showMsg($("#sch-msg"), "Windows va vous demander l'autorisation administrateur.", false);
+  try {
+    await invoke("save_scan_settings", {
+      schedule: $("#sch-on").checked ? $("#sch-kind").value : "off",
+      frequency: $("#sch-freq").value,
+      day: parseInt($("#sch-day").value, 10),
+      time: $("#sch-time").value || "12:30",
+      usb: $("#usb-on").checked,
+    }, 0);
+    showMsg($("#sch-msg"), "Réglages enregistrés.", false);
+  } catch (e) {
+    b.disabled = false;
+    showMsg($("#sch-msg"), errText(e), true);
+  }
+});
+setInterval(() => { if ($("#view-scan").classList.contains("active") && !document.hidden) loadScanSettings(); }, 10000);
+
 let paused = false;
 function setPaused(p) {
   paused = p;
   $("#btn-pause").textContent = p ? "Reprendre" : "Pause";
-  $("#run-title").textContent = p ? "Analyse en pause" : "Analyse en cours…";
+  $("#run-title").textContent = p ? scanTitle + " en pause" : scanTitle + " en cours…";
   $("#scan-run .run-head").classList.toggle("paused", p);
 }
 $("#btn-pause").addEventListener("click", () => {
@@ -490,6 +614,7 @@ $("#btn-pause").addEventListener("click", () => {
 $("#btn-cancel").addEventListener("click", () => { setPaused(false); invoke("cancel_scan").catch(() => {}); });
 $("#btn-again").addEventListener("click", () => { $("#scan-result").hidden = true; $("#scan-start").hidden = false; });
 T.event.listen("scan-progress", (ev) => {
+  lastCount = ev.payload.scanned;
   $("#run-count").textContent = ev.payload.scanned.toLocaleString("fr-FR");
   $("#run-threats").textContent = ev.payload.threats;
   $("#run-current").textContent = ev.payload.current;

@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod planner;
 #[cfg(windows)]
 mod winetw;
 #[cfg(windows)]
@@ -62,6 +63,24 @@ enum Command {
     Enable,
     /// Arrête le service s'il tourne (utilisé par l'interface)
     Disable,
+    /// Règle les analyses automatiques (utilisé par l'interface, en administrateur)
+    Configure {
+        /// Analyse planifiée : off, quick ou full
+        #[arg(long)]
+        schedule: Option<String>,
+        /// daily ou weekly
+        #[arg(long)]
+        frequency: Option<String>,
+        /// Jour pour weekly : 1 = lundi ... 7 = dimanche
+        #[arg(long)]
+        day: Option<u8>,
+        /// Heure locale HH:MM
+        #[arg(long)]
+        time: Option<String>,
+        /// Analyse automatique des clés USB : on ou off
+        #[arg(long)]
+        usb: Option<String>,
+    },
     /// Point d'entrée du service (appelé par Windows)
     #[command(hide = true)]
     Service,
@@ -106,7 +125,7 @@ fn run(cli: Cli) -> Result<()> {
             if !watch.is_empty() {
                 cfg.watch_paths = watch;
             }
-            let monitor = start_protection(&cfg, true)?;
+            let monitor = start_protection(&cfg, Some(&cfg_path), true)?;
             match for_secs {
                 Some(s) => std::thread::sleep(Duration::from_secs(s)),
                 None => loop {
@@ -114,6 +133,40 @@ fn run(cli: Cli) -> Result<()> {
                 },
             }
             monitor.stop();
+            Ok(())
+        }
+        Command::Configure { schedule, frequency, day, time, usb } => {
+            let mut cfg = Config::load_or_create(&cfg_path).with_context(|| format!("lecture de {}", cfg_path.display()))?;
+            let s = &mut cfg.schedule;
+            match schedule.as_deref() {
+                None => {}
+                Some("off") => s.enabled = false,
+                Some(k) => {
+                    s.enabled = true;
+                    s.kind = k.to_string();
+                }
+            }
+            if let Some(f) = frequency {
+                s.frequency = f;
+            }
+            if let Some(d) = day {
+                s.weekday = d;
+            }
+            if let Some(t) = time {
+                let (h, m) = t.split_once(':').context("heure attendue au format HH:MM")?;
+                s.hour = h.trim().parse().context("heure invalide")?;
+                s.minute = m.trim().parse().context("minute invalide")?;
+            }
+            s.validate().map_err(anyhow::Error::msg)?;
+            if let Some(u) = usb {
+                cfg.usb_autoscan = match u.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => anyhow::bail!("--usb attend on ou off"),
+                };
+            }
+            cfg.save(&cfg_path).with_context(|| format!("écriture de {}", cfg_path.display()))?;
+            println!("Réglages enregistrés : {}", serde_json::to_string(&serde_json::json!({ "schedule": cfg.schedule, "usb_autoscan": cfg.usb_autoscan }))?);
             Ok(())
         }
         #[cfg(windows)]
@@ -137,13 +190,14 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
-type Sink = Arc<dyn Fn(MonitorEvent) + Send + Sync>;
+pub type Sink = Arc<dyn Fn(MonitorEvent) + Send + Sync>;
 
 /// Protection en cours : la surveillance + le thread de mise à jour des règles.
 pub struct Protection {
     monitor: Arc<Mutex<Option<Monitor>>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     updater: Option<std::thread::JoinHandle<()>>,
+    planner: Option<planner::Planner>,
 }
 
 impl Protection {
@@ -152,6 +206,9 @@ impl Protection {
         if let Some(u) = self.updater.take() {
             u.thread().unpark();
             let _ = u.join();
+        }
+        if let Some(p) = self.planner.take() {
+            p.stop();
         }
         if let Some(m) = self.monitor.lock().unwrap().take() {
             m.stop();
@@ -203,7 +260,8 @@ fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
 
 /// Démarre la surveillance selon la configuration, et la recherche périodique
 /// de nouvelles règles. `echo` : affiche aussi les événements dans la console.
-pub fn start_protection(cfg: &Config, echo: bool) -> Result<Protection> {
+/// `cfg_path` : fichier relu régulièrement par les analyses automatiques (planifiée, USB).
+pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: bool) -> Result<Protection> {
     lower_priority();
     let data = data_dir();
     std::fs::create_dir_all(&data).with_context(|| format!("création de {}", data.display()))?;
@@ -269,7 +327,8 @@ pub fn start_protection(cfg: &Config, echo: bool) -> Result<Protection> {
     } else {
         None
     };
-    Ok(Protection { monitor, stop, updater })
+    let planner = cfg_path.map(|p| planner::start(p.to_path_buf(), sink.clone()));
+    Ok(Protection { monitor, stop, updater, planner })
 }
 
 fn print_event(ev: &MonitorEvent) {
@@ -306,6 +365,10 @@ fn print_event(ev: &MonitorEvent) {
             }
         }
         MonitorEvent::RulesUpdated { from, to, .. } => println!("Règles mises à jour : {from} -> {to}"),
+        MonitorEvent::ScanStarted { kind, reason, targets, .. } => println!("ANALYSE  {kind} ({reason}) : {} cible(s)", targets.len()),
+        MonitorEvent::ScanFinished { kind, scanned, threats, seconds, .. } => {
+            println!("ANALYSE  {kind} terminée : {scanned} fichier(s), {threats} menace(s) en {seconds:.0} s")
+        }
         MonitorEvent::UpdateFailed { error, .. } => eprintln!("Mise à jour des règles impossible : {error}"),
         MonitorEvent::Stopped => println!("Protection arrêtée."),
     }

@@ -27,8 +27,26 @@ enum Command {
     /// Analyse des fichiers ou dossiers
     Scan {
         /// Fichiers ou dossiers à analyser
-        #[arg(required = true)]
+        #[arg(required_unless_present_any = ["quick", "full"])]
         paths: Vec<PathBuf>,
+        /// Analyse rapide : dossiers sensibles, programmes lancés au démarrage et en cours d'exécution
+        #[arg(long, conflicts_with = "full")]
+        quick: bool,
+        /// Analyse complète : tous les disques fixes
+        #[arg(long)]
+        full: bool,
+        /// Analyse rapide de tous les utilisateurs (et non du seul utilisateur courant)
+        #[arg(long)]
+        all_users: bool,
+        /// Dossiers à exclure
+        #[arg(long = "exclude")]
+        exclude: Vec<PathBuf>,
+        /// Nombre de fils d'analyse (par défaut : la moitié des cœurs)
+        #[arg(long)]
+        threads: Option<usize>,
+        /// Affiche seulement la liste des cibles, sans analyser
+        #[arg(long)]
+        list_targets: bool,
         /// Dossier de règles YARA supplémentaires (.yar / .yara)
         #[arg(long)]
         rules: Option<PathBuf>,
@@ -250,7 +268,21 @@ fn run() -> Result<ExitCode> {
     let qdir = cli.quarantine_dir.clone().unwrap_or_else(Quarantine::default_dir);
 
     match cli.command {
-        Command::Scan { paths, rules, quarantine, max_size_mb, json, verbose } => {
+        Command::Scan { mut paths, quick, full, all_users, mut exclude, threads, list_targets, rules, quarantine, max_size_mb, json, verbose } => {
+            let profile = quick || full;
+            if quick {
+                paths.extend(cubic_engine::targets::quick(all_users));
+            } else if full {
+                paths.extend(cubic_engine::targets::full());
+            }
+            // Les règles et la quarantaine de CUBIC DEFENDER ne sont jamais analysées.
+            exclude.push(cubic_engine::data_dir());
+            if list_targets {
+                for p in &paths {
+                    println!("{}", p.display());
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut engine = Engine::load(&cubic_engine::data_dir(), rules.as_deref())?;
             engine.set_max_file_size(max_size_mb.saturating_mul(1024 * 1024));
             let vault = if quarantine {
@@ -269,13 +301,19 @@ fn run() -> Result<ExitCode> {
 
             let start = Instant::now();
             let mut s = Summary::default();
-            for root in &paths {
-                if !root.exists() {
+            let mut roots = Vec::new();
+            for root in paths {
+                if root.exists() {
+                    roots.push(root);
+                } else {
                     eprintln!("Introuvable : {}", root.display());
                     s.errors += 1;
-                    continue;
                 }
-                engine.scan_path(root, |ev| match ev {
+            }
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let nthreads = threads.unwrap_or_else(cubic_engine::default_threads);
+            {
+                engine.scan_targets(&roots, &exclude, nthreads, &cancel, |ev| match ev {
                     ScanEvent::Scanned(report) => {
                         s.scanned += 1;
                         if !report.is_infected() {
@@ -323,7 +361,8 @@ fn run() -> Result<ExitCode> {
                     }
                     ScanEvent::Error { path, error } => {
                         s.errors += 1;
-                        if !json {
+                        // Fichiers verrouillés ou protégés : nombreux et normaux pendant une analyse complète.
+                        if !json && (!profile || verbose) {
                             eprintln!("ERREUR   {} : {error}", path.display());
                         }
                     }
@@ -342,7 +381,7 @@ fn run() -> Result<ExitCode> {
             }
             Ok(if s.infected > 0 {
                 ExitCode::from(1)
-            } else if s.errors > 0 {
+            } else if s.errors > 0 && !profile {
                 ExitCode::from(2)
             } else {
                 ExitCode::SUCCESS

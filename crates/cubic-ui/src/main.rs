@@ -96,6 +96,11 @@ const EVENTS_TAIL: u64 = 2 * 1024 * 1024;
 /// Lit les lignes « threat » et « behavior » de la fin du journal du service,
 /// de la plus récente à la plus ancienne. Ne lit jamais plus de 2 Mo.
 fn read_threat_events() -> Vec<serde_json::Value> {
+    read_events(&["threat", "behavior"], usize::MAX)
+}
+
+/// Derniers événements du journal du service dont le type est dans `kinds` (plus récents d'abord).
+fn read_events(kinds: &[&str], limit: usize) -> Vec<serde_json::Value> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = fs::File::open(data_dir().join("events.jsonl")) else {
         return Vec::new();
@@ -112,12 +117,14 @@ fn read_threat_events() -> Vec<serde_json::Value> {
     if start > 0 {
         lines.next(); // première ligne probablement coupée
     }
+    let needles: Vec<String> = kinds.iter().map(|k| format!("\"{k}\"")).collect();
     let mut v: Vec<serde_json::Value> = lines
-        .filter(|l| l.contains("\"threat\"") || l.contains("\"behavior\""))
+        .filter(|l| needles.iter().any(|n| l.contains(n.as_str())))
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|e| matches!(e.get("event").and_then(|x| x.as_str()), Some("threat" | "behavior")))
+        .filter(|e| e.get("event").and_then(|x| x.as_str()).is_some_and(|k| kinds.contains(&k)))
         .collect();
     v.reverse();
+    v.truncate(limit);
     v
 }
 
@@ -156,20 +163,48 @@ async fn recent_events(limit: usize) -> Result<Vec<serde_json::Value>, String> {
     background(move || read_threat_events().into_iter().take(limit).collect()).await
 }
 
-/// Dossiers de l'analyse rapide : Téléchargements, Bureau, Documents de l'utilisateur.
+/// Cibles d'une analyse : `quick` (dossiers sensibles, démarrage automatique,
+/// programmes en cours d'exécution) ou `full` (tous les disques fixes).
 #[tauri::command]
-async fn quick_scan_paths() -> Result<Vec<String>, String> {
-    background(|| {
-        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-        let Some(home) = home.map(PathBuf::from) else { return Vec::new() };
-        ["Downloads", "Desktop", "Documents"]
-            .iter()
-            .map(|s| home.join(s))
-            .filter(|p| p.is_dir())
-            .map(|p| p.display().to_string())
-            .collect()
+async fn scan_targets(kind: String) -> Result<Vec<String>, String> {
+    background(move || {
+        let t = if kind == "full" { cubic_engine::targets::full() } else { cubic_engine::targets::quick(false) };
+        t.into_iter().map(|p| p.display().to_string()).collect()
     })
     .await
+}
+
+/// Réglages des analyses automatiques + historique des dernières analyses automatiques.
+#[tauri::command]
+async fn scan_settings() -> Result<serde_json::Value, String> {
+    background(|| {
+        let cfg = Config::load_or_default(&data_dir().join("config.json"));
+        let history = read_events(&["scan_started", "scan_finished"], 20);
+        serde_json::json!({ "schedule": cfg.schedule, "usb_autoscan": cfg.usb_autoscan, "history": history })
+    })
+    .await
+}
+
+/// Enregistre les réglages (en administrateur : la configuration du service est protégée).
+#[tauri::command]
+async fn save_scan_settings(schedule: String, frequency: String, day: u8, time: String, usb: bool) -> Result<String, String> {
+    let ok = ["off", "quick", "full"].contains(&schedule.as_str())
+        && ["daily", "weekly"].contains(&frequency.as_str())
+        && (1..=7).contains(&day)
+        && time.len() == 5
+        && time.chars().all(|c| c.is_ascii_digit() || c == ':');
+    if !ok {
+        return Err("réglage invalide".into());
+    }
+    let day = day.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        elevate::run_tool(
+            "cubic-defender-service.exe",
+            &["configure", "--schedule", &schedule, "--frequency", &frequency, "--day", &day, "--time", &time, "--usb", if usb { "on" } else { "off" }],
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -195,8 +230,10 @@ async fn scan(
         let start = Instant::now();
         let mut last_emit = Instant::now() - Duration::from_secs(1);
         let mut sum = ScanSummary { scanned: 0, skipped: 0, errors: 0, seconds: 0.0, cancelled: false, threats: vec![] };
-        for t in &targets {
-            engine.scan_path_cancellable(std::path::Path::new(t), &cancel, |ev| {
+        let roots: Vec<PathBuf> = targets.iter().map(PathBuf::from).filter(|p| p.exists()).collect();
+        let excluded = vec![data_dir()];
+        {
+            engine.scan_targets(&roots, &excluded, cubic_engine::default_threads(), &cancel, |ev| {
                 // Pause : on attend ici (sans consommer de CPU) jusqu'à la reprise ou l'arrêt.
                 while paused.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(200));
@@ -645,7 +682,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             recent_events,
-            quick_scan_paths,
+            scan_targets,
+            scan_settings,
+            save_scan_settings,
             scan,
             cancel_scan,
             pause_scan,

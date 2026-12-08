@@ -65,7 +65,7 @@ fn service_body() -> Result<()> {
     let cfg_path = CONFIG_PATH.get().cloned().unwrap_or_else(|| cubic_monitor::config::data_dir().join("config.json"));
     let result = Config::load_or_create(&cfg_path)
         .map_err(anyhow::Error::from)
-        .and_then(|cfg| start_protection(&cfg, false));
+        .and_then(|cfg| start_protection(&cfg, Some(&cfg_path), false));
     let monitor = match result {
         Ok(m) => m,
         Err(e) => {

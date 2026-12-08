@@ -519,3 +519,26 @@ main {
 .vuln-card #btn-vulns { margin: 4px 0 6px; }
 .vuln-card a { color: var(--accent-2); }
 .vuln-card td:nth-child(-n+3) { white-space: nowrap; }
+
+/* Analyses : personnalisée, automatiques (0.11) */
+.choices.three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.choice.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 24px color-mix(in srgb, var(--accent) 25%, transparent); }
+.custom-box { margin: 0 0 16px; padding: 14px; border: 1px dashed var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.custom-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.custom-list { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.custom-list li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel-2); border-radius: 6px; font-size: 13px; }
+.custom-list li .mono { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-list li button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
+.custom-list li button:hover { color: var(--bad); }
+.run-stats { flex-wrap: wrap; }
+.auto-card { margin-top: 18px; }
+.auto-card h2 { margin: 0 0 12px; font-size: 17px; }
+.auto-card h3 { margin: 20px 0 8px; font-size: 14px; }
+.auto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; }
+.auto-block { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.sch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.sch-row select, .sch-row input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
+.auto-block.off .sch-row { opacity: .45; pointer-events: none; }
+.auto-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.auto-actions .msg { margin: 0; }
+.warn-msg { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); color: var(--warn); margin: 0 0 12px; }

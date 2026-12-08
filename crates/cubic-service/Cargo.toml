@@ -17,11 +17,12 @@ cubic-update = { path = "../cubic-update" }
 anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+serde.workspace = true
 log.workspace = true
 
 cubic-behavior = { path = "../cubic-behavior" }
 
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }
 ferrisetw.workspace = true

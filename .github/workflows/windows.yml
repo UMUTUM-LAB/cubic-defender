@@ -82,6 +82,83 @@ jobs:
           if (-not (Test-Path "$w\sain.txt")) { throw "fichier sain supprimé à tort" }
           Write-Host "Temps réel (console) OK"
 
+      - name: Analyses rapide, complète, planifiée et disque branché (VHD)
+        shell: pwsh
+        run: |
+          $cli = "$PWD\target\release\cubic-defender.exe"
+          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          # Cibles de l'analyse rapide : dossiers sensibles + programmes en cours d'exécution.
+          $q = & $cli scan --quick --list-targets
+          $q | Select-Object -First 25 | Write-Host
+          if (-not ($q | Where-Object { $_ -like "*\Downloads" })) { throw "Téléchargements absent de l'analyse rapide" }
+          if (-not ($q | Where-Object { $_ -like "*pwsh.exe" })) { throw "programmes en cours d'exécution absents de l'analyse rapide" }
+          $f = & $cli scan --full --list-targets
+          if (-not ($f -contains "C:\")) { throw "C:\ absent de l'analyse complète : $f" }
+          # Analyse rapide réelle (sans quarantaine), en parallèle.
+          $t0 = Get-Date
+          & $cli scan --quick | Select-Object -Last 2
+          if ($LASTEXITCODE -gt 1) { throw "analyse rapide en échec (code $LASTEXITCODE)" }
+          Write-Host "Analyse rapide : $([int]((Get-Date) - $t0).TotalSeconds) s"
+          # Exclusion : les règles et la quarantaine ne sont jamais analysées.
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\eicar\multi\exclu" | Out-Null
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\eicar\multi\exclu\e.com", $eicar)
+          & $cli scan "$env:RUNNER_TEMP\eicar\multi" --exclude "$env:RUNNER_TEMP\eicar\multi\exclu" --threads 4
+          if ($LASTEXITCODE -ne 0) { throw "dossier exclu analysé quand même (code $LASTEXITCODE)" }
+
+          # Service en mode console : analyse planifiée échue + disque branché.
+          $data = "$env:ProgramData\CubicDefender"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          $cfg = "$env:RUNNER_TEMP\auto-config.json"
+          & $svc --config $cfg configure --schedule quick --frequency daily --time 00:01 --usb on
+          if ($LASTEXITCODE) { throw "configure en échec" }
+          & $svc --config $cfg configure --time 25:00 2>$null
+          if (-not $LASTEXITCODE) { throw "heure invalide acceptée" }
+          # Échéance dépassée depuis longtemps : l'analyse doit partir au premier contrôle (30 s).
+          Set-Content "$data\schedule-state.json" '{"last_run":0,"signature":"quick|daily|3|0|1"}'
+          $log = "$data\events.jsonl"
+          $before = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
+          $w = "$env:RUNNER_TEMP\eicar\auto-watch"
+          New-Item -ItemType Directory -Force $w | Out-Null
+          $p = Start-Process $svc -ArgumentList "--config",$cfg,"console","--watch",$w,"--for-secs","420" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\auto.log"
+          Start-Sleep 10
+          # « Clé USB » : un disque virtuel monté sur X:.
+          try { Add-MpPreference -ExclusionPath "X:\" } catch {}
+          $vhd = "$env:RUNNER_TEMP\usb.vhdx"
+          "create vdisk file=`"$vhd`" maximum=64 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick label=CLE`nassign letter=X" | Set-Content "$env:RUNNER_TEMP\dp.txt"
+          # On prépare le disque (EICAR + fichier sain), on le débranche puis on le rebranche :
+          # le service doit l'analyser à son arrivée et mettre EICAR en quarantaine.
+          diskpart /s "$env:RUNNER_TEMP\dp.txt" | Out-Null
+          [IO.File]::WriteAllText("X:\virus-test.com", $eicar)
+          Set-Content "X:\photo.txt" "souvenirs"
+          "select vdisk file=`"$vhd`"`ndetach vdisk" | Set-Content "$env:RUNNER_TEMP\dp2.txt"
+          diskpart /s "$env:RUNNER_TEMP\dp2.txt" | Out-Null
+          Start-Sleep 5
+          "select vdisk file=`"$vhd`"`nattach vdisk" | Set-Content "$env:RUNNER_TEMP\dp3.txt"
+          diskpart /s "$env:RUNNER_TEMP\dp3.txt" | Out-Null
+          Write-Host "Disque X: branché"
+          $usb = $null; $sched = $null
+          for ($i = 0; $i -lt 120 -and -not ($usb -and $sched); $i++) {
+            Start-Sleep 3
+            $ev = Get-Content $log | Select-Object -Skip $before | ForEach-Object { $_ | ConvertFrom-Json }
+            $usb = $ev | Where-Object { $_.event -eq "scan_finished" -and $_.kind -eq "usb" -and $_.threats -ge 1 } | Select-Object -First 1
+            $sched = $ev | Where-Object { $_.event -eq "scan_finished" -and $_.reason -eq "analyse planifiée" } | Select-Object -First 1
+          }
+          Stop-Process $p -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\auto.log" | Select-Object -Last 15
+          $ev | Where-Object { $_.event -like "scan_*" } | ForEach-Object { Write-Host ($_ | ConvertTo-Json -Compress -Depth 3) }
+          if (-not $usb) { throw "EICAR du disque branché non trouvé (disque non analysé ?)" }
+          if (Test-Path "X:\virus-test.com") { throw "EICAR du disque branché non mis en quarantaine" }
+          if (-not (Test-Path "X:\photo.txt")) { throw "fichier sain du disque supprimé" }
+          if (-not ($ev | Where-Object { $_.event -eq "threat" -and $_.path -like "X:*" })) { throw "menace du disque absente du journal" }
+          if (-not $sched) { throw "l'analyse planifiée échue n'a pas été lancée" }
+          if ($sched.scanned -lt 50) { throw "analyse planifiée trop courte : $($sched.scanned) fichiers" }
+          $st = Get-Content "$data\schedule-state.json" | ConvertFrom-Json
+          if ($st.last_run -lt 1000) { throw "date de dernière analyse non enregistrée" }
+          diskpart /s "$env:RUNNER_TEMP\dp2.txt" | Out-Null
+          Remove-Item "$data\schedule-state.json" -ErrorAction SilentlyContinue
+          Write-Host "Analyses automatiques OK ($($sched.scanned) fichiers planifiés en $([int]$sched.seconds) s, disque : $($usb.scanned) fichiers)"
+
       - name: Test du service Windows (install, start, EICAR, stop, uninstall)
         shell: pwsh
         run: |

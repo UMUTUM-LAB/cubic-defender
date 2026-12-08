@@ -7,6 +7,7 @@
 
 pub mod bundle;
 pub mod quarantine;
+pub mod targets;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -277,6 +278,92 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Analyse plusieurs cibles (dossiers ou fichiers) avec `threads` fils
+    /// d'analyse en parallèle. Les éléments situés dans `excluded` sont sautés.
+    /// `on_event` est appelé sur le fil de l'appelant (il peut donc faire une
+    /// pause : les fils d'analyse attendent).
+    pub fn scan_targets(
+        &self,
+        targets: &[PathBuf],
+        excluded: &[PathBuf],
+        threads: usize,
+        cancel: &AtomicBool,
+        mut on_event: impl FnMut(ScanEvent),
+    ) {
+        use std::sync::mpsc::sync_channel;
+        use std::sync::Mutex;
+        let threads = threads.clamp(1, 16);
+        let (path_tx, path_rx) = sync_channel::<PathBuf>(512);
+        let path_rx = Mutex::new(path_rx);
+        let (ev_tx, ev_rx) = sync_channel::<ScanEvent>(512);
+        std::thread::scope(|s| {
+            // Parcours des dossiers.
+            let walker_ev = ev_tx.clone();
+            s.spawn(move || {
+                let mut seen_files = std::collections::HashSet::new();
+                for root in targets {
+                    let walk = WalkDir::new(root).follow_links(false).into_iter().filter_entry(|e| !targets::is_excluded(e.path(), excluded));
+                    for entry in walk {
+                        if cancel.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let sent = match entry {
+                            Ok(e) if e.file_type().is_dir() => true,
+                            Ok(e) => {
+                                // Un même fichier cité deux fois dans les cibles n'est analysé qu'une fois.
+                                if e.depth() == 0 && !seen_files.insert(e.path().to_path_buf()) {
+                                    continue;
+                                }
+                                path_tx.send(e.into_path()).is_ok()
+                            }
+                            Err(err) => walker_ev
+                                .send(ScanEvent::Error {
+                                    path: err.path().map(Path::to_path_buf).unwrap_or_else(|| root.clone()),
+                                    error: err.to_string(),
+                                })
+                                .is_ok(),
+                        };
+                        if !sent {
+                            return;
+                        }
+                    }
+                }
+            });
+            // Fils d'analyse.
+            for _ in 0..threads {
+                let ev_tx = ev_tx.clone();
+                let path_rx = &path_rx;
+                s.spawn(move || loop {
+                    let next = path_rx.lock().unwrap().recv();
+                    let Ok(p) = next else { return };
+                    if cancel.load(Ordering::Relaxed) || ev_tx.send(self.scan_file(&p)).is_err() {
+                        return;
+                    }
+                });
+            }
+            drop(ev_tx);
+            for ev in ev_rx.iter() {
+                on_event(ev);
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+            // En cas d'arrêt : les fils d'analyse s'arrêtent dès que l'envoi échoue.
+            drop(ev_rx);
+            // Le parcours peut être bloqué sur un canal plein : on le vide jusqu'à sa fin.
+            let rx = path_rx.lock().unwrap();
+            while rx.recv().is_ok() {}
+        });
+    }
+}
+
+/// Nombre de fils d'analyse conseillé : la moitié des cœurs (au moins 1, au plus 8),
+/// pour laisser la machine utilisable pendant l'analyse.
+pub fn default_threads() -> usize {
+    std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(1, 8)).unwrap_or(2)
+}
+
 /// Dossier de données : `%ProgramData%\CubicDefender` (ou `./cubic-data` hors Windows).
 pub fn data_dir() -> PathBuf {
     match std::env::var_os("ProgramData") {
@@ -317,6 +404,44 @@ mod tests {
         let eicar = concat!("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE!$H+H*");
         assert!(!b.scan_bytes(eicar.as_bytes()).unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parallel_scan_targets() {
+        let engine = Engine::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("a");
+        let skip = dir.path().join("exclu");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&skip).unwrap();
+        for i in 0..300 {
+            fs::write(sub.join(format!("f{i}.txt")), format!("fichier sain {i}")).unwrap();
+        }
+        let bad = sub.join("eicar.com");
+        fs::write(&bad, eicar()).unwrap();
+        fs::write(skip.join("eicar.com"), eicar()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let (mut scanned, mut found) = (0, Vec::new());
+        engine.scan_targets(&[dir.path().to_path_buf(), bad.clone()], std::slice::from_ref(&skip), 4, &cancel, |ev| {
+            if let ScanEvent::Scanned(r) = ev {
+                scanned += 1;
+                if r.is_infected() {
+                    found.push(r.path);
+                }
+            }
+        });
+        assert_eq!(scanned, 302, "301 fichiers du dossier + le fichier cité seul : {scanned}");
+        assert_eq!(found.iter().filter(|p| **p == bad).count(), 2);
+        assert!(!found.iter().any(|p| p.starts_with(&skip)));
+        // Arrêt en cours de route : pas de blocage.
+        let mut n = 0;
+        engine.scan_targets(&[dir.path().to_path_buf()], &[], 4, &cancel, |_| {
+            n += 1;
+            if n == 5 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(n < 300);
     }
 
     #[test]

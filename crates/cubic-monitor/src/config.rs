@@ -29,6 +29,66 @@ pub struct Config {
     pub canaries: bool,
     /// Arrêter automatiquement un processus qui se comporte comme un rançongiciel.
     pub kill_ransomware: bool,
+    /// Analyse planifiée.
+    pub schedule: Schedule,
+    /// Analyser automatiquement les clés USB et disques branchés.
+    pub usb_autoscan: bool,
+}
+
+/// Analyse planifiée (heure locale). Si l'ordinateur était éteint à l'heure
+/// prévue, l'analyse est faite dès qu'il redémarre (rattrapage).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Schedule {
+    pub enabled: bool,
+    /// `quick` ou `full`.
+    pub kind: String,
+    /// `daily` ou `weekly`.
+    pub frequency: String,
+    /// Jour de la semaine pour `weekly` : 1 = lundi ... 7 = dimanche.
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self { enabled: true, kind: "quick".into(), frequency: "daily".into(), weekday: 3, hour: 12, minute: 30 }
+    }
+}
+
+impl Schedule {
+    /// Vérifie et corrige les valeurs (renvoie une erreur lisible si invalide).
+    pub fn validate(&self) -> Result<(), String> {
+        if !["quick", "full"].contains(&self.kind.as_str()) {
+            return Err(format!("type d'analyse inconnu : {}", self.kind));
+        }
+        if !["daily", "weekly"].contains(&self.frequency.as_str()) {
+            return Err(format!("fréquence inconnue : {}", self.frequency));
+        }
+        if !(1..=7).contains(&self.weekday) || self.hour > 23 || self.minute > 59 {
+            return Err("jour ou heure invalide".into());
+        }
+        Ok(())
+    }
+
+    /// Dernière échéance prévue avant `now` (secondes Unix).
+    /// `local_secs` : secondes écoulées depuis minuit (heure locale) ;
+    /// `local_weekday` : 1 = lundi ... 7 = dimanche (heure locale).
+    pub fn last_slot(&self, now: u64, local_secs: u64, local_weekday: u8) -> u64 {
+        let midnight = now.saturating_sub(local_secs);
+        let at = self.hour as u64 * 3600 + self.minute as u64 * 60;
+        let (back_days, period) = if self.frequency == "weekly" {
+            ((local_weekday as u64 + 7 - self.weekday as u64) % 7, 7 * 86400)
+        } else {
+            (0, 86400)
+        };
+        let mut slot = (midnight + at).saturating_sub(back_days * 86400);
+        if slot > now {
+            slot = slot.saturating_sub(period);
+        }
+        slot
+    }
 }
 
 impl Default for Config {
@@ -44,6 +104,8 @@ impl Default for Config {
             behavior: true,
             canaries: true,
             kill_ransomware: true,
+            schedule: Schedule::default(),
+            usb_autoscan: true,
         }
     }
 }
@@ -82,6 +144,21 @@ pub fn default_watch_paths() -> Vec<PathBuf> {
 }
 
 impl Config {
+    /// Enregistre la configuration (écriture atomique).
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(io::Error::other)?)?;
+        fs::rename(&tmp, path)
+    }
+
+    /// Lecture seule (sans créer le fichier) ; valeurs par défaut si absent ou illisible.
+    pub fn load_or_default(path: &Path) -> Self {
+        fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
     /// Charge la config ; crée le fichier avec les valeurs par défaut s'il manque.
     pub fn load_or_create(path: &Path) -> io::Result<Self> {
         match fs::read(path) {
@@ -112,6 +189,24 @@ mod tests {
         assert!(p.exists());
         let b = Config::load_or_create(&p).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn schedule_slots() {
+        // Lundi 10:00 local (now = 1_000_000 s, 10 h depuis minuit).
+        let now = 1_000_000;
+        let s = Schedule { enabled: true, kind: "quick".into(), frequency: "daily".into(), weekday: 1, hour: 9, minute: 0 };
+        assert_eq!(s.last_slot(now, 36000, 1), now - 3600);
+        let s = Schedule { hour: 11, ..s };
+        assert_eq!(s.last_slot(now, 36000, 1), now + 3600 - 86400);
+        // Hebdomadaire, mercredi 9:00, on est lundi 10:00 -> mercredi précédent (5 jours avant).
+        let s = Schedule { frequency: "weekly".into(), weekday: 3, hour: 9, ..s };
+        assert_eq!(s.last_slot(now, 36000, 1), now - 36000 + 9 * 3600 - 5 * 86400);
+        // Hebdomadaire, lundi 9:00 -> aujourd'hui.
+        let s = Schedule { weekday: 1, ..s };
+        assert_eq!(s.last_slot(now, 36000, 1), now - 3600);
+        assert!(s.validate().is_ok());
+        assert!(Schedule { hour: 24, ..s }.validate().is_err());
     }
 
     #[test]
