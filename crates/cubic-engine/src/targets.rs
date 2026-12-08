@@ -269,7 +269,7 @@ fn string_values(root: windows_sys::Win32::System::Registry::HKEY, path: &str) -
             }
             i += 1;
             if ty == REG_SZ || ty == REG_EXPAND_SZ {
-                let u: Vec<u16> = data[..dlen as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+                let u: Vec<u16> = (0..dlen as usize / 2).map(|i| u16::from_le_bytes([data[2 * i], data[2 * i + 1]])).take_while(|&c| c != 0).collect();
                 out.push(String::from_utf16_lossy(&u));
             }
         }

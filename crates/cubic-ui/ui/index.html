@@ -267,7 +267,7 @@
           <label class="field"><span>Cible</span><select id="net-target"></select></label>
           <button class="btn primary" id="btn-discover">Découvrir les appareils</button>
           <label class="field small"><span>Ports</span><input id="net-ports" value="top" spellcheck="false" title="top, all, 1-1024, 22,80,443…"></label>
-          <button class="btn" id="btn-portscan">Scanner les ports</button>
+          <button class="btn" id="btn-portscan" title="Ports ouverts, logiciels et versions, puis failles connues (CVE)">Scanner ports et failles</button>
           <div class="net-opts">
             <label class="check"><input type="checkbox" id="net-versions" checked> Identifier services et versions</label>
             <label class="check"><input type="checkbox" id="net-udp"> Inclure les ports UDP courants (plus lent)</label>
@@ -293,6 +293,7 @@
               <thead><tr><th>Adresse</th><th>Nom</th><th>Système (TTL)</th><th>Adresse MAC</th><th>Ping</th><th></th></tr></thead>
               <tbody></tbody>
             </table></div>
+            <div class="empty-state" id="hosts-empty"><svg><use href="#i-net"/></svg><p>Aucun appareil pour l'instant.<br>Choisissez une cible puis « Découvrir les appareils ». Cliquez ensuite sur un appareil puis « Scanner ports et failles » : ports ouverts, logiciels, versions et failles connues (CVE).</p></div>
           </div>
         </div>
         <div id="net-ports-result"></div>
@@ -315,7 +316,7 @@
       <div class="pane" id="pane-capture">
         <div class="card net-bar">
           <div class="field"><span>Capture du trafic</span>
-            <p class="muted small-text" id="cap-help">Enregistre les paquets échangés avec les adresses du périmètre, grâce à pktmon (intégré à Windows), puis les analyse. Windows demandera l'autorisation administrateur.</p></div>
+            <p class="muted small-text" id="cap-help">Enregistre les paquets échangés avec les adresses du périmètre, grâce à pktmon (intégré à Windows). <strong>Pendant la capture, les paquets, le débit, les sites contactés et les protocoles s'affichent en direct</strong>, puis un rapport complet apparaît. Windows demandera l'autorisation administrateur.</p></div>
           <label class="field small"><span>Durée</span>
             <select id="cap-seconds"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option></select></label>
           <button class="btn primary" id="btn-capture">Démarrer la capture</button>
@@ -397,12 +398,31 @@
       </div>
       <p class="msg" id="map-msg" hidden></p>
       <div id="map-alerts"></div>
-      <div class="stats map-stats">
-        <div class="stat"><span class="k">Pays</span><span class="v" id="ms-countries">–</span></div>
-        <div class="stat"><span class="k">Machines distantes</span><span class="v" id="ms-endpoints">–</span><span class="sub" id="ms-unknown"></span></div>
-        <div class="stat" id="ms-blocked-card"><span class="k">Adresses listées comme malveillantes</span><span class="v" id="ms-blocked">–</span></div>
-        <div class="stat"><span class="k">Listes de blocage</span><span class="v" id="ms-lists">–</span>
-          <span class="sub"><span id="ms-lists-date">–</span> · <button class="link" id="btn-osint-update">Mettre à jour</button></span></div>
+      <div class="kpis map-kpis">
+        <div class="kpi" id="mk-countries" data-tone="accent">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-globe"/></svg></span><span class="k">Pays contactés</span><span class="verdict" id="mv-countries" data-v="idle">…</span></div>
+          <span class="v" id="ms-countries">–</span>
+          <div class="share" id="mx-countries"></div>
+        </div>
+        <div class="kpi" id="mk-endpoints" data-tone="accent2">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-net"/></svg></span><span class="k">Machines distantes</span><span class="verdict" id="mv-endpoints" data-v="idle">…</span></div>
+          <span class="v" id="ms-endpoints">–</span>
+          <div class="mini-bars" id="mx-endpoints"></div>
+          <span class="sub" id="ms-unknown"></span>
+        </div>
+        <div class="kpi" id="ms-blocked-card" data-tone="bad">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-alert"/></svg></span><span class="k">Adresses listées</span><span class="verdict" id="mv-blocked" data-v="idle">…</span></div>
+          <span class="v" id="ms-blocked">–</span>
+          <p class="meaning" id="mx-blocked">Machines de cette liste qui figurent sur une liste publique d'adresses malveillantes.</p>
+          <div class="danger-meter" id="mx-meter"><span></span></div>
+        </div>
+        <div class="kpi" id="mk-lists" data-tone="warn">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-shield"/></svg></span><span class="k">Listes de blocage</span><span class="verdict" id="mv-lists" data-v="idle">…</span></div>
+          <span class="v" id="ms-lists">–</span>
+          <p class="meaning">Adresses malveillantes connues, comparées à chaque connexion.</p>
+          <div class="gauge" title="Fraîcheur des listes"><span id="mg-lists"></span></div>
+          <span class="sub"><span id="ms-lists-date">–</span> · <button class="link" id="btn-osint-update">Mettre à jour</button></span>
+        </div>
       </div>
       <div class="card map-card">
         <div class="map-wrap">

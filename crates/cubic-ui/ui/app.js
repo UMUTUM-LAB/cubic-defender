@@ -839,6 +839,7 @@ function hostLabel(h) {
 function renderHosts() {
   $("#hosts-count").textContent = netHosts.length ? `(${netHosts.length})` : "";
   $("#net-hosts").hidden = netHosts.length === 0;
+  $("#hosts-empty").hidden = netHosts.length > 0;
   $("#net-hosts tbody").innerHTML = netHosts.map((h) => `
     <tr data-ip="${esc(h.ip)}" class="${h.ip === netSelected ? "sel" : ""}">
       <td class="mono">${esc(h.ip)}${h.is_gateway ? ' <span class="tag info">passerelle</span>' : ""}${h.is_self ? ' <span class="tag ok">vous</span>' : ""}</td>
@@ -940,7 +941,12 @@ function renderPorts(r, target) {
       </table></div>
     </div>`).join("") + vulnBlock(r);
   const vb = $("#btn-vulns");
-  if (vb) vb.addEventListener("click", () => checkVulns(vb.dataset.items ? JSON.parse(vb.dataset.items) : []));
+  if (vb) {
+    vb.addEventListener("click", () => checkVulns(vb.dataset.items ? JSON.parse(vb.dataset.items) : []));
+    // Recherche lancée tout de suite : les failles connues font partie du résultat du scan.
+    vb.textContent = "Relancer la recherche";
+    checkVulns(JSON.parse(vb.dataset.items));
+  }
 }
 
 /* Vulnérabilités connues des logiciels repérés (NVD + catalogue KEV de la CISA). */
@@ -955,12 +961,13 @@ function scanProducts(r) {
 }
 function vulnBlock(r) {
   const items = scanProducts(r);
-  if (!items.length) return "";
+  if (!items.length) return `<div class="card port-card vuln-card"><h3>Vulnérabilités connues</h3>
+    <p class="muted small-text">Aucun logiciel n'a été reconnu avec sa version sur les ports ouverts : la recherche des failles connues (CVE) n'est pas possible. Cochez « Identifier services et versions » avant le scan.</p></div>`;
   return `<div class="card port-card vuln-card">
     <h3>Vulnérabilités connues</h3>
     <p class="muted small-text">${items.length} logiciel${items.length > 1 ? "s" : ""} avec version repéré${items.length > 1 ? "s" : ""} : ${items.map(([p, v]) => esc(p + " " + v)).join(", ")}.
     La vérification interroge la base publique NVD (seul le nom du logiciel est envoyé, jamais l'adresse scannée) puis compare les versions sur cet ordinateur.</p>
-    <button class="btn primary" id="btn-vulns" data-items="${esc(JSON.stringify(items))}">Rechercher les CVE</button>
+    <button class="btn" id="btn-vulns" data-items="${esc(JSON.stringify(items))}">Rechercher les CVE</button>
     <div id="vuln-result"></div>
   </div>`;
 }
@@ -1356,11 +1363,7 @@ function renderMap() {
   const home = paintWorld($("#world"), m, mapSel);
 
   const blocked = m.endpoints.filter((e) => e.blocklists.length).length;
-  $("#ms-countries").textContent = m.countries.length;
-  $("#ms-endpoints").textContent = m.endpoints.length;
-  $("#ms-unknown").textContent = m.unknown ? `dont ${m.unknown} de pays inconnu` : "";
-  $("#ms-blocked").textContent = blocked;
-  $("#ms-blocked-card").classList.toggle("bad", blocked > 0);
+  renderMapKpis(m, blocked);
   const nb = $("#nav-map");
   nb.textContent = blocked;
   nb.hidden = blocked === 0;
@@ -1370,9 +1373,10 @@ function renderMap() {
     <div class="alert"><strong>Adresse malveillante connue</strong><span>${esc(a.text)}</span>
     <button class="link" data-ip="${esc(a.ip)}">Voir</button></div>`).join("");
 
+  const cmax = Math.max(1, ...m.countries.map((c) => c.endpoints));
   $("#map-countries tbody").innerHTML = m.countries.map((c) => `
-    <tr data-cc="${c.code}" class="${c.code === mapSel ? "sel" : ""}"><td>${esc(cname(c.code))} <span class="muted mono">${c.code}</span></td>
-    <td>${c.endpoints}</td><td>${c.connections}</td><td>${c.bytes ? fmtBytes(c.bytes) : "–"}</td>
+    <tr data-cc="${c.code}" class="${c.code === mapSel ? "sel" : ""}"><td>${flag(c.code)} ${esc(cname(c.code))} <span class="muted mono">${c.code}</span></td>
+    <td><span class="cell-bar"><i style="width:${(c.endpoints / cmax) * 100}%"></i><b>${c.endpoints}</b></span></td><td>${c.connections}</td><td>${c.bytes ? fmtBytes(c.bytes) : "–"}</td>
     <td>${c.blocked ? `<span class="tag">${c.blocked}</span>` : "–"}</td></tr>`).join("") ||
     `<tr><td colspan="5" class="muted">Aucune communication avec Internet dans les sources choisies.</td></tr>`;
 
@@ -1390,11 +1394,63 @@ function renderMap() {
   if (un) un.addEventListener("click", () => selectCountry(null));
 }
 
+/* Indicateurs visuels de la carte : chaque chiffre a un verdict et une petite représentation. */
+const flag = (cc) => cc && cc.length === 2 ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "🌐";
+const SHARE_COLORS = ["var(--accent)", "var(--accent-2)", "var(--ok)", "var(--warn)", "color-mix(in srgb, var(--muted) 60%, transparent)"];
+function setVerdict(id, v, text) {
+  const el = $(id);
+  el.dataset.v = v;
+  el.textContent = (v === "ok" ? "✓ " : v === "bad" ? "! " : "") + text;
+  el.closest(".kpi").dataset.v = v;
+}
+function renderMapKpis(m, blocked) {
+  // Pays : barre de répartition des machines par pays (5 premiers + autres).
+  countUp($("#ms-countries"), m.countries.length);
+  const tot = Math.max(1, m.countries.reduce((a, c) => a + c.endpoints, 0));
+  const top = [...m.countries].sort((a, b) => b.endpoints - a.endpoints).slice(0, 4);
+  const rest = tot - top.reduce((a, c) => a + c.endpoints, 0);
+  const parts = top.map((c, i) => ({ label: `${flag(c.code)} ${cname(c.code)}`, n: c.endpoints, col: SHARE_COLORS[i], bad: c.blocked > 0 }));
+  if (rest > 0 && m.countries.length) parts.push({ label: "autres", n: rest, col: SHARE_COLORS[4] });
+  $("#mx-countries").innerHTML = m.countries.length
+    ? `<div class="share-bar">${parts.map((p) => `<i style="width:${(p.n / tot) * 100}%;background:${p.col}" title="${esc(p.label)} : ${p.n}"></i>`).join("")}</div>
+       <ul class="share-legend">${parts.map((p) => `<li${p.bad ? ' class="bad"' : ""}><i style="background:${p.col}"></i>${esc(p.label)}<b>${Math.round((p.n / tot) * 100)} %</b></li>`).join("")}</ul>`
+    : '<p class="meaning">Aucune communication avec Internet pour l\'instant.</p>';
+  const abroad = m.countries.filter((c) => c.code !== m.home).length;
+  setVerdict("#mv-countries", m.countries.some((c) => c.blocked) ? "bad" : abroad > 15 ? "warn" : "ok",
+    m.countries.some((c) => c.blocked) ? "Pays à risque" : abroad > 15 ? "Très dispersé" : m.countries.length ? "Habituel" : "Calme");
+  // Machines : programmes qui en contactent le plus.
+  countUp($("#ms-endpoints"), m.endpoints.length);
+  const byProc = {};
+  m.endpoints.forEach((e) => (e.processes.length ? e.processes : ["(capture)"]).forEach((p) => { byProc[p] = (byProc[p] || 0) + 1; }));
+  const procs = Object.entries(byProc).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const pmax = Math.max(1, ...procs.map((p) => p[1]));
+  $("#mx-endpoints").innerHTML = procs.map(([p, n]) => `<div class="mb"><span title="${esc(p)}">${esc(p)}</span><i style="width:${(n / pmax) * 100}%"></i><b>${n}</b></div>`).join("") ||
+    '<p class="meaning">Aucune machine distante.</p>';
+  $("#ms-unknown").textContent = m.unknown ? `dont ${m.unknown} de pays inconnu` : "";
+  setVerdict("#mv-endpoints", m.endpoints.length > 150 ? "warn" : "ok", m.endpoints.length > 150 ? "Beaucoup" : "Normal");
+  // Adresses malveillantes : compteur + jauge de danger.
+  countUp($("#ms-blocked"), blocked);
+  const ratio = m.endpoints.length ? blocked / m.endpoints.length : 0;
+  $("#mx-meter span").style.width = blocked ? Math.max(12, Math.min(100, ratio * 400)) + "%" : "0%";
+  $("#mx-blocked").innerHTML = blocked
+    ? `<b>${blocked} machine${blocked > 1 ? "s" : ""}</b> figure${blocked > 1 ? "nt" : ""} sur une liste publique d'adresses malveillantes. Détails dans le tableau ci-dessous.`
+    : "Aucune machine contactée ne figure sur une liste d'adresses malveillantes.";
+  setVerdict("#mv-blocked", blocked ? "bad" : "ok", blocked ? "Danger" : "Aucune");
+  $("#ms-blocked-card").classList.toggle("bad", blocked > 0);
+}
+
 function renderOsintStatus(s) {
   osintStatus = s;
   const total = s.lists.reduce((a, l) => a + l.entries, 0);
-  $("#ms-lists").textContent = total.toLocaleString("fr-FR");
+  countUp($("#ms-lists"), total);
   $("#ms-lists-date").textContent = s.last_update ? "à jour du " + fmtDate(s.last_update) : "jamais téléchargées";
+  // Fraîcheur : pleine le jour de la mise à jour, vide après 7 jours.
+  const age = s.last_update ? (Date.now() / 1000 - s.last_update) / 86400 : Infinity;
+  const g = $("#mg-lists");
+  g.style.width = (age === Infinity ? 4 : Math.max(4, 100 - (age / 7) * 100)) + "%";
+  const lv = age < 2 ? "ok" : age < 7 || age === Infinity ? "warn" : "bad";
+  g.dataset.v = lv;
+  setVerdict("#mv-lists", lv, age === Infinity ? "Jamais téléchargées" : age < 2 ? "À jour" : age < 7 ? "À rafraîchir" : "Périmées");
   $("#map-geo").textContent = `DB-IP (édition ${s.geo_edition}, CC BY 4.0)`;
   $("#map-sources").textContent = s.lists.map((l) => `${l.name} : ${l.entries.toLocaleString("fr-FR")}`).join(" · ") +
     ` · opérateurs : ${s.asn_entries ? s.asn_entries.toLocaleString("fr-FR") + " plages" : "non téléchargés"}`;
