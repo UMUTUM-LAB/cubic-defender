@@ -105,6 +105,17 @@ jobs:
           if (-not $ok) { throw "le service n'a pas intercepté EICAR" }
           if (-not (Select-String -Path "$data\events.jsonl" -Pattern '"event":"threat"' -Quiet)) { throw "détection absente du journal" }
           Write-Host "Service Windows OK"
+          # Service installé depuis un dossier supprimé ensuite (ancien essai) : « enable » doit le réparer.
+          $old = "$env:RUNNER_TEMP\ancien-essai"
+          New-Item -ItemType Directory -Force $old | Out-Null
+          Copy-Item $svc "$old\cubic-defender-service.exe"
+          & "$old\cubic-defender-service.exe" install; if ($LASTEXITCODE) { throw "install ancien" }
+          Remove-Item -Recurse -Force $old
+          & $svc enable; if ($LASTEXITCODE) { throw "enable n'a pas réparé un service pointant vers un dossier supprimé" }
+          $path = (Get-CimInstance Win32_Service -Filter "Name='CubicDefender'").PathName
+          if ($path -notlike "*target\release*") { throw "service toujours mal configuré : $path" }
+          & $svc uninstall
+          Write-Host "Réparation du service OK"
 
       - name: Test de lancement de l'interface (jamais figée)
         shell: pwsh
@@ -219,6 +230,9 @@ jobs:
           $c = & $cli net connections --json | ConvertFrom-Json
           Write-Host "$($c.Count) connexion(s)"
           if (-not ($c | Where-Object { $_.state -eq "listen" -and $_.process })) { throw "aucun port en écoute avec son programme" }
+          $anon = @($c | Where-Object { -not $_.process })
+          Write-Host "Connexions sans nom de programme : $($anon.Count) ; avec services : $(@($c | Where-Object { $_.services }).Count)"
+          if ($anon.Count -gt 2) { throw "programmes non identifiés : $(($anon | ForEach-Object pid | Sort-Object -Unique) -join ', ')" }
           & $cli net connections --internet | Select-Object -Last 5
           $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
           Write-Host "Audit : $($audit -join ', ')"

@@ -87,22 +87,25 @@ fn manager(access: ServiceManagerAccess) -> Result<ServiceManager> {
         .context("accès au gestionnaire de services refusé (lancez la console en administrateur)")
 }
 
-pub fn install() -> Result<()> {
-    let m = manager(ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
-    let exe = std::env::current_exe()?;
-    let info = ServiceInfo {
+fn service_info(exe: PathBuf) -> ServiceInfo {
+    ServiceInfo {
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from("CUBIC DEFENDER - Protection en temps réel"),
         service_type: ServiceType::OWN_PROCESS,
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: exe.clone(),
+        executable_path: exe,
         launch_arguments: vec![OsString::from("service")],
         dependencies: vec![],
         account_name: None, // LocalSystem
         account_password: None,
-    };
-    let svc = m.create_service(&info, ServiceAccess::CHANGE_CONFIG)?;
+    }
+}
+
+pub fn install() -> Result<()> {
+    let m = manager(ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
+    let exe = std::env::current_exe()?;
+    let svc = m.create_service(&service_info(exe.clone()), ServiceAccess::CHANGE_CONFIG)?;
     svc.set_description("Analyse les nouveaux fichiers et met les menaces en quarantaine.")?;
     println!("Service {SERVICE_NAME} installé ({}).", exe.display());
     println!("Démarrez-le avec : cubic-defender-service start");
@@ -163,15 +166,45 @@ pub fn status() -> Result<()> {
     Ok(())
 }
 
-/// Installe le service s'il n'existe pas, puis le démarre s'il ne tourne pas.
+/// Le service enregistré pointe-t-il vers cet exécutable ? (Un ancien essai
+/// lancé depuis un autre dossier, supprimé depuis, donnait « fichier introuvable ».)
+fn points_to(configured: &std::path::Path, exe: &std::path::Path) -> bool {
+    let c = configured.to_string_lossy().to_lowercase();
+    let c = c.trim().trim_start_matches('"');
+    let e = exe.to_string_lossy().to_lowercase();
+    c.starts_with(e.as_str())
+}
+
+/// Installe le service s'il n'existe pas (ou le répare s'il pointe vers un
+/// autre dossier), puis le démarre s'il ne tourne pas.
 pub fn enable() -> Result<()> {
     let m = manager(ServiceManagerAccess::CONNECT)?;
     if m.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS).is_err() {
         install()?;
     }
-    let svc = m.open_service(SERVICE_NAME, ServiceAccess::START | ServiceAccess::QUERY_STATUS)?;
+    let svc = m.open_service(
+        SERVICE_NAME,
+        ServiceAccess::START | ServiceAccess::STOP | ServiceAccess::QUERY_STATUS | ServiceAccess::QUERY_CONFIG | ServiceAccess::CHANGE_CONFIG,
+    )?;
+    let exe = std::env::current_exe()?;
+    let configured = svc.query_config()?.executable_path;
+    if !points_to(&configured, &exe) {
+        println!("Le service pointait vers {} : il utilise maintenant {}.", configured.display(), exe.display());
+        if svc.query_status()?.current_state != ServiceState::Stopped {
+            let _ = svc.stop();
+            let _ = wait_for(&svc, ServiceState::Stopped);
+        }
+        svc.change_config(&service_info(exe.clone())).context("mise à jour du service impossible")?;
+    }
     if svc.query_status()?.current_state != ServiceState::Running {
-        svc.start(&[] as &[&OsStr])?;
+        svc.start(&[] as &[&OsStr]).map_err(|e| {
+            let missing = matches!(&e, windows_service::Error::Winapi(io) if io.raw_os_error() == Some(2));
+            if missing {
+                anyhow::anyhow!("démarrage impossible : le programme du service est introuvable ({}). Réinstallez CUBIC DEFENDER.", exe.display())
+            } else {
+                anyhow::anyhow!("démarrage du service impossible : {e}")
+            }
+        })?;
         wait_for(&svc, ServiceState::Running)?;
     }
     println!("Protection en temps réel active.");
@@ -191,4 +224,16 @@ pub fn disable() -> Result<()> {
     }
     println!("Protection en temps réel désactivée.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn service_path_comparison() {
+        use std::path::Path;
+        let exe = Path::new(r"C:\Program Files\CUBIC DEFENDER\cubic-defender-service.exe");
+        assert!(super::points_to(Path::new(r#""C:\Program Files\CUBIC DEFENDER\cubic-defender-service.exe" service"#), exe));
+        assert!(super::points_to(Path::new(r"c:\program files\cubic defender\cubic-defender-service.exe service"), exe));
+        assert!(!super::points_to(Path::new(r"C:\Users\x\Downloads\v0.3.0\cubic-defender-service.exe service"), exe));
+    }
 }
