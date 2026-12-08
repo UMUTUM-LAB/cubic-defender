@@ -834,7 +834,7 @@ function vulnBlock(r) {
   return `<div class="card port-card vuln-card">
     <h3>Vulnérabilités connues</h3>
     <p class="muted small-text">${items.length} logiciel${items.length > 1 ? "s" : ""} avec version repéré${items.length > 1 ? "s" : ""} : ${items.map(([p, v]) => esc(p + " " + v)).join(", ")}.
-    La vérification interroge la base publique NVD (seuls le nom du logiciel est envoyé, jamais l'adresse scannée) puis compare les versions sur cet ordinateur.</p>
+    La vérification interroge la base publique NVD (seul le nom du logiciel est envoyé, jamais l'adresse scannée) puis compare les versions sur cet ordinateur.</p>
     <button class="btn primary" id="btn-vulns" data-items="${esc(JSON.stringify(items))}">Rechercher les CVE</button>
     <div id="vuln-result"></div>
   </div>`;

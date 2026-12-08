@@ -492,7 +492,9 @@ main {
 .cap-kpis strong { font-size: 22px; font-variant-numeric: tabular-nums; }
 .cap-kpis strong.bad { color: var(--bad); }
 .cap-chart { width: 100%; height: 70px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; }
-.cap-chart rect { fill: var(--accent); opacity: .85; }
+.cap-chart rect { fill: var(--accent); stroke: none; opacity: .9; shape-rendering: crispEdges; }
+.cap-packets td:first-child, .cap-packets td:nth-child(2), .cap-packets td:nth-child(3) { white-space: nowrap; }
+.proto { white-space: nowrap; }
 .cap-live-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, 1fr); gap: 12px; align-items: start; }
 @media (max-width: 1000px) { .cap-live-grid { grid-template-columns: 1fr; } }
 .cap-packets { max-height: 420px; }
@@ -516,3 +518,4 @@ main {
 .vuln-card h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 14px; font-weight: 500; }
 .vuln-card #btn-vulns { margin: 4px 0 6px; }
 .vuln-card a { color: var(--accent-2); }
+.vuln-card td:nth-child(-n+3) { white-space: nowrap; }
