@@ -260,7 +260,8 @@
         <div class="net-bar">
           <label class="check"><input type="checkbox" id="conn-internet" checked> Seulement les connexions vers Internet</label>
           <label class="check"><input type="checkbox" id="conn-listen"> Afficher les ports en écoute</label>
-          <button class="btn" id="btn-conns">Actualiser</button>
+          <label class="check live-toggle"><input type="checkbox" id="conn-live" checked> <span class="live-dot"></span> En direct</label>
+          <button class="btn ghost small" id="btn-conns">Actualiser</button>
         </div>
         <p class="muted small-text" id="conn-count"></p>
         <div class="table-wrap"><table class="table" id="conn-table">
@@ -281,8 +282,28 @@
         <div class="card" id="cap-run" hidden>
           <div class="run-head">
             <div class="spinner"></div>
-            <div><h2>Capture en cours…</h2><div class="bar"><span id="cap-bar"></span></div><p class="muted small-text" id="cap-run-text">–</p></div>
+            <div><h2><span class="live-dot"></span> Capture en direct</h2><div class="bar"><span id="cap-bar"></span></div><p class="muted small-text" id="cap-run-text">–</p></div>
             <button class="btn ghost" id="btn-cap-stop">Arrêter</button>
+          </div>
+          <div class="cap-live" id="cap-live">
+            <div class="cap-kpis">
+              <div><span class="k">Paquets</span><strong id="cl-packets">0</strong></div>
+              <div><span class="k">Volume</span><strong id="cl-bytes">0 o</strong></div>
+              <div><span class="k">Débit actuel</span><strong id="cl-rate">0 o/s</strong></div>
+              <div><span class="k">Alertes</span><strong id="cl-alerts">0</strong></div>
+            </div>
+            <svg class="cap-chart" id="cl-chart" viewBox="0 0 300 60" preserveAspectRatio="none" aria-label="Débit par seconde"></svg>
+            <p class="muted small-text" id="cl-note"></p>
+            <div class="cap-live-grid">
+              <div class="table-wrap cap-packets"><table class="table" id="cl-table">
+                <thead><tr><th>Temps</th><th>Source</th><th>Destination</th><th>Protocole</th><th>Taille</th><th>Détail</th></tr></thead>
+                <tbody></tbody>
+              </table></div>
+              <div class="cap-side">
+                <h3>Sites contactés</h3><ul class="paths" id="cl-sites"><li class="muted">–</li></ul>
+                <h3>Protocoles</h3><div id="cl-protos" class="mini-bars"></div>
+              </div>
+            </div>
           </div>
         </div>
         <div id="cap-result"></div>
@@ -327,7 +348,7 @@
         <div class="net-opts map-opts">
           <label class="check"><input type="checkbox" id="map-conns" checked> Connexions actives</label>
           <label class="check"><input type="checkbox" id="map-capture"> Dernière capture de paquets</label>
-          <label class="check"><input type="checkbox" id="map-live"> Temps réel (toutes les 10 s)</label>
+          <label class="check"><input type="checkbox" id="map-live" checked> <span class="live-dot"></span> En direct (toutes les 5 s)</label>
         </div>
         <label class="field small"><span>Chez moi</span><select id="map-home"></select></label>
         <button class="btn primary" id="btn-map">Actualiser</button>

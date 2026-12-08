@@ -473,3 +473,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+mod openssh_tests {
+    use super::*;
+
+    #[test]
+    fn openssh_portable_versions() {
+        let r = Range { v: "*".into(), u: String::new(), si: None, se: None, ei: Some("7.2p2".into()), ee: None };
+        assert!(r.matches("7.2p2"));
+        assert!(r.matches("7.2p1"));
+        assert!(!r.matches("7.3p1"));
+        let r = Range { v: "*".into(), u: String::new(), si: None, se: None, ei: None, ee: Some("7.3".into()) };
+        assert!(r.matches("7.2p2"));
+        assert!(!r.matches("7.3p1"));
+    }
+}

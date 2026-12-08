@@ -107,6 +107,21 @@ cubic-defender osint home CM                    # pays « chez moi » (sinon ré
 
 Sources et licences : `crates/cubic-osint/data/SOURCES.txt`. Géolocalisation IP par DB-IP (https://db-ip.com), CC BY 4.0 ; fond de carte Natural Earth (domaine public).
 
+### Vulnérabilités connues (CVE)
+
+```
+cubic-defender osint vulns openssh 8.2p1          # CVE d'une version d'un logiciel
+cubic-defender net scan 192.168.1.10 --vulns      # scan puis CVE des logiciels repérés
+```
+
+Seul le nom du logiciel est envoyé à la base publique NVD (jamais l'adresse scannée) ; la
+comparaison des versions se fait sur l'ordinateur, et le résultat est gardé 7 jours. Les CVE
+exploitées activement sont signalées grâce au catalogue KEV de la CISA (CC0), téléchargé par
+`osint update`. Ce produit utilise l'API NVD mais n'est ni approuvé ni certifié par le NVD.
+
+Pendant une capture de paquets, l'interface affiche en direct les paquets, le débit, les sites
+contactés et les protocoles (session ETW du fournisseur Microsoft-Windows-PktMon).
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :

@@ -813,7 +813,61 @@ function renderPorts(r, target) {
             <td>${u.weakness ? `<span class="tag">${esc(u.weakness)}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
-    </div>`).join("");
+    </div>`).join("") + vulnBlock(r);
+  const vb = $("#btn-vulns");
+  if (vb) vb.addEventListener("click", () => checkVulns(vb.dataset.items ? JSON.parse(vb.dataset.items) : []));
+}
+
+/* Vulnérabilités connues des logiciels repérés (NVD + catalogue KEV de la CISA). */
+function scanProducts(r) {
+  const seen = new Set(), out = [];
+  r.hosts.forEach((h) => h.open.forEach((o) => {
+    if (!o.product || !o.version) return;
+    const k = (o.product + " " + o.version).toLowerCase();
+    if (!seen.has(k)) { seen.add(k); out.push([o.product, o.version]); }
+  }));
+  return out;
+}
+function vulnBlock(r) {
+  const items = scanProducts(r);
+  if (!items.length) return "";
+  return `<div class="card port-card vuln-card">
+    <h3>Vulnérabilités connues</h3>
+    <p class="muted small-text">${items.length} logiciel${items.length > 1 ? "s" : ""} avec version repéré${items.length > 1 ? "s" : ""} : ${items.map(([p, v]) => esc(p + " " + v)).join(", ")}.
+    La vérification interroge la base publique NVD (seuls le nom du logiciel est envoyé, jamais l'adresse scannée) puis compare les versions sur cet ordinateur.</p>
+    <button class="btn primary" id="btn-vulns" data-items="${esc(JSON.stringify(items))}">Rechercher les CVE</button>
+    <div id="vuln-result"></div>
+  </div>`;
+}
+const SEV_CLASS = { critique: "", "élevée": "", moyenne: "warn", faible: "info", aucune: "ok", inconnu: "info" };
+const openUrl = (url) => invoke("open_cve_page", { url }).catch(() => {});
+async function checkVulns(items) {
+  const box = $("#vuln-result"), btn = $("#btn-vulns");
+  btn.disabled = true;
+  box.innerHTML = `<p class="muted"><span class="spinner sm"></span> Interrogation de la base NVD… (la première fois peut prendre une minute par logiciel ; ensuite le résultat est gardé 7 jours)</p>`;
+  try {
+    const res = await invoke("osint_vulns", { items }, 0);
+    box.innerHTML = res.map((p) => {
+      const ex = p.vulns.filter((v) => v.exploited).length;
+      const head = `<h4><strong>${esc(p.product)} ${esc(p.version)}</strong>
+        <span class="tag ${p.error ? "info" : SEV_CLASS[p.verdict] ?? "info"}">${p.error ? "non vérifié" : p.vulns.length ? `${p.vulns.length} CVE · pire : ${esc(p.verdict)}` : "aucune CVE connue"}</span>
+        ${ex ? `<span class="tag">${ex} exploitée${ex > 1 ? "s" : ""} activement</span>` : ""}</h4>`;
+      if (p.error) return head + `<p class="muted small-text">${esc(p.error)}</p>`;
+      if (!p.vulns.length) return head;
+      const rows = p.vulns.slice(0, 25).map((v) => `<tr>
+        <td class="mono"><a href="#" data-url="${esc(v.url)}">${esc(v.id)}</a></td>
+        <td><span class="tag ${SEV_CLASS[v.severity] ?? "info"}">${esc(v.severity)}${v.score != null ? " " + v.score.toFixed(1) : ""}</span></td>
+        <td>${v.exploited ? `<span class="tag">exploitée${v.ransomware ? " · rançongiciel" : ""}</span>` : "–"}</td>
+        <td class="details">${esc(v.summary)}</td></tr>`).join("");
+      return head + `<div class="table-wrap"><table class="table"><thead><tr><th>CVE</th><th>Gravité</th><th>Exploitation</th><th>Résumé</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+        (p.vulns.length > 25 ? `<p class="muted small-text">… et ${p.vulns.length - 25} autres.</p>` : "");
+    }).join("") + `<p class="muted small-text">Correctif : mettez le logiciel à jour vers une version qui n'est plus concernée. Ce produit utilise l'API NVD mais n'est ni approuvé ni certifié par le NVD.</p>`;
+    box.querySelectorAll("a[data-url]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openUrl(a.dataset.url); }));
+  } catch (e) {
+    box.innerHTML = `<p class="bad">${esc(errText(e))}</p>`;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function loadConnections() {
@@ -852,6 +906,17 @@ async function loadConnections() {
   }
 }
 $("#btn-conns").addEventListener("click", loadConnections);
+// Connexions en direct : relues toutes les 3 s tant que l'onglet est visible.
+let connBusy = false;
+setInterval(async () => {
+  if (!$("#conn-live").checked || document.hidden || !$("#view-network").classList.contains("active") || !$("#pane-conns").classList.contains("active") || connBusy) return;
+  connBusy = true;
+  try { await loadConnections(); } finally { connBusy = false; }
+}, 3000);
+// Journal d'audit en direct.
+setInterval(() => {
+  if (!document.hidden && $("#view-network").classList.contains("active") && $("#pane-audit").classList.contains("active")) loadAudit();
+}, 5000);
 $("#conn-internet").addEventListener("change", loadConnections);
 $("#conn-listen").addEventListener("change", loadConnections);
 
@@ -905,11 +970,13 @@ $("#btn-capture").addEventListener("click", async () => {
   $("#cap-run").hidden = false;
   $("#cap-result").innerHTML = "";
   const t0 = Date.now();
-  capTimer = setInterval(() => {
+  resetLive();
+  capTimer = setInterval(async () => {
     const el = Math.floor((Date.now() - t0) / 1000);
     $("#cap-bar").style.width = Math.min(100, (100 * el) / seconds) + "%";
-    $("#cap-run-text").textContent = el < seconds ? `${el} s / ${seconds} s` : "Analyse des paquets…";
-  }, 500);
+    $("#cap-run-text").textContent = el < seconds ? `${el} s / ${seconds} s` : "Analyse finale des paquets…";
+    try { renderLive(await invoke("net_capture_live", undefined, 3000), el); } catch (_) {}
+  }, 1000);
   try {
     const r = await invoke("net_capture", { seconds }, 0);
     showMsg($("#cap-msg"), "", false);
@@ -923,6 +990,53 @@ $("#btn-capture").addEventListener("click", async () => {
   }
 });
 $("#btn-cap-stop").addEventListener("click", () => invoke("net_capture_stop").catch(() => {}));
+
+/* Affichage en direct de la capture. */
+let liveSeq = 0;
+function resetLive() {
+  liveSeq = 0;
+  $("#cl-table tbody").innerHTML = `<tr><td colspan="6" class="muted">En attente des premiers paquets (acceptez la demande administrateur)…</td></tr>`;
+  ["#cl-packets", "#cl-alerts"].forEach((k) => { $(k).textContent = "0"; });
+  $("#cl-bytes").textContent = "0 o";
+  $("#cl-rate").textContent = "0 o/s";
+  $("#cl-chart").innerHTML = "";
+  $("#cl-sites").innerHTML = '<li class="muted">–</li>';
+  $("#cl-protos").innerHTML = "";
+  $("#cl-note").textContent = "";
+}
+const PROTO_CLASS = { HTTPS: "p-https", HTTP: "p-http", DNS: "p-dns", "QUIC (HTTP/3)": "p-https", ARP: "p-arp", ICMP: "p-icmp" };
+function renderLive(s, el) {
+  if (!s) return;
+  $("#cl-packets").textContent = s.packets.toLocaleString("fr-FR");
+  $("#cl-bytes").textContent = fmtBytes(s.bytes);
+  const r = s.rate.length ? s.rate[s.rate.length - 1] : 0;
+  $("#cl-rate").textContent = fmtBytes(r) + "/s";
+  const al = s.analysis.alerts.length;
+  $("#cl-alerts").textContent = al;
+  $("#cl-alerts").classList.toggle("bad", al > 0);
+  if (!s.live && el > 4) $("#cl-note").textContent = "L'aperçu en direct n'est pas disponible sur cet ordinateur : le rapport complet s'affichera à la fin de la capture.";
+  else if (s.live && !s.packets && el > 6) $("#cl-note").textContent = "Aucun paquet pour l'instant : le trafic capturé est limité aux adresses de votre périmètre.";
+  else $("#cl-note").textContent = "";
+  // Débit : une barre par seconde.
+  const rate = s.rate.slice(-60), max = Math.max(1, ...rate), w = 300 / 60;
+  $("#cl-chart").innerHTML = rate.map((v, i) => { const h = (v / max) * 56; return `<rect x="${(i + 60 - rate.length) * w + 0.5}" y="${60 - h}" width="${w - 1}" height="${h}" rx="1"/>`; }).join("");
+  // Nouveaux paquets, les plus récents en haut.
+  const fresh = s.recent.filter((p) => p.seq > liveSeq);
+  if (fresh.length) {
+    if (liveSeq === 0) $("#cl-table tbody").innerHTML = "";
+    liveSeq = fresh[fresh.length - 1].seq;
+    const fmtT = (ms) => (ms / 1000).toFixed(2) + " s";
+    const port = (ip, p) => (p ? `${esc(ip)}<span class="muted">:${p}</span>` : esc(ip));
+    const rows = fresh.slice(-60).reverse().map((p) => `<tr class="pk ${PROTO_CLASS[p.proto] || ""}"><td class="mono">${fmtT(p.ms)}</td><td class="mono">${port(p.src, p.sport)}</td><td class="mono">${port(p.dst, p.dport)}</td><td><span class="proto">${esc(p.proto)}</span></td><td class="mono">${p.len}</td><td class="details">${esc(p.info)}</td></tr>`).join("");
+    const tb = $("#cl-table tbody");
+    tb.insertAdjacentHTML("afterbegin", rows);
+    while (tb.rows.length > 200) tb.deleteRow(tb.rows.length - 1);
+  }
+  const sites = [...s.analysis.tls_sites.map((x) => ["HTTPS", x]), ...s.analysis.http_sites.map((x) => ["HTTP", x]), ...s.analysis.dns.map((x) => ["DNS", x])].slice(0, 12);
+  $("#cl-sites").innerHTML = sites.map(([k, x]) => `<li><span class="proto">${k}</span> ${esc(x.name)} <span class="muted">× ${x.count}</span></li>`).join("") || '<li class="muted">Aucun pour l\'instant.</li>';
+  const pt = s.analysis.protocols.slice(0, 8), pmax = Math.max(1, ...pt.map((p) => p.count));
+  $("#cl-protos").innerHTML = pt.map((p) => `<div class="mb"><span>${esc(p.name)}</span><i style="width:${(p.count / pmax) * 100}%"></i><b>${p.count}</b></div>`).join("");
+}
 
 function countList(items, empty) {
   return items.length ? `<ul class="paths">${items.map((c) => `<li>${esc(c.name)} <span class="muted">× ${c.count}</span></li>`).join("")}</ul>` : `<p class="muted small-text">${empty}</p>`;
@@ -1225,9 +1339,10 @@ function mapLiveTick() {
 }
 $("#map-live").addEventListener("change", () => {
   clearInterval(mapTimer);
-  if ($("#map-live").checked) mapTimer = setInterval(mapLiveTick, 10000);
+  if ($("#map-live").checked) mapTimer = setInterval(mapLiveTick, 5000);
 });
 $("#btn-map").addEventListener("click", refreshMap);
+mapTimer = setInterval(mapLiveTick, 5000);
 $("#map-conns").addEventListener("change", refreshMap);
 $("#map-capture").addEventListener("change", refreshMap);
 $("#btn-osint-update").addEventListener("click", () => osintUpdate(true));

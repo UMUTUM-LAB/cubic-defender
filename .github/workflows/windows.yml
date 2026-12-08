@@ -248,12 +248,21 @@ jobs:
           $scope = "$env:LOCALAPPDATA\CubicDefender\net-scope.json"
           $audit = "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl"
           $out = "$env:RUNNER_TEMP\captures"
-          $job = Start-Job -ScriptBlock { param($cli, $scope, $audit, $out) & $cli net capture --seconds 20 --json --scope-file $scope --audit-file $audit --out-dir $out 2>&1 } -ArgumentList $cli, $scope, $audit, $out
+          $live = "$env:RUNNER_TEMP\capture-live.json"
+          $job = Start-Job -ScriptBlock { param($cli, $scope, $audit, $out, $live) & $cli net capture --seconds 20 --json --scope-file $scope --audit-file $audit --out-dir $out --live-file $live 2>&1 } -ArgumentList $cli, $scope, $audit, $out, $live
           Start-Sleep 6
           Clear-DnsClientCache
           Resolve-DnsName github.com -DnsOnly -NoHostsFile | Out-Null
           Invoke-WebRequest https://github.com -UseBasicParsing | Out-Null
           try { Invoke-WebRequest http://example.com -UseBasicParsing | Out-Null } catch {}
+          Start-Sleep 3
+          # Aperçu en direct pendant la capture (session ETW du fournisseur PktMon).
+          if (-not (Test-Path $live)) { throw "aucun instantané en direct pendant la capture" }
+          $mid = Get-Content $live -Raw | ConvertFrom-Json
+          Write-Host "En direct à $($mid.elapsed) s : live=$($mid.live), $($mid.packets) paquets, $($mid.recent.Count) récents"
+          $mid.recent | Select-Object -Last 5 | ForEach-Object { Write-Host "  $($_.proto) $($_.src):$($_.sport) -> $($_.dst):$($_.dport) $($_.info)" }
+          if (-not $mid.live -or $mid.packets -lt 1) { throw "l'aperçu en direct ne reçoit aucun paquet" }
+          if ($mid.done) { throw "instantané marqué terminé en pleine capture" }
           $lines = Receive-Job $job -Wait -AutoRemoveJob
           $lines | Select-Object -Last 3 | ForEach-Object { Write-Host ("$_".Substring(0, [Math]::Min(300, "$_".Length))) }
           $r = ($lines | Where-Object { "$_".StartsWith("{") } | Select-Object -Last 1) | ConvertFrom-Json
@@ -269,6 +278,8 @@ jobs:
           if (-not (Test-Path $r.file)) { throw "fichier .pcapng absent" }
           & $cli net analyze $r.file | Select-Object -First 5
           if ($LASTEXITCODE) { throw "analyse du fichier impossible" }
+          $fin = Get-Content $live -Raw | ConvertFrom-Json
+          if (-not $fin.done) { throw "instantané final absent" }
           if (& "$env:SystemRoot\System32\PktMon.exe" filter list | Select-String "CubicDefender") { throw "filtres pktmon non nettoyés" }
           Write-Host "Capture OK"
 
@@ -311,6 +322,16 @@ jobs:
           if (-not ($mc.countries | Where-Object { $_.code -eq "US" })) { throw "trafic vers github.com non localisé aux États-Unis" }
           $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
           if ($audit -notcontains "osint_update") { throw "mise à jour OSINT absente de l'audit" }
+          # CVE connues d'une vieille version d'OpenSSH (NVD + catalogue KEV de la CISA).
+          $v = & $cli osint vulns openssh 7.2p2 --json | ConvertFrom-Json
+          & $cli osint vulns openssh 7.2p2 | Select-Object -First 8
+          if ($v[0].error) { throw "recherche NVD impossible : $($v[0].error)" }
+          if ($v[0].vulns.Count -lt 5) { throw "OpenSSH 7.2p2 : seulement $($v[0].vulns.Count) CVE trouvée(s)" }
+          if (-not ($v[0].vulns | Where-Object { $_.id -eq "CVE-2016-6210" })) { throw "CVE-2016-6210 (OpenSSH 7.2) absente" }
+          $kev = (Get-Content "$env:LOCALAPPDATA\CubicDefender\osint\kev.json" -Raw | ConvertFrom-Json).vulnerabilities.Count
+          if ($kev -lt 1000) { throw "catalogue KEV de la CISA incomplet : $kev" }
+          $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
+          if ($audit -notcontains "vuln_check") { throw "recherche de CVE absente de l'audit" }
           Write-Host "OSINT OK"
 
       - name: Faux positifs sur les fichiers de Windows

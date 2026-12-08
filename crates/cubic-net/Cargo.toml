@@ -12,4 +12,5 @@ serde_json.workspace = true
 ipnet = { version = "2.10", features = ["serde"] }
 
 [target.'cfg(windows)'.dependencies]
+ferrisetw.workspace = true
 windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_Services"] }

@@ -259,6 +259,71 @@ pub fn http_host(p: &[u8]) -> Option<String> {
     })
 }
 
+/// Résumé d'un paquet pour l'affichage en direct.
+#[derive(Debug, Clone, Serialize)]
+pub struct LivePacket {
+    pub seq: u64,
+    /// Millisecondes depuis le début de la capture.
+    pub ms: u64,
+    pub src: String,
+    pub dst: String,
+    pub proto: &'static str,
+    pub sport: u16,
+    pub dport: u16,
+    pub len: usize,
+    /// Nom de site (TLS SNI, HTTP Host), nom DNS demandé, drapeaux TCP...
+    pub info: String,
+}
+
+fn tcp_flags(f: u8) -> String {
+    let mut v = Vec::new();
+    for (bit, n) in [(0x02, "SYN"), (0x10, "ACK"), (0x01, "FIN"), (0x04, "RST"), (0x08, "PSH")] {
+        if f & bit != 0 {
+            v.push(n);
+        }
+    }
+    v.join(",")
+}
+
+/// Décrit une trame en une ligne (ou `None` si elle n'est pas IP/ARP).
+pub fn describe(linktype: u16, d: &[u8]) -> Option<(String, String, &'static str, u16, u16, usize, String)> {
+    match decode(linktype, d) {
+        Packet::Arp { op, sender_ip, target_ip, .. } => Some((
+            sender_ip.to_string(),
+            target_ip.to_string(),
+            "ARP",
+            0,
+            0,
+            d.len(),
+            if op == 1 { format!("qui a {target_ip} ?") } else { format!("{sender_ip} est ici") },
+        )),
+        Packet::Ip { src, dst, len, t } => {
+            let (proto, sp, dp, info) = match t {
+                Transport::Tcp { sport, dport, flags, payload } => {
+                    let port = sport.min(dport);
+                    let info = tls_sni(payload)
+                        .map(|n| format!("HTTPS → {n}"))
+                        .or_else(|| http_host(payload).map(|n| format!("HTTP → {n}")))
+                        .unwrap_or_else(|| {
+                            let f = tcp_flags(flags);
+                            if payload.is_empty() { f } else { format!("{f} · {} o", payload.len()) }
+                        });
+                    (app_name("TCP", port), sport, dport, info)
+                }
+                Transport::Udp { sport, dport, payload } => {
+                    let port = sport.min(dport);
+                    let info = if dport == 53 { dns_query_name(payload).map(|n| format!("requête {n}")).unwrap_or_default() } else { String::new() };
+                    (app_name("UDP", port), sport, dport, info)
+                }
+                Transport::Icmp => ("ICMP", 0, 0, String::new()),
+                Transport::Other(p) => ("autre", 0, 0, format!("protocole {p}")),
+            };
+            Some((src.to_string(), dst.to_string(), proto, sp, dp, len, info))
+        }
+        Packet::Other => None,
+    }
+}
+
 // ------------------------------------------------------------- analyse ----
 
 #[derive(Debug, Clone, Serialize)]
@@ -312,7 +377,7 @@ pub struct Analysis {
     pub alerts: Vec<Alert>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Analyzer {
     packets: u64,
     bytes: u64,
@@ -441,6 +506,19 @@ impl Analyzer {
                 *self.protocols.entry("autre").or_default() += 1;
             }
         }
+    }
+
+    /// Analyse partielle, sans arrêter l'analyseur (affichage en direct).
+    pub fn snapshot(&self) -> Analysis {
+        self.clone().finish()
+    }
+
+    pub fn packets(&self) -> u64 {
+        self.packets
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
     }
 
     pub fn finish(self) -> Analysis {

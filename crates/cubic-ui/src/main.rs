@@ -476,6 +476,26 @@ async fn osint_lookup(state: State<'_, AppState>, ips: Vec<String>) -> Result<Ve
     .await
 }
 
+/// Vulnérabilités connues (NVD + catalogue KEV) des logiciels repérés par un scan.
+#[tauri::command]
+async fn osint_vulns(items: Vec<(String, String)>) -> Result<Vec<cubic_osint::vulns::ProductVulns>, String> {
+    background(move || {
+        let items: Vec<_> = items.into_iter().take(40).collect();
+        cubic_osint::vulns::check_all(&cubic_osint::default_dir(), &ops::Paths::default().audit, &items)
+    })
+    .await
+}
+
+/// Ouvre la fiche NVD d'une CVE dans le navigateur (seules ces adresses sont acceptées).
+#[tauri::command]
+async fn open_cve_page(url: String) -> Result<(), String> {
+    let id = url.strip_prefix("https://nvd.nist.gov/vuln/detail/").unwrap_or("");
+    if !id.starts_with("CVE-") || id.len() > 24 || !id[4..].chars().all(|c| c.is_ascii_digit() || c == '-') {
+        return Err("adresse refusée".into());
+    }
+    std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Ouvre le dossier des listes personnelles dans l'Explorateur.
 #[tauri::command]
 async fn osint_open_custom(state: State<'_, AppState>) -> Result<(), String> {
@@ -501,6 +521,19 @@ fn capture_stop_file() -> PathBuf {
     std::env::temp_dir().join(format!("cubic-capture-stop-{}.flag", std::process::id()))
 }
 
+fn capture_live_file() -> PathBuf {
+    std::env::temp_dir().join(format!("cubic-capture-live-{}.json", std::process::id()))
+}
+
+/// Instantané en direct de la capture en cours (`null` tant qu'il n'existe pas).
+#[tauri::command]
+async fn net_capture_live() -> Result<serde_json::Value, String> {
+    background(|| {
+        fs::read(capture_live_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(serde_json::Value::Null)
+    })
+    .await
+}
+
 /// Capture avec pktmon : lance `cubic-defender.exe net capture` en
 /// administrateur (UAC), avec le périmètre et le journal de cet utilisateur.
 #[tauri::command]
@@ -508,6 +541,8 @@ async fn net_capture(seconds: u64) -> Result<serde_json::Value, String> {
     let p = ops::Paths::default();
     let stop = capture_stop_file();
     let _ = fs::remove_file(&stop);
+    let live = capture_live_file();
+    let _ = fs::remove_file(&live);
     let q = |x: &std::path::Path| format!("\"{}\"", x.display());
     let args = vec![
         "net".to_string(),
@@ -517,6 +552,8 @@ async fn net_capture(seconds: u64) -> Result<serde_json::Value, String> {
         "--json".into(),
         "--stop-file".into(),
         q(&stop),
+        "--live-file".into(),
+        q(&live),
         "--scope-file".into(),
         q(&p.scope),
         "--audit-file".into(),
@@ -626,6 +663,7 @@ fn main() {
             net_connections,
             net_capture,
             net_capture_stop,
+            net_capture_live,
             net_capture_available,
             net_audit,
             osint_status,
@@ -633,6 +671,8 @@ fn main() {
             osint_map,
             osint_set_home,
             osint_lookup,
+            osint_vulns,
+            open_cve_page,
             osint_open_custom
         ])
         .run(tauri::generate_context!())
