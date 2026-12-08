@@ -148,7 +148,8 @@ impl Range {
             _ => true,
         };
         let ok_end = match (&self.ei, &self.ee) {
-            (Some(e), _) => cmp_version(v, e) != Ordering::Greater,
+            // « jusqu'à 7.2 inclus » couvre aussi les révisions portables 7.2p1, 7.2p2…
+            (Some(e), _) => cmp_version(v, e) != Ordering::Greater || (base(e) == e.as_str() && cmp_version(base(v), e) == Ordering::Equal),
             (_, Some(e)) => cmp_version(v, e) == Ordering::Less,
             _ => true,
         };
@@ -484,6 +485,10 @@ mod openssh_tests {
         assert!(r.matches("7.2p2"));
         assert!(r.matches("7.2p1"));
         assert!(!r.matches("7.3p1"));
+        let r = Range { v: "*".into(), u: String::new(), si: None, se: None, ei: Some("7.2".into()), ee: None };
+        assert!(r.matches("7.2p2"));
+        assert!(r.matches("7.2"));
+        assert!(!r.matches("7.3"));
         let r = Range { v: "*".into(), u: String::new(), si: None, se: None, ei: None, ee: Some("7.3".into()) };
         assert!(r.matches("7.2p2"));
         assert!(!r.matches("7.3p1"));

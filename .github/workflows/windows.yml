@@ -327,7 +327,11 @@ jobs:
           & $cli osint vulns openssh 7.2p2 | Select-Object -First 8
           if ($v[0].error) { throw "recherche NVD impossible : $($v[0].error)" }
           if ($v[0].vulns.Count -lt 5) { throw "OpenSSH 7.2p2 : seulement $($v[0].vulns.Count) CVE trouvée(s)" }
-          if (-not ($v[0].vulns | Where-Object { $_.id -eq "CVE-2016-6210" })) { throw "CVE-2016-6210 (OpenSSH 7.2) absente" }
+          if (-not ($v[0].vulns | Where-Object { $_.id -eq "CVE-2016-6210" })) {
+            $db = Get-Content "$env:LOCALAPPDATA\CubicDefender\osint\nvd\openbsd__openssh.json" -Raw | ConvertFrom-Json
+            $db.cves | Where-Object { $_.id -eq "CVE-2016-6210" } | ConvertTo-Json -Depth 6 | Write-Host
+            throw "CVE-2016-6210 (OpenSSH 7.2) absente"
+          }
           $kev = (Get-Content "$env:LOCALAPPDATA\CubicDefender\osint\kev.json" -Raw | ConvertFrom-Json).vulnerabilities.Count
           if ($kev -lt 1000) { throw "catalogue KEV de la CISA incomplet : $kev" }
           $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
