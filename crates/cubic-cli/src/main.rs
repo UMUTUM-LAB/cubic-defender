@@ -103,6 +103,13 @@ enum OsintAction {
     },
     /// Définit le pays de « chez soi » (code ISO à deux lettres, ou « auto »)
     Home { code: String },
+    /// Vulnérabilités connues (NVD + catalogue KEV) d'un logiciel : `osint vulns openssh 8.2`
+    Vulns {
+        product: String,
+        version: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -134,6 +141,9 @@ enum NetAction {
         /// Ne pas identifier les services et versions (plus rapide)
         #[arg(long)]
         no_version: bool,
+        /// Recherche ensuite les CVE connues des logiciels repérés (base NVD)
+        #[arg(long)]
+        vulns: bool,
         #[arg(long)]
         json: bool,
     },
@@ -159,6 +169,9 @@ enum NetAction {
         /// Arrête la capture dès que ce fichier existe
         #[arg(long, hide = true)]
         stop_file: Option<PathBuf>,
+        /// Instantané en direct (JSON réécrit chaque seconde)
+        #[arg(long)]
+        live_file: Option<PathBuf>,
         /// Périmètre à utiliser (par défaut : celui de l'utilisateur)
         #[arg(long, hide = true)]
         scope_file: Option<PathBuf>,
@@ -427,6 +440,14 @@ fn run_osint(action: OsintAction) -> Result<ExitCode> {
                 return Ok(ExitCode::from(1));
             }
         }
+        OsintAction::Vulns { product, version, json } => {
+            let r = cubic_osint::vulns::check_all(&dir, &cubic_net::audit::default_path(), &[(product, version)]);
+            if json {
+                println!("{}", serde_json::to_string(&r)?);
+            } else {
+                print_vulns(&r);
+            }
+        }
         OsintAction::Lookup { ips, json } => {
             let o = Osint::load(&dir);
             for ip in ips {
@@ -584,7 +605,7 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                 println!("{} appareil(s) trouvé(s) sur {} adresse(s) en {:.1} s", r.hosts.len(), r.probed, r.seconds);
             }
         }
-        NetAction::Scan { target, ports, udp, no_version, json } => {
+        NetAction::Scan { target, ports, udp, no_version, vulns, json } => {
             let req = ops::PortScanRequest { tcp: ports, udp, versions: !no_version };
             let r = match ops::port_scan(&paths, &target, &req, &cancel, |d, t| {
                 if !json {
@@ -643,6 +664,25 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                 let n: usize = r.hosts.iter().map(|h| h.open.len() + h.udp.iter().filter(|u| u.state == "open").count()).sum();
                 println!("{n} port(s) ouvert(s), {} essai(s) en {:.1} s", r.probes, r.seconds);
             }
+            if vulns {
+                let items: Vec<(String, String)> = r
+                    .hosts
+                    .iter()
+                    .flat_map(|h| h.open.iter())
+                    .filter_map(|o| Some((o.product.clone()?, o.version.clone()?)))
+                    .collect();
+                if items.is_empty() {
+                    eprintln!("Aucun logiciel avec version repéré : pas de recherche de CVE.");
+                } else {
+                    eprintln!("Recherche des CVE connues (base NVD)...");
+                    let v = cubic_osint::vulns::check_all(&cubic_osint::default_dir(), &paths.audit, &items);
+                    if json {
+                        println!("{}", serde_json::to_string(&v)?);
+                    } else {
+                        print_vulns(&v);
+                    }
+                }
+            }
         }
         NetAction::Connections { internet, json } => {
             let mut v = connections::list();
@@ -670,7 +710,7 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                 println!("{} connexion(s)", v.len());
             }
         }
-        NetAction::Capture { seconds, max_mb, out_dir, stop_file, scope_file, audit_file, json } => {
+        NetAction::Capture { seconds, max_mb, out_dir, stop_file, live_file, scope_file, audit_file, json } => {
             let mut p = paths.clone();
             if let Some(s) = scope_file {
                 p.scope = s;
@@ -681,7 +721,7 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
             if !json {
                 println!("Capture pendant {seconds} s du trafic des adresses du périmètre…");
             }
-            let r = ops::capture(&p, seconds, max_mb, out_dir.as_deref(), stop_file.as_deref(), &cancel, |e, t| {
+            let r = ops::capture(&p, seconds, max_mb, out_dir.as_deref(), stop_file.as_deref(), live_file.as_deref(), &cancel, |e, t| {
                 if !json {
                     eprint!("\rCapture : {e}/{t} s");
                 }
@@ -749,4 +789,35 @@ fn print_analysis(a: &cubic_net::packets::Analysis) {
 fn config_update_url(data: &std::path::Path) -> Option<String> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("config.json")).ok()?).ok()?;
     v.get("update_url")?.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn print_vulns(list: &[cubic_osint::vulns::ProductVulns]) {
+    for p in list {
+        if let Some(e) = &p.error {
+            println!("{} {} : non vérifié ({e})", p.product, p.version);
+            continue;
+        }
+        let ex = p.vulns.iter().filter(|v| v.exploited).count();
+        println!(
+            "{} {} : {} CVE connue(s), pire gravité : {}{}",
+            p.product,
+            p.version,
+            p.vulns.len(),
+            p.verdict,
+            if ex > 0 { format!(", {ex} EXPLOITÉE(S) ACTIVEMENT") } else { String::new() }
+        );
+        for v in p.vulns.iter().take(15) {
+            let score = v.score.map(|s| format!(" {s:.1}")).unwrap_or_default();
+            let flag = if v.exploited { if v.ransomware { " [exploitée, rançongiciel]" } else { " [exploitée]" } } else { "" };
+            let mut sum: String = v.summary.chars().take(110).collect();
+            if v.summary.chars().count() > 110 {
+                sum.push('…');
+            }
+            println!("  {:<16} {}{score}{flag}  {sum}", v.id, v.severity);
+        }
+        if p.vulns.len() > 15 {
+            println!("  … et {} autres", p.vulns.len() - 15);
+        }
+    }
+    println!("{}", cubic_osint::vulns::NVD_NOTICE);
 }

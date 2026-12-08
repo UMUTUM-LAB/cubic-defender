@@ -23,6 +23,8 @@ pub struct CaptureOptions {
     pub output: PathBuf,
     /// Si ce fichier apparaît, la capture s'arrête (utilisé par l'interface).
     pub stop_file: Option<PathBuf>,
+    /// Instantané en direct réécrit chaque seconde (paquets récents, débit, analyse).
+    pub live_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -103,9 +105,21 @@ pub fn capture(opts: &CaptureOptions, cancel: &AtomicBool, progress: impl Fn(u64
     }
     let start = Instant::now();
     let mut stopped_early = false;
+    let live_state = std::sync::Arc::new(std::sync::Mutex::new(crate::live::LiveState::default()));
+    let live_trace = opts.live_file.as_ref().and_then(|_| crate::live::start(live_state.clone()).ok());
+    let live_ok = live_trace.is_some();
+    let mut last_tick = 0;
     loop {
         let el = start.elapsed().as_secs();
         progress(el, opts.seconds);
+        if let Some(lf) = &opts.live_file {
+            if el != last_tick || el == 0 {
+                last_tick = el;
+                let mut st = live_state.lock().unwrap();
+                st.tick();
+                crate::live::write_snapshot(lf, &st, el, opts.seconds, live_ok, false);
+            }
+        }
         if el >= opts.seconds {
             break;
         }
@@ -116,6 +130,13 @@ pub fn capture(opts: &CaptureOptions, cancel: &AtomicBool, progress: impl Fn(u64
         std::thread::sleep(Duration::from_millis(250));
     }
     let seconds = start.elapsed().as_secs_f64();
+    #[allow(clippy::drop_non_drop)] // sous Windows, LiveTrace arrête la session ETW en étant libéré
+    drop(live_trace);
+    crate::live::stop();
+    if let Some(lf) = &opts.live_file {
+        let st = live_state.lock().unwrap();
+        crate::live::write_snapshot(lf, &st, seconds as u64, opts.seconds, live_ok, true);
+    }
     let stop = pktmon(&["stop"]);
     let _ = pktmon(&["filter", "remove"]);
     stop?;
@@ -165,7 +186,7 @@ mod tests {
 
     #[test]
     fn refuses_without_filters() {
-        let o = CaptureOptions { filters: vec![], seconds: 1, max_mb: 8, output: "x.pcapng".into(), stop_file: None };
+        let o = CaptureOptions { filters: vec![], seconds: 1, max_mb: 8, output: "x.pcapng".into(), stop_file: None, live_file: None };
         assert!(capture(&o, &AtomicBool::new(false), |_, _| {}).is_err());
     }
 }

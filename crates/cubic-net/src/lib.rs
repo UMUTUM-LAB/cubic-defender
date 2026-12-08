@@ -13,6 +13,7 @@ pub mod capture;
 pub mod connections;
 pub mod discover;
 pub mod fingerprint;
+pub mod live;
 pub mod osguess;
 pub mod packets;
 pub mod portscan;
@@ -174,12 +175,14 @@ pub mod ops {
     }
 
     /// Capture le trafic des adresses du périmètre (pktmon, administrateur).
+    #[allow(clippy::too_many_arguments)]
     pub fn capture(
         p: &Paths,
         seconds: u64,
         max_mb: u64,
         out_dir: Option<&Path>,
         stop_file: Option<&Path>,
+        live_file: Option<&Path>,
         cancel: &AtomicBool,
         progress: impl Fn(u64, u64),
     ) -> Result<CaptureReport, String> {
@@ -198,6 +201,7 @@ pub mod ops {
             max_mb,
             output: crate::capture::new_file_name(&dir),
             stop_file: stop_file.map(Path::to_path_buf),
+            live_file: live_file.map(Path::to_path_buf),
         };
         let r = match crate::capture::capture(&opts, cancel, progress) {
             Ok(r) => r,
