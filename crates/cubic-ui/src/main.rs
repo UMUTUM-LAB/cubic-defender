@@ -650,6 +650,119 @@ fn lower_thread_priority() {
 #[cfg(not(windows))]
 fn lower_thread_priority() {}
 
+// ---------------------------------------------------------------------------
+// Confidentialité : trafic par programme, démarrage, caméra et micro,
+// logiciels non signés, pare-feu.
+// ---------------------------------------------------------------------------
+
+/// Argument passé à une commande administrateur (via cmd.exe) : entre
+/// guillemets, sans caractère qui pourrait être interprété.
+fn admin_arg(s: &str) -> Result<String, String> {
+    if s.is_empty() || s.contains(['"', '%', '\n', '\r', '^']) {
+        return Err("valeur refusée (caractère spécial)".into());
+    }
+    Ok(format!("\"{s}\""))
+}
+
+async fn run_admin(tool: &'static str, args: Vec<String>) -> Result<String, String> {
+    background(move || {
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        elevate::run_tool(tool, &a)
+    })
+    .await?
+}
+
+/// Trafic par programme relevé par le service (+ signature des exécutables).
+#[tauri::command]
+async fn privacy_usage() -> Result<serde_json::Value, String> {
+    background(|| {
+        let Some(mut u) = cubic_privacy::read_usage() else {
+            return serde_json::json!({ "available": false, "service": elevate::service_state() });
+        };
+        u.programs.sort_by_key(|p| std::cmp::Reverse(p.sent + p.recv));
+        u.programs.truncate(60);
+        let programs: Vec<_> = u.programs.iter().map(|p| cubic_privacy::with_signature(p, Some(p.exe.as_str()))).collect();
+        let alerts = read_events(&["new_program_online", "exfiltration_suspected"], 40);
+        serde_json::json!({
+            "available": true,
+            "since": u.since,
+            "updated": u.updated,
+            "now": cubic_privacy::now_secs(),
+            "learning_until": u.learning_until,
+            "tick_secs": u.tick_secs,
+            "history": u.history,
+            "programs": programs,
+            "alerts": alerts,
+            "settings": Config::load_or_default(&data_dir().join("config.json")).privacy,
+        })
+    })
+    .await
+}
+
+/// Seuil de fuite et alertes « nouveau programme » (configuration du service, administrateur).
+#[tauri::command]
+async fn privacy_save_settings(new_apps: bool, exfil_mb: u64) -> Result<String, String> {
+    if !(1..=100_000).contains(&exfil_mb) {
+        return Err("seuil invalide".into());
+    }
+    run_admin(
+        "cubic-defender-service.exe",
+        vec!["configure".into(), "--new-apps".into(), if new_apps { "on" } else { "off" }.into(), "--exfil-mb".into(), exfil_mb.to_string()],
+    )
+    .await
+}
+
+#[tauri::command]
+async fn privacy_startup() -> Result<Vec<serde_json::Value>, String> {
+    background(|| {
+        cubic_privacy::autoruns::list().iter().map(|e| cubic_privacy::with_signature(e, e.image.as_deref())).collect()
+    })
+    .await
+}
+
+/// Active ou désactive un élément du démarrage. Les éléments de cet
+/// utilisateur se règlent directement ; les autres en administrateur.
+#[tauri::command]
+async fn privacy_startup_set(id: String, enabled: bool) -> Result<String, String> {
+    let user = id.starts_with("run|user|") || id.starts_with("startup|user|");
+    if user {
+        let i = id.clone();
+        background(move || cubic_privacy::autoruns::set_enabled(&i, enabled)).await??;
+        return Ok(if enabled { "Réactivé." } else { "Désactivé." }.into());
+    }
+    let action = if enabled { "startup-enable" } else { "startup-disable" };
+    run_admin("cubic-defender.exe", vec!["privacy".into(), action.into(), admin_arg(&id)?]).await
+}
+
+#[tauri::command]
+async fn privacy_camera() -> Result<cubic_privacy::capability::Report, String> {
+    background(cubic_privacy::capability::report).await
+}
+
+/// Programmes en cours d'exécution sans signature valide.
+#[tauri::command]
+async fn privacy_unsigned() -> Result<cubic_privacy::signature::Report, String> {
+    background(|| {
+        use cubic_privacy::signature;
+        signature::report(signature::check_many(cubic_engine::targets::running_images()))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn firewall_status() -> Result<cubic_privacy::firewall::Status, String> {
+    background(cubic_privacy::firewall::status).await
+}
+
+/// `action` : block ou unblock (administrateur).
+#[tauri::command]
+async fn firewall_set(program: String, block: bool) -> Result<String, String> {
+    if !std::path::Path::new(&program).is_absolute() {
+        return Err("chemin de programme invalide".into());
+    }
+    run_admin("cubic-defender.exe", vec!["firewall".into(), if block { "block" } else { "unblock" }.into(), admin_arg(&program)?]).await
+}
+
 fn main() {
     let state = AppState {
         engine: Default::default(),
@@ -712,7 +825,15 @@ fn main() {
             osint_lookup,
             osint_vulns,
             open_cve_page,
-            osint_open_custom
+            osint_open_custom,
+            privacy_usage,
+            privacy_save_settings,
+            privacy_startup,
+            privacy_startup_set,
+            privacy_camera,
+            privacy_unsigned,
+            firewall_status,
+            firewall_set
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer l'interface");

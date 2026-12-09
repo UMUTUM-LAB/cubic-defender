@@ -86,6 +86,66 @@ enum Command {
         #[command(subcommand)]
         action: OsintAction,
     },
+    /// Confidentialité : trafic par programme, démarrage, caméra et micro, logiciels non signés
+    Privacy {
+        #[command(subcommand)]
+        action: PrivacyAction,
+    },
+    /// Pare-feu Windows : bloquer ou débloquer un programme (administrateur)
+    Firewall {
+        #[command(subcommand)]
+        action: FirewallAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum PrivacyAction {
+    /// Octets envoyés et reçus par programme (relevés par le service)
+    Usage {
+        #[arg(long)]
+        json: bool,
+        /// Nombre de programmes affichés
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
+    /// Programmes lancés au démarrage, avec leur signature
+    Startup {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Désactive un programme au démarrage (identifiant donné par `privacy startup --json`)
+    StartupDisable { id: String },
+    /// Réactive un programme au démarrage
+    StartupEnable { id: String },
+    /// Historique d'accès à la caméra et au micro
+    Camera {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Programmes en cours d'exécution non signés
+    Unsigned {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Signature numérique de fichiers
+    Signature {
+        files: Vec<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum FirewallAction {
+    /// Bloque un programme (entrant et sortant)
+    Block { program: PathBuf },
+    /// Retire le blocage
+    Unblock { program: PathBuf },
+    /// Programmes bloqués par CUBIC DEFENDER
+    List {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -409,6 +469,8 @@ fn run() -> Result<ExitCode> {
 
         Command::Net { action } => run_net(action),
         Command::Osint { action } => run_osint(action),
+        Command::Privacy { action } => run_privacy(action),
+        Command::Firewall { action } => run_firewall(action),
 
         Command::Quarantine { action } => {
             let vault = Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?;
@@ -434,6 +496,134 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn ago(t: Option<u64>) -> String {
+    let Some(t) = t else { return "jamais".into() };
+    let d = cubic_privacy::now_secs().saturating_sub(t);
+    match d {
+        d if d < 60 => "à l'instant".into(),
+        d if d < 3600 => format!("il y a {} min", d / 60),
+        d if d < 86400 => format!("il y a {} h", d / 3600),
+        d => format!("il y a {} j", d / 86400),
+    }
+}
+
+fn run_privacy(action: PrivacyAction) -> Result<ExitCode> {
+    use cubic_privacy::{autoruns, capability, signature, with_signature};
+    match action {
+        PrivacyAction::Usage { json, top } => {
+            let Some(mut u) = cubic_privacy::read_usage() else {
+                anyhow::bail!("aucun relevé : le service de protection n'a pas encore écrit {}", cubic_privacy::usage_path().display());
+            };
+            u.programs.sort_by_key(|p| std::cmp::Reverse(p.sent + p.recv));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&u)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!("Trafic par programme depuis {} ({} programme(s))", ago(Some(u.since)), u.programs.len());
+            for p in u.programs.iter().take(top) {
+                println!(
+                    "{:>10} envoyés {:>10} reçus  {}  [Internet depuis : {}]",
+                    human_bytes(p.sent),
+                    human_bytes(p.recv),
+                    p.exe,
+                    ago(p.first_online)
+                );
+            }
+        }
+        PrivacyAction::Startup { json } => {
+            let list = autoruns::list();
+            if json {
+                let v: Vec<_> = list.iter().map(|e| with_signature(e, e.image.as_deref())).collect();
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            for e in &list {
+                let sig = e.image.as_deref().map(|i| signature::check_cached(std::path::Path::new(i)).label()).unwrap_or_default();
+                println!("[{}] {:<8} {:<8} {}  ->  {}  ({sig})", if e.enabled { "actif " } else { "désact" }, e.source, e.scope, e.name, e.command);
+            }
+            println!("{} élément(s) au démarrage.", list.len());
+        }
+        PrivacyAction::StartupDisable { id } => {
+            autoruns::set_enabled(&id, false).map_err(anyhow::Error::msg)?;
+            println!("Désactivé au démarrage : {id}");
+        }
+        PrivacyAction::StartupEnable { id } => {
+            autoruns::set_enabled(&id, true).map_err(anyhow::Error::msg)?;
+            println!("Réactivé au démarrage : {id}");
+        }
+        PrivacyAction::Camera { json } => {
+            let r = capability::report();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            for a in &r.accesses {
+                let what = if a.capability == "webcam" { "caméra" } else { "micro " };
+                let state = if a.in_use { "EN COURS".to_string() } else { ago(a.last_start) };
+                println!("{what}  {:<14} {}", state, a.path.as_deref().unwrap_or(&a.app));
+            }
+            if r.accesses.is_empty() {
+                println!("Aucun accès enregistré à la caméra ou au micro.");
+            }
+        }
+        PrivacyAction::Unsigned { json } => {
+            let r = signature::report(signature::check_many(cubic_engine::targets::running_images()));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!("{} programme(s) en cours vérifié(s) : {} signé(s), {} sans signature valide.", r.checked, r.signed, r.untrusted.len());
+            for c in &r.untrusted {
+                println!("  {}  ({})", c.path, c.signature.label());
+            }
+        }
+        PrivacyAction::Signature { files, json } => {
+            let r: Vec<_> = files.iter().map(|f| signature::Checked { path: f.display().to_string(), signature: signature::check(f) }).collect();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                for c in &r {
+                    println!("{}  :  {}", c.path, c.signature.label());
+                }
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_firewall(action: FirewallAction) -> Result<ExitCode> {
+    use cubic_privacy::firewall;
+    match action {
+        FirewallAction::Block { program } => {
+            let p = std::path::absolute(&program).unwrap_or(program);
+            firewall::block(&p.to_string_lossy()).map_err(anyhow::Error::msg)?;
+            println!("Bloqué par le pare-feu : {}", p.display());
+        }
+        FirewallAction::Unblock { program } => {
+            let p = std::path::absolute(&program).unwrap_or(program);
+            firewall::unblock(&p.to_string_lossy()).map_err(anyhow::Error::msg)?;
+            println!("Débloqué : {}", p.display());
+        }
+        FirewallAction::List { json } => {
+            let st = firewall::status();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&st)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            for (profile, on) in &st.profiles {
+                println!("Pare-feu {profile} : {}", match on { Some(true) => "actif", Some(false) => "DÉSACTIVÉ", None => "inconnu" });
+            }
+            for b in &st.blocked {
+                println!("BLOQUÉ  {}  ({})", b.program, b.directions.join(", "));
+            }
+            if st.blocked.is_empty() {
+                println!("Aucun programme bloqué par CUBIC DEFENDER.");
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn human_bytes(b: u64) -> String {

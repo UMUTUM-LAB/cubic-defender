@@ -17,6 +17,12 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M8 12.5l3 3 5-6"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 7.2a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="i-wall" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 10h18M3 14.5h18M9 5v5M15 10v4.5M9 14.5V19"/></symbol>
   </svg>
 
   <aside class="sidebar">
@@ -30,6 +36,7 @@
       <button class="nav" data-view="quarantine" title="Quarantaine"><svg><use href="#i-box"/></svg><span class="nav-label">Quarantaine</span><span class="badge" id="nav-q" hidden></span></button>
       <button class="nav" data-view="network" title="Réseau"><svg><use href="#i-net"/></svg><span class="nav-label">Réseau</span></button>
       <button class="nav" data-view="map" title="Carte des menaces"><svg><use href="#i-globe"/></svg><span class="nav-label">Carte</span><span class="badge" id="nav-map" hidden></span></button>
+      <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
     </nav>
     <div class="side-foot">
@@ -456,6 +463,130 @@
       <p class="muted small-text map-credits">Listes personnelles : <button class="link" id="btn-osint-custom">ouvrir le dossier</button> ·
         <span id="map-sources"></span><br>
         Géolocalisation IP : <span id="map-geo">DB-IP</span> · Fond de carte : Natural Earth (domaine public) · Opérateurs : tables BGP publiques (ip-location-db, PDDL) · Listes : abuse.ch Feodo Tracker (CC0).</p>
+    </section>
+
+    <!-- CONFIDENTIALITÉ -->
+    <section class="view" id="view-privacy">
+      <h1 class="title">Confidentialité</h1>
+      <p class="muted">Ce que vos programmes envoient sur Internet, ce qui se lance au démarrage, qui a utilisé la caméra et le micro. Seuls des compteurs sont relevés : le contenu de vos échanges n'est jamais lu.</p>
+      <p class="msg warn-msg" id="priv-msg" hidden></p>
+      <div class="kpis priv-kpis">
+        <div class="kpi" id="pk-sent" data-tone="accent">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-up"/></svg></span><span class="k">Envoyé sur Internet</span><span class="verdict" id="pv-sent" data-v="idle">…</span></div>
+          <span class="v" id="ps-sent">–</span>
+          <div class="share"><div class="share-bar" id="px-ratio"></div><ul class="share-legend" id="px-ratio-l"></ul></div>
+          <svg class="flow-chart" id="px-flow" viewBox="0 0 240 46" preserveAspectRatio="none"><path class="recv"/><path class="sent"/></svg>
+        </div>
+        <div class="kpi" id="pk-apps" data-tone="accent2">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-net"/></svg></span><span class="k">Programmes connectés</span><span class="verdict" id="pv-apps" data-v="idle">…</span></div>
+          <span class="v" id="ps-apps">–</span>
+          <div class="mini-bars" id="px-apps"></div>
+          <span class="sub" id="ps-apps-sub"></span>
+        </div>
+        <div class="kpi" id="pk-alerts" data-tone="bad">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-alert"/></svg></span><span class="k">Fuites probables (24 h)</span><span class="verdict" id="pv-alerts" data-v="idle">…</span></div>
+          <span class="v" id="ps-alerts">–</span>
+          <p class="meaning" id="px-alerts">Programme qui envoie beaucoup plus qu'il ne reçoit, au-delà du seuil réglé.</p>
+          <div class="danger-meter" id="px-meter"><span></span></div>
+          <span class="sub" id="ps-new"></span>
+        </div>
+        <div class="kpi" id="pk-cam" data-tone="warn">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-cam"/></svg></span><span class="k">Caméra et micro</span><span class="verdict" id="pv-cam" data-v="idle">…</span></div>
+          <div class="devlights">
+            <div class="devlight" id="pl-webcam"><svg><use href="#i-cam"/></svg><b>Caméra</b><span>–</span></div>
+            <div class="devlight" id="pl-microphone"><svg><use href="#i-mic"/></svg><b>Micro</b><span>–</span></div>
+          </div>
+          <span class="sub" id="ps-cam"></span>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-pane="ptraffic">Trafic par programme</button>
+        <button class="tab" data-pane="pstartup">Démarrage <span class="tab-count" id="pt-startup"></span></button>
+        <button class="tab" data-pane="pcamera">Caméra et micro</button>
+        <button class="tab" data-pane="punsigned">Logiciels non signés <span class="tab-count" id="pt-unsigned"></span></button>
+        <button class="tab" data-pane="pfirewall">Pare-feu <span class="tab-count" id="pt-firewall"></span></button>
+      </div>
+
+      <div class="pane active" id="pane-ptraffic">
+        <div class="card priv-main">
+          <h2>Qui envoie quoi <span class="live-toggle"><span class="live-dot"></span> en direct</span><span class="muted small-text" id="ptr-since"></span></h2>
+          <div class="table-wrap"><table class="table" id="ptr-table" hidden>
+            <thead><tr><th>Programme</th><th>Envoyé / reçu</th><th title="Part de l'envoi dans les échanges avec Internet">Sens</th><th>10 dernières min</th><th>Destination principale</th><th>Sur Internet</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="ptr-empty"><svg><use href="#i-up"/></svg><p id="ptr-empty-text">Le suivi est fait par la protection en temps réel. Activez-la depuis l'accueil : les programmes qui communiquent apparaîtront ici en quelques secondes.</p></div>
+        </div>
+        <div class="priv-bottom">
+          <div class="card priv-alerts">
+            <h2>Alertes</h2>
+            <ul class="feed-list" id="ptr-alerts"></ul>
+            <div class="empty-state" id="ptr-alerts-empty"><svg><use href="#i-shield"/></svg><p>Aucune alerte. Vous serez prévenu quand un programme se connecte à Internet pour la première fois ou envoie anormalement beaucoup de données.</p></div>
+          </div>
+          <div class="card priv-settings">
+            <h2>Réglages des alertes</h2>
+            <label class="check"><input type="checkbox" id="pset-new"> Prévenir quand un programme accède à Internet pour la première fois</label>
+            <div class="sch-row"><span>Alerte de fuite au-delà de</span><select id="pset-mb"><option value="20">20 Mo</option><option value="50">50 Mo</option><option value="100">100 Mo</option><option value="250">250 Mo</option><option value="500">500 Mo</option><option value="1000">1 Go</option></select><span>envoyés en 10 min</span></div>
+            <p class="muted small-text">Une alerte est levée quand un programme envoie plus que ce seuil et au moins trois fois plus qu'il ne reçoit. Les logiciels de synchronisation connus (OneDrive, Dropbox…) donnent une simple information.</p>
+            <div class="auto-actions"><button class="btn" id="btn-pset">Enregistrer</button><p class="msg" id="pset-msg" hidden></p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-pstartup">
+        <div class="strip" id="pst-strip"></div>
+        <div class="card fixed-card">
+          <h2>Lancés automatiquement <span class="muted small-text">désactiver ne supprime rien : vous pouvez réactiver à tout moment</span></h2>
+          <div class="table-wrap"><table class="table" id="pst-table" hidden>
+            <thead><tr><th>Actif</th><th>Programme</th><th>Type</th><th>Éditeur</th><th>Commande</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="pst-empty"><div class="spinner"></div><p>Lecture des programmes au démarrage…</p></div>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-pcamera">
+        <div class="cam-grid">
+          <div class="card cam-card" id="pc-webcam"><h2><svg><use href="#i-cam"/></svg> Caméra <span class="cam-state"></span></h2><ul class="cam-list"></ul></div>
+          <div class="card cam-card" id="pc-microphone"><h2><svg><use href="#i-mic"/></svg> Micro <span class="cam-state"></span></h2><ul class="cam-list"></ul></div>
+        </div>
+        <p class="muted small-text">Source : journal d'accès de Windows (Paramètres › Confidentialité). Pour retirer l'accès à une application : Paramètres Windows › Confidentialité et sécurité › Caméra / Microphone.</p>
+      </div>
+
+      <div class="pane" id="pane-punsigned">
+        <div class="unsigned-top">
+          <div class="card sig-card">
+            <h2>Programmes en cours</h2>
+            <div class="sig-donut"><svg id="sig-donut" viewBox="0 0 120 120"></svg><div><span class="v" id="sig-total">–</span><span class="muted small-text">vérifiés</span></div></div>
+            <ul class="share-legend" id="sig-legend"></ul>
+          </div>
+          <div class="card sig-pubs">
+            <h2>Éditeurs les plus présents</h2>
+            <div class="mini-bars" id="sig-pubs"></div>
+          </div>
+        </div>
+        <div class="card fixed-card">
+          <h2>Sans signature valide <span class="muted small-text">un logiciel non signé n'est pas forcément dangereux, mais personne ne garantit son origine</span> <button class="btn ghost" id="btn-sig-refresh">Vérifier à nouveau</button></h2>
+          <div class="table-wrap"><table class="table" id="sig-table" hidden>
+            <thead><tr><th>Programme</th><th>Dossier</th><th>État</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="sig-empty"><div class="spinner"></div><p>Vérification des signatures…</p></div>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-pfirewall">
+        <div class="strip" id="pfw-profiles"></div>
+        <div class="card fixed-card">
+          <h2>Programmes bloqués par CUBIC DEFENDER <button class="btn primary" id="btn-fw-add">Bloquer un programme…</button></h2>
+          <div class="table-wrap"><table class="table" id="pfw-table" hidden>
+            <thead><tr><th>Programme</th><th>Dossier</th><th>Sens bloqués</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="pfw-empty"><svg><use href="#i-wall"/></svg><p>Aucun programme bloqué. Bloquez un programme ici, ou depuis l'onglet « Trafic par programme » : il ne pourra plus communiquer, ni avec Internet ni avec le réseau local.</p></div>
+        </div>
+        <p class="msg" id="pfw-msg" hidden></p>
+      </div>
     </section>
 
     <!-- JOURNAL -->

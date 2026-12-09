@@ -12,6 +12,8 @@
 
 pub mod config;
 
+pub use cubic_privacy;
+
 use cubic_engine::quarantine::Quarantine;
 use cubic_engine::{Detection, Engine, ScanEvent};
 use cubic_behavior::{Analyzer, FileActivity, FileOp, Verdict};
@@ -64,6 +66,20 @@ pub enum MonitorEvent {
         cancelled: bool,
     },
     UpdateFailed { time: u64, error: String },
+    /// Un programme accède à Internet pour la première fois.
+    NewProgramOnline { time: u64, exe: String, name: String, remote: String },
+    /// Un programme envoie beaucoup plus qu'il ne reçoit : fuite de données probable.
+    ExfiltrationSuspected {
+        time: u64,
+        exe: String,
+        name: String,
+        sent: u64,
+        received: u64,
+        window_secs: u64,
+        /// `high` ou `info` (logiciel de synchronisation connu).
+        severity: String,
+        remotes: Vec<String>,
+    },
     Stopped,
 }
 

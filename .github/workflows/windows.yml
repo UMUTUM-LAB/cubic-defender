@@ -159,6 +159,121 @@ jobs:
           Remove-Item "$data\schedule-state.json" -ErrorAction SilentlyContinue
           Write-Host "Analyses automatiques OK ($($sched.scanned) fichiers planifiés en $([int]$sched.seconds) s, disque : $($usb.scanned) fichiers)"
 
+      - name: Confidentialité (signatures, démarrage, caméra, pare-feu, trafic par programme, alertes)
+        shell: pwsh
+        run: |
+          $cli = "$PWD\target\release\cubic-defender.exe"
+          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $data = "$env:ProgramData\CubicDefender"
+          New-Item -ItemType Directory -Force $data | Out-Null
+
+          # 1. Signatures : fichier du système (catalogue) contre notre exe non signé.
+          $sig = & $cli privacy signature "$env:SystemRoot\System32\cmd.exe" "$env:SystemRoot\explorer.exe" $cli --json | ConvertFrom-Json
+          $sig | ForEach-Object { Write-Host "$($_.path) : $($_.signature | ConvertTo-Json -Compress)" }
+          if ($sig[0].signature.status -ne "signed" -or $sig[0].signature.publisher -notlike "Microsoft*") { throw "cmd.exe devrait être signé par Microsoft" }
+          if ($sig[1].signature.status -ne "signed") { throw "explorer.exe devrait être signé" }
+          if ($sig[2].signature.status -ne "unsigned") { throw "notre exe de test devrait être non signé" }
+
+          # 2. Démarrage : entrée HKCU\Run + raccourci du dossier Démarrage, désactivation et réactivation.
+          $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          New-ItemProperty $run -Name CubicTestStartup -Value "`"$env:SystemRoot\System32\notepad.exe`" /cubic" -Force | Out-Null
+          $startup = [Environment]::GetFolderPath("Startup")
+          $sh = (New-Object -ComObject WScript.Shell).CreateShortcut("$startup\CubicTestLink.lnk")
+          $sh.TargetPath = "$env:SystemRoot\System32\calc.exe"; $sh.Arguments = "--cubic"; $sh.Save()
+          $id = "run|user|Run|CubicTestStartup"
+          $get = { (& $cli privacy startup --json | ConvertFrom-Json) }
+          $all = & $get
+          Write-Host "Éléments au démarrage : $($all.Count) ($(($all | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', '))"
+          $e = $all | Where-Object { $_.id -eq $id }
+          if (-not $e -or -not $e.enabled -or $e.image -notlike "*notepad.exe") { throw "entrée Run de test absente ou mal lue : $($e | ConvertTo-Json -Compress)" }
+          if ($e.signature.status -ne "signed") { throw "signature de notepad non vérifiée" }
+          $l = $all | Where-Object { $_.id -eq "startup|user|StartupFolder|CubicTestLink.lnk" }
+          if (-not $l -or $l.image -notlike "*calc.exe" -or $l.command -notlike "*--cubic*") { throw "raccourci du dossier Démarrage mal lu : $($l | ConvertTo-Json -Compress)" }
+          & $cli privacy startup-disable $id
+          if ($LASTEXITCODE) { throw "désactivation en échec" }
+          if ((& $get | Where-Object { $_.id -eq $id }).enabled) { throw "entrée toujours active après désactivation" }
+          $ap = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run").CubicTestStartup
+          if ($ap[0] -ne 3) { throw "valeur StartupApproved inattendue : $ap" }
+          & $cli privacy startup-enable $id
+          if (-not (& $get | Where-Object { $_.id -eq $id }).enabled) { throw "entrée non réactivée" }
+          Remove-ItemProperty $run -Name CubicTestStartup
+          Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -Name CubicTestStartup -ErrorAction SilentlyContinue
+          Remove-Item "$startup\CubicTestLink.lnk"
+
+          # 3. Caméra et micro : entrée simulée du journal d'accès de Windows.
+          $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#CubicTest#cam.exe"
+          New-Item -Force $k | Out-Null
+          New-ItemProperty $k -Name LastUsedTimeStart -PropertyType QWord -Value ((Get-Date).ToFileTimeUtc()) -Force | Out-Null
+          New-ItemProperty $k -Name LastUsedTimeStop -PropertyType QWord -Value 0 -Force | Out-Null
+          $cam = & $cli privacy camera --json | ConvertFrom-Json
+          $c = $cam.accesses | Where-Object { $_.app -eq "cam.exe" }
+          if (-not $c -or -not $c.in_use -or $c.path -ne "C:\CubicTest\cam.exe" -or $c.capability -ne "webcam") { throw "accès caméra simulé mal lu : $($cam | ConvertTo-Json -Compress -Depth 4)" }
+          Remove-Item $k -Recurse
+
+          # 4. Programmes en cours non signés.
+          $u = & $cli privacy unsigned --json | ConvertFrom-Json
+          Write-Host "Programmes en cours : $($u.checked) vérifiés, $($u.signed) signés ($($u.microsoft) Microsoft), $($u.untrusted.Count) sans signature valide"
+          if ($u.checked -lt 10 -or $u.microsoft -lt 3) { throw "vérification des programmes en cours incomplète" }
+
+          # 5. Pare-feu : blocage d'une copie de curl, puis déblocage.
+          $fwdir = "$env:RUNNER_TEMP\fw test"
+          New-Item -ItemType Directory -Force $fwdir | Out-Null
+          $fwexe = "$fwdir\curl-bloque.exe"
+          Copy-Item "$env:SystemRoot\System32\curl.exe" $fwexe
+          & $cli firewall block $fwexe
+          if ($LASTEXITCODE) { throw "blocage pare-feu en échec" }
+          $fw = & $cli firewall list --json | ConvertFrom-Json
+          $b = $fw.blocked | Where-Object { $_.program -eq $fwexe }
+          if (-not $b -or ($b.directions -join ",") -ne "out,in") { throw "règle de blocage absente : $($fw | ConvertTo-Json -Compress -Depth 4)" }
+          Write-Host "Profils du pare-feu : $($fw.profiles | ConvertTo-Json -Compress)"
+          & $fwexe -s -m 8 -o NUL https://github.com
+          if ($LASTEXITCODE -eq 0) { Write-Warning "le programme bloqué a pu se connecter (pare-feu du runner inactif ?)" } else { Write-Host "Connexion bloquée comme prévu (code $LASTEXITCODE)" }
+          & $cli firewall unblock $fwexe
+          if ((& $cli firewall list --json | ConvertFrom-Json).blocked | Where-Object { $_.program -eq $fwexe }) { throw "règle toujours présente après déblocage" }
+
+          # 6. Trafic par programme (ETW) et alertes : service en console, configuration de test
+          #    (pas d'apprentissage, seuil de fuite 5 Mo, trafic local compté comme Internet).
+          $cfg = "$env:RUNNER_TEMP\privacy-config.json"
+          Set-Content $cfg '{"watch_paths":[],"update_interval_hours":0,"usb_autoscan":false,"schedule":{"enabled":false},"privacy":{"traffic":true,"new_program_alerts":true,"learning_secs":0,"exfil_threshold_mb":5,"exfil_window_secs":120,"count_loopback":true}}'
+          Remove-Item "$data\net-usage.json" -ErrorAction SilentlyContinue
+          $log = "$data\events.jsonl"
+          $before = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
+          $p = Start-Process $svc -ArgumentList "--config",$cfg,"console","--for-secs","150" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\privacy.log"
+          Start-Sleep 8
+          $dl = "$fwdir\cubic-dl-test.exe"
+          Copy-Item "$env:SystemRoot\System32\curl.exe" $dl
+          & $dl -s -L -m 30 -o NUL https://github.com/
+          # Fuite simulée : 25 Mo envoyés à un serveur local qui ne renvoie rien.
+          Set-Content "$env:RUNNER_TEMP\sink.py" "import socket`ns = socket.socket()`ns.bind(('127.0.0.1', 47123))`ns.listen(1)`nc, _ = s.accept()`nwhile c.recv(65536):`n    pass"
+          $sink = Start-Process python -ArgumentList "$env:RUNNER_TEMP\sink.py" -PassThru -NoNewWindow
+          Start-Sleep 2
+          $big = "$fwdir\gros.bin"
+          $bytes = New-Object byte[] (25MB); (New-Object Random 7).NextBytes($bytes); [IO.File]::WriteAllBytes($big, $bytes)
+          $up = "$fwdir\cubic-up-test.exe"
+          Copy-Item "$env:SystemRoot\System32\curl.exe" $up
+          & $up -s -m 25 -T $big http://127.0.0.1:47123/envoi
+          Stop-Process $sink -ErrorAction SilentlyContinue
+          $newp = $null; $exf = $null
+          for ($i = 0; $i -lt 30 -and -not ($newp -and $exf); $i++) {
+            Start-Sleep 3
+            $ev = Get-Content $log | Select-Object -Skip $before | ForEach-Object { $_ | ConvertFrom-Json }
+            $newp = $ev | Where-Object { $_.event -eq "new_program_online" -and $_.name -eq "cubic-dl-test.exe" } | Select-Object -First 1
+            $exf = $ev | Where-Object { $_.event -eq "exfiltration_suspected" -and $_.name -eq "cubic-up-test.exe" } | Select-Object -First 1
+          }
+          Start-Sleep 11
+          Stop-Process $p -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\privacy.log" | Select-Object -Last 15
+          $usage = Get-Content "$data\net-usage.json" | ConvertFrom-Json
+          $usage.programs | Sort-Object { $_.sent + $_.recv } -Descending | Select-Object -First 10 | ForEach-Object { Write-Host ("{0,-28} envoyé {1,12}  reçu {2,12}  Internet {3}/{4}" -f $_.name, $_.sent, $_.recv, $_.sent_internet, $_.recv_internet) }
+          $d = $usage.programs | Where-Object { $_.name -eq "cubic-dl-test.exe" }
+          if (-not $d -or $d.recv -lt 10000) { throw "trafic de cubic-dl-test.exe non relevé" }
+          if (-not $newp) { throw "alerte « premier accès à Internet » absente" }
+          $u2 = $usage.programs | Where-Object { $_.name -eq "cubic-up-test.exe" }
+          if (-not $u2 -or $u2.sent -lt 15MB) { throw "envoi de cubic-up-test.exe non relevé : $($u2 | ConvertTo-Json -Compress -Depth 2)" }
+          if (-not $exf -or $exf.severity -ne "high") { throw "alerte de fuite absente" }
+          Write-Host "Trafic par programme OK : $([int]($u2.sent / 1MB)) Mo envoyés relevés, alertes : $($newp.event), $($exf.event)"
+          Remove-Item "$data\net-usage.json" -ErrorAction SilentlyContinue
+
       - name: Test du service Windows (install, start, EICAR, stop, uninstall)
         shell: pwsh
         run: |

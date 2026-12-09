@@ -56,6 +56,7 @@ function show(view) {
   if (view === "journal") loadJournal();
   if (view === "network") loadNetwork();
   if (view === "map") loadMap();
+  if (view === "privacy") loadPrivacy();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 
@@ -700,8 +701,10 @@ let netOverview = null;
 const errText = (e) => (e && e.message ? e.message : String(e));
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
-  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
-  document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + t.dataset.pane));
+  const view = t.closest(".view");
+  view.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+  view.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + t.dataset.pane));
+  if (view.id === "view-privacy") { privacyPane(t.dataset.pane); return; }
   if (t.dataset.pane === "conns") loadConnections();
   if (t.dataset.pane === "audit") loadAudit();
   if (t.dataset.pane === "scope") loadNetwork();
@@ -1550,3 +1553,342 @@ $("#map-alerts").addEventListener("click", (ev) => {
     $("#map-endpoints").scrollIntoView({ behavior: "smooth" });
   }
 });
+
+/* ---------- confidentialité (0.12) ---------- */
+let privUsage = null, privBusy = false, privPane = "ptraffic", privSettingsLoaded = false;
+let privStartup = null, privUnsigned = null, privFirewall = null, privCamera = null;
+const blockedSet = new Set();
+const fmtB = (n) => fmtBytes(n || 0);
+const baseName = (p) => String(p || "").split(/[\\/]/).pop();
+const dirName = (p) => { const s = String(p || ""); const i = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/")); return i > 0 ? s.slice(0, i) : ""; };
+function sigChip(sig) {
+  if (!sig) return '<span class="sig unk" title="Fichier non lisible ou programme système">?</span>';
+  if (sig.status === "signed") {
+    const ms = /^Microsoft/.test(sig.publisher);
+    return `<span class="sig ${ms ? "ms" : "ok"}" title="Signé${sig.catalog ? " (catalogue Windows)" : ""}">✓ ${esc(sig.publisher)}</span>`;
+  }
+  if (sig.status === "unsigned") return '<span class="sig bad" title="Aucune signature numérique : l\'origine du programme n\'est pas garantie">Non signé</span>';
+  if (sig.status === "invalid") return `<span class="sig bad" title="${esc(sig.reason)}">Signature invalide</span>`;
+  return `<span class="sig unk" title="${esc(sig.reason || "")}">?</span>`;
+}
+function sparkPath(vals, w, h) {
+  const n = vals.length;
+  if (n < 2) return "";
+  const max = Math.max(1, ...vals);
+  return "M" + vals.map((v, i) => `${((i / (n - 1)) * w).toFixed(1)},${(h - 1 - (v / max) * (h - 3)).toFixed(1)}`).join(" L");
+}
+function privacyPane(p) {
+  privPane = p;
+  if (p === "ptraffic") refreshUsage();
+  if (p === "pstartup") loadStartup();
+  if (p === "pcamera") loadCamera();
+  if (p === "punsigned") loadUnsigned(false);
+  if (p === "pfirewall") loadFirewall();
+}
+async function loadPrivacy() {
+  refreshUsage();
+  loadCamera();
+  loadFirewall();
+  privacyPane(privPane);
+}
+
+async function refreshUsage() {
+  if (privBusy) return;
+  privBusy = true;
+  try {
+    privUsage = await invoke("privacy_usage", {}, 20000);
+    renderUsage(privUsage);
+  } catch (e) {
+    showMsg($("#priv-msg"), "Lecture du trafic impossible : " + errText(e), true);
+  } finally {
+    privBusy = false;
+  }
+}
+
+function renderUsage(u) {
+  const progs = (u && u.programs) || [];
+  const now = (u && u.now) || Date.now() / 1000;
+  if (!u || !u.available) {
+    $("#ptr-empty-text").textContent = u && u.service === "running"
+      ? "La protection vient de démarrer : les premiers relevés arrivent dans quelques secondes."
+      : "Le suivi est fait par la protection en temps réel. Activez-la depuis l'accueil : les programmes qui communiquent apparaîtront ici en quelques secondes.";
+  }
+  // Indicateur 1 : envoyé / reçu sur Internet + courbe de la dernière heure.
+  const sent = progs.reduce((a, p) => a + p.sent_internet, 0), recv = progs.reduce((a, p) => a + p.recv_internet, 0);
+  $("#ps-sent").textContent = fmtB(sent);
+  const tot = Math.max(1, sent + recv), sp = sent / tot;
+  $("#px-ratio").innerHTML = `<i style="width:${sp * 100}%;background:var(--accent)"></i><i style="width:${(1 - sp) * 100}%;background:var(--accent-2)"></i>`;
+  $("#px-ratio-l").innerHTML = `<li><i style="background:var(--accent)"></i>envoyé<b>${Math.round(sp * 100)} %</b></li><li title="${esc(fmtB(recv))} reçus"><i style="background:var(--accent-2)"></i>reçu<b>${Math.round((1 - sp) * 100)} %</b></li>`;
+  const hist = (u && u.history) || [];
+  $("#px-flow .sent").setAttribute("d", sparkPath(hist.map((h) => h[0]), 240, 46));
+  $("#px-flow .recv").setAttribute("d", sparkPath(hist.map((h) => h[1]), 240, 46));
+  setVerdict("#pv-sent", !u || !u.available ? "idle" : sp > 0.6 && sent > 50e6 ? "warn" : "ok", !u || !u.available ? "En attente" : sp > 0.6 && sent > 50e6 ? "Envoi élevé" : "Normal");
+  // Indicateur 2 : programmes connectés + plus gros émetteurs.
+  const online = progs.filter((p) => p.sent_internet + p.recv_internet > 0);
+  countUp($("#ps-apps"), online.length);
+  const top = [...online].sort((a, b) => b.sent_internet - a.sent_internet).slice(0, 3);
+  const tmax = Math.max(1, ...top.map((p) => p.sent_internet));
+  $("#px-apps").innerHTML = top.map((p) => `<div class="mb"><span title="${esc(p.exe)}">${esc(p.name)}</span><i style="width:${(p.sent_internet / tmax) * 100}%"></i><b>${esc(fmtB(p.sent_internet))}</b></div>`).join("") || '<p class="meaning">Aucun programme n\'a encore communiqué avec Internet.</p>';
+  const unsigned = online.filter((p) => p.signature && p.signature.status !== "signed").length;
+  $("#ps-apps-sub").textContent = unsigned ? `${plural(unsigned, "programme non signé", "programmes non signés")} sur Internet` : online.length ? "tous signés par leur éditeur" : "";
+  setVerdict("#pv-apps", !online.length ? "idle" : unsigned ? "warn" : "ok", !online.length ? "Calme" : unsigned ? "Non signés" : "Signés");
+  // Indicateur 3 : alertes des dernières 24 h.
+  const alerts = (u && u.alerts) || [];
+  const day = alerts.filter((a) => now - a.time < 86400);
+  const exfil = day.filter((a) => a.event === "exfiltration_suspected" && a.severity === "high");
+  const fresh = day.filter((a) => a.event === "new_program_online");
+  countUp($("#ps-alerts"), exfil.length);
+  $("#px-meter span").style.width = Math.min(100, exfil.length * 34) + "%";
+  $("#ps-new").textContent = fresh.length ? `${plural(fresh.length, "nouveau programme", "nouveaux programmes")} sur Internet` : "aucun nouveau programme sur Internet";
+  $("#px-alerts").textContent = exfil.length
+    ? `${exfil[0].name} a envoyé ${fmtB(exfil[0].sent)} en ${Math.round(exfil[0].window_secs / 60)} min.`
+    : "Programme qui envoie beaucoup plus qu'il ne reçoit, au-delà du seuil réglé.";
+  setVerdict("#pv-alerts", exfil.length ? "bad" : "ok", exfil.length ? "À vérifier" : "Rien à signaler");
+  const nb = $("#nav-priv");
+  nb.hidden = !exfil.length;
+  nb.textContent = exfil.length;
+  // Tableau.
+  if (u && u.since) $("#ptr-since").textContent = " · depuis le " + fmtDate(u.since) + (u.learning_until > now ? " · apprentissage en cours" : "");
+  renderUsageTable(progs, now);
+  renderPrivAlerts(alerts);
+  if (u && u.settings && !privSettingsLoaded) {
+    privSettingsLoaded = true;
+    $("#pset-new").checked = !!u.settings.new_program_alerts;
+    const sel = $("#pset-mb");
+    if (![...sel.options].some((o) => +o.value === u.settings.exfil_threshold_mb)) sel.add(new Option(u.settings.exfil_threshold_mb + " Mo", u.settings.exfil_threshold_mb));
+    sel.value = String(u.settings.exfil_threshold_mb);
+  }
+}
+
+function renderUsageTable(progs, now) {
+  const tb = $("#ptr-table tbody");
+  $("#ptr-table").hidden = !progs.length;
+  $("#ptr-empty").hidden = !!progs.length;
+  const smax = Math.max(1, ...progs.map((p) => p.sent)), rmax = Math.max(1, ...progs.map((p) => p.recv));
+  const ips = progs.map((p) => p.remotes[0] && p.remotes[0].ip).filter((ip) => ip && !ipInfo.has(ip));
+  if (ips.length) invoke("osint_lookup", { ips: ips.slice(0, 80) }, 30000).then((l) => { l.forEach((i) => ipInfo.set(i.ip, i)); renderUsageTable(progs, now); }).catch(() => {});
+  tb.innerHTML = progs.map((p) => {
+    const r = p.remotes[0];
+    const info = r ? ipInfo.get(r.ip) || {} : {};
+    const share = p.sent_internet + p.recv_internet ? p.sent_internet / (p.sent_internet + p.recv_internet) : 0;
+    const hist = p.history || [];
+    const blocked = blockedSet.has(p.exe.toLowerCase());
+    const canBlock = /^[a-zA-Z]:\\/.test(p.exe);
+    const fresh = p.first_online && now - p.first_online < 86400;
+    return `<tr${blocked ? ' class="dim"' : ""}>
+      <td class="prog"><div class="prog-in"><span class="app-ic">${esc((p.name || "?")[0].toUpperCase())}</span><div><b title="${esc(p.exe)}">${esc(p.name)}</b>${fresh ? ' <span class="tag info">nouveau</span>' : ""}<br>${sigChip(p.signature)}</div></div></td>
+      <td class="io"><div class="io-in"><span class="cell-bar"><i style="width:${Math.max(2, (p.sent / smax) * 70)}px"></i><b>↑ ${esc(fmtB(p.sent))}</b></span><span class="cell-bar rcv"><i style="width:${Math.max(2, (p.recv / rmax) * 70)}px"></i><b>↓ ${esc(fmtB(p.recv))}</b></span></div></td>
+      <td><span class="dir-meter${share > 0.75 && p.sent_internet > 5e6 ? " hi" : ""}" title="${Math.round(share * 100)} % envoyé"><i style="width:${share * 100}%"></i></span></td>
+      <td><svg class="row-spark" viewBox="0 0 90 22" preserveAspectRatio="none"><path class="recv" d="${sparkPath(hist.map((h) => h[1]), 90, 22)}"/><path class="sent" d="${sparkPath(hist.map((h) => h[0]), 90, 22)}"/></svg></td>
+      <td class="nowrap">${r ? `${info.country ? flag(info.country) + " " : ""}<span class="mono">${esc(r.ip)}</span>${info.org ? `<br><span class="muted small-text">${esc(info.org)}</span>` : ""}${p.remotes.length > 1 ? ` <span class="muted small-text">+${p.remotes.length - 1}</span>` : ""}` : "–"}</td>
+      <td class="nowrap">${p.first_online ? esc(ago(p.first_online)) : '<span class="muted">réseau local</span>'}</td>
+      <td class="actions">${canBlock ? `<button class="btn ${blocked ? "" : "danger"} small" data-fw="${esc(p.exe)}" data-block="${blocked ? "0" : "1"}">${blocked ? "Débloquer" : "Bloquer"}</button>` : ""}</td>
+    </tr>`;
+  }).join("");
+}
+
+const PRIV_ALERT_TEXT = {
+  new_program_online: (a) => [`<b>${esc(a.name)}</b> accède à Internet pour la première fois`, `vers ${esc(a.remote)}`, "info"],
+  exfiltration_suspected: (a) => [`<b>${esc(a.name)}</b> a envoyé ${esc(fmtB(a.sent))} en ${Math.round(a.window_secs / 60)} min (reçu ${esc(fmtB(a.received))})`, a.severity === "info" ? "logiciel de synchronisation connu" : "fuite de données possible : vérifiez ce programme", a.severity === "info" ? "warn" : "bad"],
+};
+function renderPrivAlerts(alerts) {
+  const ul = $("#ptr-alerts");
+  ul.innerHTML = alerts.slice(0, 30).map((a) => {
+    const [t, sub, tone] = (PRIV_ALERT_TEXT[a.event] || (() => [esc(a.event), "", "info"]))(a);
+    return `<li class="fi pa-${tone}"><span class="fi-dot"></span><div><p>${t}</p><span class="muted small-text">${esc(sub)} · ${esc(ago(a.time))}</span>${/^[a-zA-Z]:\\/.test(a.exe) && !blockedSet.has(a.exe.toLowerCase()) ? ` <button class="link" data-fw="${esc(a.exe)}" data-block="1">Bloquer</button>` : ""}</div></li>`;
+  }).join("");
+  $("#ptr-alerts-empty").hidden = alerts.length > 0;
+  ul.hidden = !alerts.length;
+}
+
+async function firewallSet(program, block, msgEl) {
+  try {
+    await invoke("firewall_set", { program, block }, 0);
+    showMsg(msgEl, (block ? "Bloqué : " : "Débloqué : ") + baseName(program), false);
+    await loadFirewall();
+    if (privUsage) renderUsage(privUsage);
+  } catch (e) {
+    showMsg(msgEl, "Pare-feu : " + errText(e), true);
+  }
+}
+document.getElementById("view-privacy").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-fw]");
+  if (!b) return;
+  const block = b.dataset.block === "1";
+  // Blocage en deux clics : le premier demande confirmation.
+  if (block && b.dataset.armed !== "1") {
+    b.dataset.armed = "1";
+    const txt = b.textContent;
+    b.textContent = "Confirmer le blocage ?";
+    setTimeout(() => { b.dataset.armed = ""; b.textContent = txt; }, 4000);
+    return;
+  }
+  firewallSet(b.dataset.fw, block, privPane === "pfirewall" ? $("#pfw-msg") : $("#priv-msg"));
+});
+
+$("#btn-pset").addEventListener("click", async () => {
+  try {
+    await invoke("privacy_save_settings", { newApps: $("#pset-new").checked, exfilMb: +$("#pset-mb").value }, 0);
+    showMsg($("#pset-msg"), "Enregistré (appliqué dans la minute).", false);
+  } catch (e) {
+    showMsg($("#pset-msg"), errText(e), true);
+  }
+});
+
+/* Démarrage */
+const SRC_LABEL = { run: "Registre", runonce: "Une fois", startup: "Dossier Démarrage", task: "Tâche planifiée", service: "Service" };
+async function loadStartup() {
+  try {
+    privStartup = await invoke("privacy_startup", {}, 60000);
+    renderStartup();
+  } catch (e) {
+    $("#pst-empty").innerHTML = `<p>Lecture impossible : ${esc(errText(e))}</p>`;
+  }
+}
+function renderStartup() {
+  const l = privStartup || [];
+  const on = l.filter((e) => e.enabled).length;
+  const uns = l.filter((e) => e.enabled && e.signature && e.signature.status !== "signed").length;
+  const bySrc = {};
+  l.forEach((e) => { bySrc[e.source] = (bySrc[e.source] || 0) + 1; });
+  $("#pt-startup").textContent = on;
+  $("#pst-strip").innerHTML = `
+    <div class="strip-item"><span class="v">${on}</span><span>actifs</span><div class="gauge"><span style="width:${l.length ? (on / l.length) * 100 : 0}%"></span></div></div>
+    <div class="strip-item"><span class="v">${l.length - on}</span><span>désactivés</span></div>
+    <div class="strip-item${uns ? " bad" : ""}"><span class="v">${uns}</span><span>actifs non signés</span></div>
+    <div class="strip-item wide"><div class="share-bar">${Object.entries(bySrc).map(([k, n], i) => `<i style="width:${(n / Math.max(1, l.length)) * 100}%;background:${SHARE_COLORS[i % 5]}" title="${esc(SRC_LABEL[k] || k)} : ${n}"></i>`).join("")}</div>
+      <ul class="share-legend">${Object.entries(bySrc).map(([k, n], i) => `<li><i style="background:${SHARE_COLORS[i % 5]}"></i>${esc(SRC_LABEL[k] || k)}<b>${n}</b></li>`).join("")}</ul></div>`;
+  $("#pst-table").hidden = !l.length;
+  $("#pst-empty").hidden = !!l.length;
+  if (!l.length) $("#pst-empty").innerHTML = '<svg><use href="#i-power"/></svg><p>Aucun programme lancé automatiquement.</p>';
+  const order = (e) => (e.enabled ? 0 : 1) * 10 + (e.signature && e.signature.status === "signed" ? 1 : 0);
+  $("#pst-table tbody").innerHTML = [...l].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)).map((e) => `
+    <tr${e.enabled ? "" : ' class="dim"'}>
+      <td>${e.can_toggle ? `<label class="switch" title="${e.needs_admin ? "Demande les droits administrateur" : ""}"><input type="checkbox" data-id="${esc(e.id)}" ${e.enabled ? "checked" : ""}><span></span></label>` : '<span class="muted small-text" title="Les services se règlent dans services.msc">–</span>'}</td>
+      <td class="prog"><div class="prog-in"><span class="app-ic">${esc((e.name || "?")[0].toUpperCase())}</span><div><b>${esc(e.name)}</b><br><span class="muted small-text">${e.scope === "user" ? "cet utilisateur" : "tous les utilisateurs"}${e.trigger ? " · " + esc(e.trigger) : ""}</span></div></div></td>
+      <td><span class="proto">${esc(SRC_LABEL[e.source] || e.source)}</span></td>
+      <td>${e.image ? sigChip(e.signature) : "–"}</td>
+      <td class="details mono" title="${esc(e.location)}">${esc(e.command)}</td>
+    </tr>`).join("");
+}
+$("#pst-table").addEventListener("change", async (ev) => {
+  const i = ev.target.closest("input[data-id]");
+  if (!i) return;
+  i.disabled = true;
+  try {
+    await invoke("privacy_startup_set", { id: i.dataset.id, enabled: i.checked }, 0);
+    const e = privStartup.find((x) => x.id === i.dataset.id);
+    if (e) e.enabled = i.checked;
+    renderStartup();
+  } catch (e) {
+    i.checked = !i.checked;
+    i.disabled = false;
+    showMsg($("#priv-msg"), "Modification impossible : " + errText(e), true);
+  }
+});
+
+/* Caméra et micro */
+async function loadCamera() {
+  try {
+    privCamera = await invoke("privacy_camera", {}, 15000);
+  } catch (_) { return; }
+  const now = Date.now() / 1000;
+  let busy = [];
+  for (const cap of ["webcam", "microphone"]) {
+    const list = privCamera.accesses.filter((a) => a.capability === cap);
+    const using = list.filter((a) => a.in_use);
+    busy = busy.concat(using);
+    const g = (privCamera.global.find((x) => x[0] === cap) || [])[1];
+    const light = $("#pl-" + cap);
+    light.dataset.state = using.length ? "on" : g === false ? "off" : "idle";
+    light.querySelector("span").textContent = using.length ? "● " + using.map((a) => a.app).join(", ") : g === false ? "désactivé" : list[0] && list[0].last_start ? ago(list[0].last_start) : "jamais utilisé";
+    const card = $("#pc-" + cap);
+    card.querySelector(".cam-state").innerHTML = using.length ? '<span class="tag">● en cours</span>' : g === false ? '<span class="tag ok">désactivé dans Windows</span>' : "";
+    const recent = list.filter((a) => a.last_start);
+    const span = 30 * 86400;
+    card.querySelector(".cam-list").innerHTML = recent.length ? recent.slice(0, 14).map((a) => {
+      const age = Math.min(span, Math.max(0, now - a.last_start));
+      const dur = a.in_use ? now - a.last_start : a.last_stop && a.last_stop > a.last_start ? a.last_stop - a.last_start : 0;
+      return `<li class="${a.in_use ? "on" : ""}"><span class="app-ic">${esc(a.app[0].toUpperCase())}</span><div class="cam-app"><b title="${esc(a.path || a.app)}">${esc(a.app)}</b><span class="muted small-text">${a.in_use ? "en cours depuis " + fmtDur(dur) : esc(ago(a.last_start)) + (dur ? " · " + fmtDur(dur) : "")}${a.allowed === false ? " · refusé" : ""}</span></div>
+        <div class="recency" title="Dernière utilisation sur 30 jours"><i style="left:${100 - (age / span) * 100}%"></i></div></li>`;
+    }).join("") : '<li class="empty-li">Aucune application n\'a utilisé cet appareil.</li>';
+  }
+  setVerdict("#pv-cam", busy.length ? "warn" : "ok", busy.length ? "En cours" : "Libres");
+  const last = privCamera.accesses.filter((a) => a.last_start).sort((a, b) => b.last_start - a.last_start)[0];
+  $("#ps-cam").textContent = last ? `dernier : ${last.app} (${ago(last.last_start)})` : "aucun accès enregistré";
+}
+
+/* Logiciels non signés */
+async function loadUnsigned(force) {
+  if (privUnsigned && !force) return renderUnsigned();
+  $("#sig-empty").hidden = false;
+  $("#sig-table").hidden = true;
+  try {
+    privUnsigned = await invoke("privacy_unsigned", {}, 120000);
+    renderUnsigned();
+  } catch (e) {
+    $("#sig-empty").innerHTML = `<p>Vérification impossible : ${esc(errText(e))}</p>`;
+  }
+}
+function renderUnsigned() {
+  const r = privUnsigned;
+  const other = r.signed - r.microsoft, bad = r.untrusted.length, unk = Math.max(0, r.checked - r.signed - bad);
+  $("#pt-unsigned").textContent = bad || "";
+  $("#sig-total").textContent = r.checked;
+  const parts = [["Microsoft", r.microsoft, "var(--accent)"], ["Autres éditeurs", other, "var(--ok)"], ["Sans signature valide", bad, "var(--bad)"], ["Non lisibles", unk, "color-mix(in srgb, var(--muted) 60%, transparent)"]].filter((p) => p[1] > 0);
+  const tot = Math.max(1, r.checked);
+  let a0 = -Math.PI / 2;
+  $("#sig-donut").innerHTML = parts.map(([, n, col]) => {
+    const a1 = a0 + (n / tot) * Math.PI * 2 - 0.0001;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const p = (a) => `${(60 + 48 * Math.cos(a)).toFixed(2)},${(60 + 48 * Math.sin(a)).toFixed(2)}`;
+    const d = `M${p(a0)} A48,48 0 ${large} 1 ${p(a1)}`;
+    a0 = a1 + 0.0001;
+    return `<path d="${d}" stroke="${col}" />`;
+  }).join("");
+  $("#sig-legend").innerHTML = parts.map(([l, n, col]) => `<li${l.startsWith("Sans") ? ' class="bad"' : ""}><i style="background:${col}"></i>${esc(l)}<b>${n}</b></li>`).join("");
+  const pubs = r.publishers.slice(0, 6), pmax = Math.max(1, ...pubs.map((p) => p[1]));
+  $("#sig-pubs").innerHTML = pubs.map(([p, n]) => `<div class="mb"><span title="${esc(p)}">${esc(p)}</span><i style="width:${(n / pmax) * 100}%"></i><b>${n}</b></div>`).join("");
+  $("#sig-table").hidden = !bad;
+  $("#sig-empty").hidden = !!bad;
+  if (!bad) $("#sig-empty").innerHTML = '<svg><use href="#i-check"/></svg><p>Tous les programmes en cours dont le fichier est lisible sont signés par leur éditeur.</p>';
+  $("#sig-table tbody").innerHTML = r.untrusted.map((c) => `<tr>
+    <td class="prog"><div class="prog-in"><span class="app-ic bad">${esc(baseName(c.path)[0].toUpperCase())}</span><b>${esc(baseName(c.path))}</b></div></td>
+    <td class="details mono">${esc(dirName(c.path))}</td>
+    <td>${sigChip(c.signature)}</td>
+    <td class="actions">${blockedSet.has(c.path.toLowerCase()) ? '<span class="tag ok">bloqué</span>' : `<button class="btn danger small" data-fw="${esc(c.path)}" data-block="1">Bloquer sur le réseau</button>`}</td></tr>`).join("");
+}
+$("#btn-sig-refresh").addEventListener("click", () => loadUnsigned(true));
+
+/* Pare-feu */
+async function loadFirewall() {
+  try {
+    privFirewall = await invoke("firewall_status", {}, 15000);
+  } catch (_) { return; }
+  blockedSet.clear();
+  privFirewall.blocked.forEach((b) => blockedSet.add(b.program.toLowerCase()));
+  $("#pt-firewall").textContent = privFirewall.blocked.length || "";
+  $("#pfw-profiles").innerHTML = privFirewall.profiles.map(([name, on]) => `<div class="strip-item ${on === false ? "bad" : on ? "ok" : ""}"><span class="light"></span><span>Pare-feu Windows · réseau ${esc(name)}</span><b>${on === false ? "désactivé" : on ? "actif" : "inconnu"}</b></div>`).join("");
+  $("#pfw-table").hidden = !privFirewall.blocked.length;
+  $("#pfw-empty").hidden = !!privFirewall.blocked.length;
+  $("#pfw-table tbody").innerHTML = privFirewall.blocked.map((b) => `<tr${b.active ? "" : ' class="dim"'}>
+    <td class="prog"><div class="prog-in"><span class="app-ic bad">${esc((b.name || "?")[0].toUpperCase())}</span><b>${esc(b.name)}</b></div></td>
+    <td class="details mono">${esc(dirName(b.program))}</td>
+    <td>${b.directions.map((d) => `<span class="proto">${d === "out" ? "sortant" : "entrant"}</span>`).join(" ")}</td>
+    <td class="actions"><button class="btn small" data-fw="${esc(b.program)}" data-block="0">Débloquer</button></td></tr>`).join("");
+  if (privUnsigned && privPane === "punsigned") renderUnsigned();
+}
+$("#btn-fw-add").addEventListener("click", async () => {
+  const f = await T.dialog.open({ directory: false, multiple: false, title: "Programme à bloquer", filters: [{ name: "Programmes", extensions: ["exe"] }] });
+  if (f) firewallSet(Array.isArray(f) ? f[0] : f, true, $("#pfw-msg"));
+});
+
+// Rafraîchissement automatique : trafic toutes les 5 s, caméra et micro toutes les 10 s.
+setInterval(() => {
+  if (document.hidden || !$("#view-privacy").classList.contains("active")) return;
+  if (privPane === "ptraffic") refreshUsage();
+}, 5000);
+setInterval(() => {
+  if (document.hidden || !$("#view-privacy").classList.contains("active")) return;
+  loadCamera();
+}, 10000);

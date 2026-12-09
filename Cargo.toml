@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/cubic-engine", "crates/cubic-cli", "crates/cubic-monitor", "crates/cubic-service", "crates/cubic-ui", "crates/cubic-update", "crates/cubic-behavior", "crates/cubic-testtools", "crates/cubic-net", "crates/cubic-osint"]
+members = ["crates/cubic-engine", "crates/cubic-cli", "crates/cubic-monitor", "crates/cubic-service", "crates/cubic-ui", "crates/cubic-update", "crates/cubic-behavior", "crates/cubic-testtools", "crates/cubic-net", "crates/cubic-osint", "crates/cubic-privacy"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["CUBIC DEFENDER contributors"]

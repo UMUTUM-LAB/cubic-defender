@@ -136,6 +136,28 @@ L'analyse se fait sur plusieurs cœurs (la moitié par défaut). Le service lanc
 planifiée (avec rattrapage si l'ordinateur était éteint) et analyse chaque clé USB ou disque
 branché ; les résultats apparaissent dans la vue Analyse de l'interface.
 
+## Confidentialité et fuites de données
+
+```
+cubic-defender privacy usage                 # octets envoyés / reçus par programme (relevés par le service)
+cubic-defender privacy startup               # programmes au démarrage, avec leur signature
+cubic-defender privacy startup-disable "run|user|Run|Nom"   # comme le Gestionnaire des tâches
+cubic-defender privacy camera                # dernières utilisations de la caméra et du micro
+cubic-defender privacy unsigned              # programmes en cours sans signature valide
+cubic-defender privacy signature fichier.exe
+cubic-defender firewall block C:\chemin\programme.exe     # administrateur ; unblock, list
+cubic-defender-service configure --new-apps on --exfil-mb 50
+```
+
+Le service écoute le fournisseur ETW Microsoft-Windows-Kernel-Network : pour chaque
+envoi ou réception, Windows donne le processus, la taille et l'adresse distante (jamais
+le contenu). Le résumé est écrit toutes les 10 s dans `%ProgramData%\CubicDefender\net-usage.json`.
+Deux alertes vont dans le journal : premier accès à Internet d'un programme
+(`new_program_online`, après 10 minutes d'apprentissage à la première mise en route) et
+fuite probable (`exfiltration_suspected` : plus de 50 Mo envoyés en 10 minutes, et au
+moins 3 fois plus que reçu). La vue « Confidentialité » de l'interface montre tout cela
+en direct.
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :
@@ -157,6 +179,7 @@ détecté. Fichiers dans `%ProgramData%\CubicDefender` :
 |---|---|
 | `config.json` | dossiers surveillés, quarantaine auto, taille max... |
 | `events.jsonl` | journal des détections (une ligne JSON par événement) |
+| `net-usage.json` | trafic par programme (envoyé, reçu, destinations) |
 | `Quarantine\` | fichiers isolés (gérés avec `cubic-defender quarantine ...`) |
 
 Limite connue : sans pilote noyau, l'analyse a lieu juste *après* l'écriture du
@@ -184,6 +207,7 @@ cubic-defender scan -v C:\dossier-de-test
 | `crates/cubic-service` | Exécutable `cubic-defender-service.exe` (service Windows) |
 | `crates/cubic-net` | Analyse réseau : périmètre, audit, découverte, scan de ports, connexions |
 | `crates/cubic-osint` | OSINT : pays et opérateur des IP, listes de blocage, carte des menaces |
+| `crates/cubic-privacy` | Confidentialité : trafic par programme, démarrage, caméra et micro, signatures, pare-feu |
 | `crates/cubic-ui` | Exécutable `cubic-defender-ui.exe` (interface Tauri, pages dans `ui/`) |
 | `.github/workflows` | Compilation et tests automatiques sous Windows |
 

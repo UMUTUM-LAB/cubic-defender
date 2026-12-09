@@ -21,6 +21,7 @@ serde.workspace = true
 log.workspace = true
 
 cubic-behavior = { path = "../cubic-behavior" }
+cubic-privacy = { path = "../cubic-privacy" }
 
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true

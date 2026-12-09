@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod planner;
+mod traffic;
 #[cfg(windows)]
 mod winetw;
 #[cfg(windows)]
@@ -80,6 +81,12 @@ enum Command {
         /// Analyse automatique des clés USB : on ou off
         #[arg(long)]
         usb: Option<String>,
+        /// Alerte « premier accès à Internet » : on ou off
+        #[arg(long)]
+        new_apps: Option<String>,
+        /// Seuil de l'alerte de fuite de données (Mo envoyés en 10 minutes)
+        #[arg(long)]
+        exfil_mb: Option<u64>,
     },
     /// Point d'entrée du service (appelé par Windows)
     #[command(hide = true)]
@@ -135,7 +142,7 @@ fn run(cli: Cli) -> Result<()> {
             monitor.stop();
             Ok(())
         }
-        Command::Configure { schedule, frequency, day, time, usb } => {
+        Command::Configure { schedule, frequency, day, time, usb, new_apps, exfil_mb } => {
             let mut cfg = Config::load_or_create(&cfg_path).with_context(|| format!("lecture de {}", cfg_path.display()))?;
             let s = &mut cfg.schedule;
             match schedule.as_deref() {
@@ -165,8 +172,22 @@ fn run(cli: Cli) -> Result<()> {
                     _ => anyhow::bail!("--usb attend on ou off"),
                 };
             }
+            if let Some(n) = new_apps {
+                cfg.privacy.new_program_alerts = match n.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => anyhow::bail!("--new-apps attend on ou off"),
+                };
+            }
+            if let Some(mb) = exfil_mb {
+                anyhow::ensure!((1..=100_000).contains(&mb), "--exfil-mb : entre 1 et 100000");
+                cfg.privacy.exfil_threshold_mb = mb;
+            }
             cfg.save(&cfg_path).with_context(|| format!("écriture de {}", cfg_path.display()))?;
-            println!("Réglages enregistrés : {}", serde_json::to_string(&serde_json::json!({ "schedule": cfg.schedule, "usb_autoscan": cfg.usb_autoscan }))?);
+            println!(
+                "Réglages enregistrés : {}",
+                serde_json::to_string(&serde_json::json!({ "schedule": cfg.schedule, "usb_autoscan": cfg.usb_autoscan, "privacy": cfg.privacy }))?
+            );
             Ok(())
         }
         #[cfg(windows)]
@@ -198,6 +219,7 @@ pub struct Protection {
     stop: Arc<std::sync::atomic::AtomicBool>,
     updater: Option<std::thread::JoinHandle<()>>,
     planner: Option<planner::Planner>,
+    traffic: Option<traffic::Traffic>,
 }
 
 impl Protection {
@@ -209,6 +231,9 @@ impl Protection {
         }
         if let Some(p) = self.planner.take() {
             p.stop();
+        }
+        if let Some(t) = self.traffic.take() {
+            t.stop();
         }
         if let Some(m) = self.monitor.lock().unwrap().take() {
             m.stop();
@@ -328,7 +353,8 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
         None
     };
     let planner = cfg_path.map(|p| planner::start(p.to_path_buf(), sink.clone()));
-    Ok(Protection { monitor, stop, updater, planner })
+    let traffic = traffic::start(cfg, cfg_path.map(|p| p.to_path_buf()), sink.clone());
+    Ok(Protection { monitor, stop, updater, planner, traffic })
 }
 
 fn print_event(ev: &MonitorEvent) {
@@ -370,6 +396,12 @@ fn print_event(ev: &MonitorEvent) {
             println!("ANALYSE  {kind} terminée : {scanned} fichier(s), {threats} menace(s) en {seconds:.0} s")
         }
         MonitorEvent::UpdateFailed { error, .. } => eprintln!("Mise à jour des règles impossible : {error}"),
+        MonitorEvent::NewProgramOnline { exe, remote, .. } => println!("RÉSEAU   premier accès à Internet : {exe} -> {remote}"),
+        MonitorEvent::ExfiltrationSuspected { exe, sent, received, window_secs, severity, .. } => println!(
+            "FUITE    ({severity}) {exe} a envoyé {} Mo (reçu {} Mo) en {window_secs} s",
+            sent / 1_048_576,
+            received / 1_048_576
+        ),
         MonitorEvent::Stopped => println!("Protection arrêtée."),
     }
 }

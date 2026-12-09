@@ -33,6 +33,8 @@ pub struct Config {
     pub schedule: Schedule,
     /// Analyser automatiquement les clés USB et disques branchés.
     pub usb_autoscan: bool,
+    /// Confidentialité : trafic par programme et alertes de fuite.
+    pub privacy: cubic_privacy::usage::UsageConfig,
 }
 
 /// Analyse planifiée (heure locale). Si l'ordinateur était éteint à l'heure
@@ -106,6 +108,7 @@ impl Default for Config {
             kill_ransomware: true,
             schedule: Schedule::default(),
             usb_autoscan: true,
+            privacy: Default::default(),
         }
     }
 }
