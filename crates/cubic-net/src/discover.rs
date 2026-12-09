@@ -57,6 +57,12 @@ pub struct DiscoverReport {
     pub probed: u64,
     pub seconds: f64,
     pub cancelled: bool,
+    /// Adresses des appareils jamais vus auparavant.
+    #[serde(default)]
+    pub new_devices: Vec<String>,
+    /// Différences avec la découverte précédente de la même cible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<crate::history::Diff>,
 }
 
 /// Au-delà, une adresse MAC partagée est une réponse ARP par procuration.
@@ -181,7 +187,7 @@ pub fn discover(targets: &[IpAddr], cancel: &AtomicBool, progress: impl Fn(u64, 
             }
         });
     }
-    DiscoverReport { hosts: list, probed: done.load(Ordering::Relaxed), seconds: start.elapsed().as_secs_f64(), cancelled: cancel.load(Ordering::Relaxed) }
+    DiscoverReport { hosts: list, probed: done.load(Ordering::Relaxed), seconds: start.elapsed().as_secs_f64(), cancelled: cancel.load(Ordering::Relaxed), new_devices: Vec::new(), diff: None }
 }
 
 // ----------------------------------------------------------------- Windows --

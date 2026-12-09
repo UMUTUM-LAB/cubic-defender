@@ -219,9 +219,58 @@ enum NetAction {
         /// Ne pas identifier les services et versions (plus rapide)
         #[arg(long)]
         no_version: bool,
+        /// Profil : rapide, standard, complet, discret (remplace --ports, --udp, --no-version)
+        #[arg(long)]
+        profile: Option<String>,
+        /// Ne pas lancer les vérifications de sécurité sur les services trouvés
+        #[arg(long)]
+        no_checks: bool,
         /// Recherche ensuite les CVE connues des logiciels repérés (base NVD)
         #[arg(long)]
         vulns: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Liste les profils de scan
+    Profiles,
+    /// Scans enregistrés (historique), du plus récent au plus ancien
+    History {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rapport HTML (imprimable en PDF) d'un scan enregistré : le plus récent par défaut
+    Report {
+        /// Scan enregistré à utiliser (fichier de l'historique)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Fichier HTML à écrire (par défaut : %LOCALAPPDATA%\CubicDefender\rapports)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Ajoute les CVE connues des logiciels repérés (base NVD)
+        #[arg(long)]
+        vulns: bool,
+    },
+    /// Chemin réseau jusqu'à une adresse du périmètre (IPv4)
+    Traceroute {
+        target: String,
+        #[arg(long, default_value_t = 30)]
+        max_hops: u8,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Appareils connus du réseau local ; signale les nouveaux (écoute passive de la table ARP)
+    Devices {
+        /// Marque un appareil (adresse MAC ou IP) comme connu et fiable
+        #[arg(long)]
+        trust: Option<String>,
+        /// Retire la confiance accordée à un appareil
+        #[arg(long)]
+        untrust: Option<String>,
+        /// Nom à donner à l'appareil désigné par --trust ou --untrust
+        #[arg(long)]
+        label: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -832,10 +881,20 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                     );
                 }
                 println!("{} appareil(s) trouvé(s) sur {} adresse(s) en {:.1} s", r.hosts.len(), r.probed, r.seconds);
+                for ip in &r.new_devices {
+                    println!("NOUVEL APPAREIL {ip} (jamais vu auparavant)");
+                }
+                if let Some(d) = &r.diff {
+                    print_diff(d);
+                }
             }
         }
-        NetAction::Scan { target, ports, udp, no_version, vulns, json } => {
-            let req = ops::PortScanRequest { tcp: ports, udp, versions: !no_version };
+        NetAction::Scan { target, ports, udp, no_version, profile, no_checks, vulns, json } => {
+            let mut req = ops::PortScanRequest { tcp: ports, udp, versions: !no_version, checks: !no_checks, profile };
+            if req.profile.is_some() && no_checks {
+                // --no-checks reste prioritaire sur le profil.
+                req.checks = false;
+            }
             let r = match ops::port_scan(&paths, &target, &req, &cancel, |d, t| {
                 if !json {
                     eprint!("\rScan : {d}/{t} essais");
@@ -890,8 +949,34 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                         }
                     }
                 }
+                let all: Vec<cubic_net::checks::Finding> = r.hosts.iter().flat_map(|h| h.findings.iter().cloned()).collect();
+                if !all.is_empty() {
+                    println!();
+                    println!("VÉRIFICATIONS DE SÉCURITÉ");
+                    for h in &r.hosts {
+                        for f in &h.findings {
+                            let port = f.port.map(|p| format!("{p}/{}", f.proto)).unwrap_or_else(|| "-".into());
+                            println!("  [{:<8}] {:<16} {:<10} {}", f.severity, h.ip.to_string(), port, f.title);
+                            if let Some(d) = &f.detail {
+                                println!("             {d}");
+                            }
+                            println!("             → {}", f.fix);
+                        }
+                    }
+                }
+                let counts = cubic_net::checks::counts(&all);
+                let (score, grade) = cubic_net::report::score(&counts);
                 let n: usize = r.hosts.iter().map(|h| h.open.len() + h.udp.iter().filter(|u| u.state == "open").count()).sum();
-                println!("{n} port(s) ouvert(s), {} essai(s) en {:.1} s", r.probes, r.seconds);
+                println!(
+                    "{n} port(s) ouvert(s), {} essai(s) en {:.1} s{} · note {grade} ({score}/100) · {}",
+                    r.probes,
+                    r.seconds,
+                    r.profile.as_ref().map(|p| format!(" · profil {p}")).unwrap_or_default(),
+                    counts.iter().filter(|(_, n)| *n > 0).map(|(s, n)| format!("{n} {s}")).collect::<Vec<_>>().join(", ")
+                );
+                if let Some(d) = &r.diff {
+                    print_diff(d);
+                }
             }
             if vulns {
                 let items: Vec<(String, String)> = r
@@ -911,6 +996,105 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
                         print_vulns(&v);
                     }
                 }
+            }
+        }
+        NetAction::Profiles => {
+            for (name, what) in ops::PROFILES {
+                println!("{name:<9} {what}");
+            }
+        }
+        NetAction::History { limit, json } => {
+            let list = cubic_net::history::list(&paths.history);
+            if json {
+                println!("{}", serde_json::to_string(&list[..list.len().min(limit)])?);
+            } else {
+                if list.is_empty() {
+                    println!("Aucun scan enregistré.");
+                }
+                for e in list.iter().take(limit) {
+                    println!(
+                        "{}  {:<9} {:<20} {:<9} {:>3} appareil(s) {:>4} port(s) {:>3} constat(s)  {}",
+                        cubic_net::report::fmt_time(e.time),
+                        if e.kind == "ports" { "ports" } else { "découverte" },
+                        e.target,
+                        e.profile.clone().unwrap_or_else(|| "-".into()),
+                        e.hosts,
+                        e.ports,
+                        e.findings,
+                        e.file.display()
+                    );
+                }
+            }
+        }
+        NetAction::Report { file, out, vulns } => {
+            let out = out.unwrap_or_else(|| cubic_net::user_dir().join("rapports").join(format!("rapport-{}.html", cubic_net::now_secs())));
+            let v = if vulns {
+                let items = ops::report_products(&paths, file.as_deref());
+                if items.is_empty() {
+                    serde_json::Value::Array(Vec::new())
+                } else {
+                    eprintln!("Recherche des CVE connues (base NVD)...");
+                    serde_json::to_value(cubic_osint::vulns::check_all(&cubic_osint::default_dir(), &paths.audit, &items))?
+                }
+            } else {
+                serde_json::Value::Array(Vec::new())
+            };
+            match ops::report(&paths, file.as_deref(), &v, &out) {
+                Ok(f) => println!("Rapport : {} (ouvrez-le dans un navigateur ; Ctrl+P pour l'enregistrer en PDF)", f.display()),
+                Err(e) => anyhow::bail!(e),
+            }
+        }
+        NetAction::Traceroute { target, max_hops, json } => {
+            let t = match ops::traceroute(&paths, &target, max_hops) {
+                Ok(t) => t,
+                Err(e) if e.contains("périmètre") => return refused(e),
+                Err(e) => anyhow::bail!(e),
+            };
+            if json {
+                println!("{}", serde_json::to_string(&t)?);
+            } else {
+                for h in &t.hops {
+                    let rtt = h.rtt_ms.iter().map(|r| r.map(|v| format!("{v} ms")).unwrap_or_else(|| "*".into())).collect::<Vec<_>>().join("  ");
+                    println!(
+                        "{:>2}  {:<16} {:<14} {}",
+                        h.ttl,
+                        h.ip.map(|i| i.to_string()).unwrap_or_else(|| "*".into()),
+                        rtt,
+                        h.name.clone().unwrap_or_default()
+                    );
+                }
+                println!("{} en {} saut(s), {:.1} s", if t.reached { "Destination atteinte" } else { "Destination non atteinte" }, t.hops.len(), t.seconds);
+            }
+        }
+        NetAction::Devices { trust, untrust, label, json } => {
+            if let Some((key, trusted)) = trust.map(|k| (k, true)).or(untrust.map(|k| (k, false))) {
+                let mut inv = cubic_net::inventory::Inventory::load(&paths.devices);
+                if !inv.set(&key, label.clone(), trusted) {
+                    anyhow::bail!("Appareil inconnu : {key}");
+                }
+                inv.save(&paths.devices)?;
+                println!("{key} : {}", if trusted { "appareil connu et fiable" } else { "à surveiller" });
+                return Ok(ExitCode::SUCCESS);
+            }
+            let new = ops::watch_new_devices(&paths);
+            let inv = cubic_net::inventory::Inventory::load(&paths.devices);
+            if json {
+                println!("{}", serde_json::json!({ "devices": inv.devices, "new": new }));
+            } else {
+                for d in &inv.devices {
+                    println!(
+                        "{} {:<16} {:<18} {:<24} vu le {}",
+                        if d.trusted { "  " } else { "? " },
+                        d.ip,
+                        d.mac.clone().unwrap_or_else(|| "-".into()),
+                        d.label.clone().or(d.name.clone()).unwrap_or_default(),
+                        cubic_net::report::fmt_time(d.last_seen)
+                    );
+                }
+                for d in &new {
+                    println!("NOUVEL APPAREIL {} {}", d.ip, d.mac.clone().unwrap_or_default());
+                }
+                println!("{} appareil(s) connu(s) ; « ? » = pas encore marqué comme fiable (--trust <MAC>)", inv.devices.len());
             }
         }
         NetAction::Connections { internet, json } => {
@@ -991,6 +1175,29 @@ fn run_net(action: NetAction) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_diff(d: &cubic_net::history::Diff) {
+    if d.is_empty() {
+        println!("Aucun changement depuis le scan du {}.", cubic_net::report::fmt_time(d.since));
+        return;
+    }
+    println!("CHANGEMENTS depuis le scan du {}", cubic_net::report::fmt_time(d.since));
+    for h in &d.new_hosts {
+        println!("  + appareil {h}");
+    }
+    for h in &d.gone_hosts {
+        println!("  - appareil {h}");
+    }
+    for c in &d.opened {
+        println!("  + port {}:{}/{} {}", c.ip, c.port, c.proto, c.service.clone().unwrap_or_default());
+    }
+    for c in &d.closed {
+        println!("  - port {}:{}/{} {}", c.ip, c.port, c.proto, c.service.clone().unwrap_or_default());
+    }
+    for c in &d.changed {
+        println!("  ~ {}:{}/{} {} → {}", c.ip, c.port, c.proto, c.before.clone().unwrap_or_else(|| "?".into()), c.after.clone().unwrap_or_else(|| "?".into()));
+    }
 }
 
 fn print_analysis(a: &cubic_net::packets::Analysis) {

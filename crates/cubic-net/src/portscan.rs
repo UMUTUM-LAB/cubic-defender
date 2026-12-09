@@ -21,6 +21,10 @@ pub struct ScanOptions {
     pub workers: usize,
     /// Identifier services et versions (sinon simple bannière).
     pub versions: bool,
+    /// Vérifications de sécurité sur les services ouverts ([`crate::checks`]).
+    pub checks: bool,
+    /// Pause entre deux sondes d'un même fil (scan discret), en millisecondes.
+    pub delay_ms: u64,
 }
 
 impl Default for ScanOptions {
@@ -31,6 +35,8 @@ impl Default for ScanOptions {
             timeout: Duration::from_millis(800),
             workers: 128,
             versions: true,
+            checks: true,
+            delay_ms: 0,
         }
     }
 }
@@ -58,10 +64,18 @@ pub struct HostPorts {
     pub udp: Vec<UdpPort>,
     pub ttl: Option<u8>,
     pub os: Option<crate::osguess::OsGuess>,
+    /// Constats des vérifications de sécurité, du plus grave au moins grave.
+    pub findings: Vec<crate::checks::Finding>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanReport {
+    /// Profil utilisé (rapide, standard, complet, discret).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Différences avec le scan précédent de la même cible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<crate::history::Diff>,
     pub hosts: Vec<HostPorts>,
     pub probes: u64,
     pub seconds: f64,
@@ -104,6 +118,9 @@ pub fn scan(targets: &[IpAddr], opts: &ScanOptions, cancel: &AtomicBool, progres
 
     // 1. Connexions TCP.
     let mut open: Vec<(IpAddr, u16)> = parallel(&jobs, opts.workers, cancel, |(ip, port)| {
+        if opts.delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(opts.delay_ms));
+        }
         let ok = TcpStream::connect_timeout(&SocketAddr::new(*ip, *port), opts.timeout).is_ok();
         tick();
         ok.then_some((*ip, *port))
@@ -153,7 +170,7 @@ pub fn scan(targets: &[IpAddr], opts: &ScanOptions, cancel: &AtomicBool, progres
         if open.is_empty() && !udp.iter().any(|u| u.state == "open") {
             continue;
         }
-        hosts.push(HostPorts { ip: *ip, open, udp, ttl: None, os: None });
+        hosts.push(HostPorts { ip: *ip, open, udp, ttl: None, os: None, findings: Vec::new() });
     }
     let ttls: Vec<(IpAddr, Option<u8>)> = parallel(&hosts.iter().map(|h| h.ip).collect::<Vec<_>>(), 32, cancel, |ip| {
         (*ip, crate::discover::ping(*ip, 800).map(|(_, t)| t).filter(|t| *t > 0))
@@ -170,7 +187,19 @@ pub fn scan(targets: &[IpAddr], opts: &ScanOptions, cancel: &AtomicBool, progres
             .collect();
         h.os = crate::osguess::guess(h.ttl, &tcp, &udp_open, &hints);
     }
-    ScanReport { hosts, probes: done.load(Ordering::Relaxed), seconds: start.elapsed().as_secs_f64(), cancelled: cancel.load(Ordering::Relaxed) }
+    // 5. Vérifications de sécurité (en parallèle par machine).
+    if opts.checks && !cancel.load(Ordering::Relaxed) {
+        let now = crate::now_secs();
+        let found: Vec<(IpAddr, Vec<crate::checks::Finding>)> = parallel(&hosts, 16, cancel, |h| {
+            (h.ip, crate::checks::run(h.ip, &h.open, &h.udp, opts.timeout.max(Duration::from_millis(1500)), now))
+        });
+        for h in hosts.iter_mut() {
+            if let Some((_, f)) = found.iter().find(|(ip, _)| *ip == h.ip) {
+                h.findings = f.clone();
+            }
+        }
+    }
+    ScanReport { profile: None, diff: None, hosts, probes: done.load(Ordering::Relaxed), seconds: start.elapsed().as_secs_f64(), cancelled: cancel.load(Ordering::Relaxed) }
 }
 
 #[cfg(test)]

@@ -417,6 +417,7 @@ async fn net_discover(app: AppHandle, state: State<'_, AppState>, target: String
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn net_scan(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -424,11 +425,130 @@ async fn net_scan(
     ports: String,
     udp: String,
     versions: bool,
+    checks: Option<bool>,
+    profile: Option<String>,
 ) -> Result<cubic_net::portscan::ScanReport, String> {
     let cancel = state.net_cancel.clone();
     cancel.store(false, Ordering::Relaxed);
-    let req = ops::PortScanRequest { tcp: ports, udp, versions };
+    let profile = profile.filter(|p| !p.is_empty() && p != "perso");
+    let req = ops::PortScanRequest { tcp: ports, udp, versions, checks: checks.unwrap_or(true), profile };
     background(move || ops::port_scan(&ops::Paths::default(), &target, &req, &cancel, net_emitter(app, "scan"))).await?
+}
+
+#[derive(Serialize)]
+struct ProfileInfo {
+    name: &'static str,
+    what: &'static str,
+    tcp: &'static str,
+    udp: &'static str,
+    versions: bool,
+    checks: bool,
+    workers: usize,
+}
+
+#[tauri::command]
+fn net_profiles() -> Vec<ProfileInfo> {
+    ops::PROFILES
+        .iter()
+        .filter_map(|(name, what)| {
+            let (tcp, udp, versions, checks, workers, _, _) = ops::profile(name)?;
+            Some(ProfileInfo { name, what, tcp, udp, versions, checks, workers })
+        })
+        .collect()
+}
+
+#[tauri::command]
+async fn net_history(limit: usize) -> Result<Vec<cubic_net::history::Entry>, String> {
+    background(move || cubic_net::history::list(&ops::Paths::default().history).into_iter().take(limit.clamp(1, 300)).collect()).await
+}
+
+/// Détail d'un scan enregistré, avec les changements par rapport au précédent de la même cible.
+#[tauri::command]
+async fn net_history_get(file: String) -> Result<serde_json::Value, String> {
+    background(move || {
+        let p = ops::Paths::default();
+        let path = PathBuf::from(&file);
+        // Seuls les fichiers du dossier d'historique sont lus.
+        if path.parent() != Some(p.history.as_path()) {
+            return Err("fichier hors de l'historique".to_string());
+        }
+        let snap = cubic_net::history::load(&path).ok_or("scan enregistré illisible")?;
+        let prev = cubic_net::history::list(&p.history)
+            .into_iter()
+            .filter(|e| e.kind == snap.kind && e.target == snap.target && e.time < snap.time)
+            .find_map(|e| cubic_net::history::load(&e.file));
+        let diff = prev.map(|old| cubic_net::history::diff(&old, &snap));
+        Ok(serde_json::json!({ "snapshot": snap, "diff": diff }))
+    })
+    .await?
+}
+
+/// Écrit le rapport HTML (avec les CVE connues) et l'ouvre dans le navigateur.
+#[tauri::command]
+async fn net_report(file: Option<String>, vulns: bool) -> Result<String, String> {
+    background(move || {
+        let p = ops::Paths::default();
+        let file = file.map(PathBuf::from);
+        if let Some(f) = &file {
+            if f.parent() != Some(p.history.as_path()) {
+                return Err("fichier hors de l'historique".to_string());
+            }
+        }
+        let v = if vulns {
+            let items: Vec<_> = ops::report_products(&p, file.as_deref()).into_iter().take(40).collect();
+            if items.is_empty() {
+                serde_json::Value::Array(Vec::new())
+            } else {
+                serde_json::to_value(cubic_osint::vulns::check_all(&cubic_osint::default_dir(), &p.audit, &items)).unwrap_or_default()
+            }
+        } else {
+            serde_json::Value::Array(Vec::new())
+        };
+        let out = cubic_net::user_dir().join("rapports").join(format!("rapport-reseau-{}.html", cubic_net::now_secs()));
+        let out = ops::report(&p, file.as_deref(), &v, &out)?;
+        let _ = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(&out).spawn();
+        Ok(out.display().to_string())
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn net_traceroute(target: String, max_hops: Option<u8>) -> Result<cubic_net::traceroute::Trace, String> {
+    background(move || ops::traceroute(&ops::Paths::default(), &target, max_hops.unwrap_or(30).clamp(1, 64))).await?
+}
+
+#[derive(Serialize)]
+struct DevicesView {
+    devices: Vec<cubic_net::inventory::Device>,
+    new: Vec<cubic_net::inventory::Device>,
+    since: u64,
+}
+
+/// Inventaire des appareils + nouveaux appareils vus passivement (table ARP, aucun paquet envoyé).
+#[tauri::command]
+async fn net_devices() -> Result<DevicesView, String> {
+    background(|| {
+        let p = ops::Paths::default();
+        let new = ops::watch_new_devices(&p);
+        let inv = cubic_net::inventory::Inventory::load(&p.devices);
+        DevicesView { devices: inv.devices, new, since: inv.since }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn net_device_set(key: String, label: Option<String>, trusted: bool) -> Result<bool, String> {
+    background(move || {
+        let p = ops::Paths::default();
+        let mut inv = cubic_net::inventory::Inventory::load(&p.devices);
+        let label = label.map(|l| l.trim().chars().take(60).collect::<String>());
+        let ok = inv.set(&key, label, trusted);
+        if ok {
+            inv.save(&p.devices).map_err(|e| e.to_string())?;
+        }
+        Ok(ok)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -812,6 +932,13 @@ fn main() {
             net_discover,
             net_scan,
             net_cancel,
+            net_profiles,
+            net_history,
+            net_history_get,
+            net_report,
+            net_traceroute,
+            net_devices,
+            net_device_set,
             net_connections,
             net_capture,
             net_capture_stop,

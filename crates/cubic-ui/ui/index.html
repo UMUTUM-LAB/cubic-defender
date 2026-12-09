@@ -34,7 +34,7 @@
       <button class="nav active" data-view="home" title="Accueil"><svg><use href="#i-home"/></svg><span class="nav-label">Accueil</span></button>
       <button class="nav" data-view="scan" title="Analyse"><svg><use href="#i-scan"/></svg><span class="nav-label">Analyse</span></button>
       <button class="nav" data-view="quarantine" title="Quarantaine"><svg><use href="#i-box"/></svg><span class="nav-label">Quarantaine</span><span class="badge" id="nav-q" hidden></span></button>
-      <button class="nav" data-view="network" title="Réseau"><svg><use href="#i-net"/></svg><span class="nav-label">Réseau</span></button>
+      <button class="nav" data-view="network" title="Réseau"><svg><use href="#i-net"/></svg><span class="nav-label">Réseau</span><span class="badge" id="nav-net" hidden></span></button>
       <button class="nav" data-view="map" title="Carte des menaces"><svg><use href="#i-globe"/></svg><span class="nav-label">Carte</span><span class="badge" id="nav-map" hidden></span></button>
       <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
@@ -262,7 +262,10 @@
       <h1 class="title">Réseau</h1>
       <p class="muted">Découverte des appareils, scan de ports et capture du trafic, sur les réseaux et adresses que vous déclarez dans votre périmètre. Chaque action est inscrite au journal d'audit.</p>
       <div class="tabs" role="tablist">
-        <button class="tab active" data-pane="devices">Appareils</button>
+        <button class="tab active" data-pane="devices">Analyse</button>
+        <button class="tab" data-pane="inventory">Appareils connus <span class="tab-badge" id="tab-inv-badge" hidden></span></button>
+        <button class="tab" data-pane="history">Historique</button>
+        <button class="tab" data-pane="trace">Traceroute</button>
         <button class="tab" data-pane="conns">Connexions</button>
         <button class="tab" data-pane="capture">Capture</button>
         <button class="tab" data-pane="scope">Périmètre</button>
@@ -273,10 +276,16 @@
         <div class="card net-bar">
           <label class="field"><span>Cible</span><select id="net-target"></select></label>
           <button class="btn primary" id="btn-discover">Découvrir les appareils</button>
-          <label class="field small"><span>Ports</span><input id="net-ports" value="top" spellcheck="false" title="top, all, 1-1024, 22,80,443…"></label>
-          <button class="btn" id="btn-portscan" title="Ports ouverts, logiciels et versions, puis failles connues (CVE)">Scanner ports et failles</button>
+          <button class="btn primary alt" id="btn-portscan" title="Ports ouverts, logiciels et versions, vérifications de sécurité, puis failles connues (CVE)">Scanner ports et failles</button>
+          <button class="btn ghost" id="btn-report" title="Rapport HTML du dernier scan, imprimable en PDF (Ctrl+P)"><svg class="ic"><use href="#i-log"/></svg> Rapport</button>
+        </div>
+        <h3 class="sub-title">Profil de scan <span class="muted small-text" id="prof-hint">Choisissez la profondeur de l'analyse : le profil s'applique au bouton « Scanner ports et failles ».</span></h3>
+        <div class="profiles" id="net-profiles" role="radiogroup" aria-label="Profil de scan"></div>
+        <div class="card net-bar" id="net-custom" hidden>
+          <label class="field small"><span>Ports TCP</span><input id="net-ports" value="top" spellcheck="false" title="top, all, 1-1024, 22,80,443…"></label>
           <div class="net-opts">
             <label class="check"><input type="checkbox" id="net-versions" checked> Identifier services et versions</label>
+            <label class="check"><input type="checkbox" id="net-checks" checked> Vérifications de sécurité</label>
             <label class="check"><input type="checkbox" id="net-udp"> Inclure les ports UDP courants (plus lent)</label>
           </div>
         </div>
@@ -304,6 +313,71 @@
           </div>
         </div>
         <div id="net-ports-result"></div>
+      </div>
+
+      <div class="pane" id="pane-inventory">
+        <div class="msg bad-banner" id="inv-alert" hidden></div>
+        <div class="kpis kpis4">
+          <div class="kpi" data-tone="accent">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-net"/></svg></span><span class="k">Connus</span><span class="verdict" id="iv-known-v" data-v="idle">…</span></div>
+            <span class="v" id="iv-known">0</span><span class="sub" id="iv-known-s">–</span>
+            <div class="meter"><span id="iv-known-m"></span></div>
+          </div>
+          <div class="kpi" data-tone="bad">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-alert"/></svg></span><span class="k">Nouveaux</span><span class="verdict" id="iv-new-v" data-v="idle">…</span></div>
+            <span class="v" id="iv-new">0</span><span class="sub" id="iv-new-s">–</span>
+            <div class="danger-meter" id="iv-new-m"><span></span></div>
+          </div>
+          <div class="kpi" data-tone="accent2">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-eye"/></svg></span><span class="k">Présents</span><span class="verdict" id="iv-now-v" data-v="idle">…</span></div>
+            <span class="v" id="iv-now">0</span><span class="sub" id="iv-now-s">vus dans les 10 dernières minutes</span>
+            <div class="meter"><span id="iv-now-m"></span></div>
+          </div>
+          <div class="kpi" data-tone="warn">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-shield"/></svg></span><span class="k">Surveillance</span><span class="verdict" id="iv-watch-v" data-v="ok">Active</span></div>
+            <span class="v small-v"><span class="live-dot"></span> toutes les 30 s</span><span class="sub" id="iv-watch-s">écoute passive de la table ARP : aucun paquet envoyé</span>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Appareils de votre réseau <span class="muted small-text" id="inv-since"></span></h2>
+          <p class="muted small-text">CUBIC DEFENDER retient chaque appareil vu sur votre réseau local (découverte ou écoute passive). Un appareil jamais vu déclenche une alerte : marquez-le « fiable » si vous le reconnaissez (téléphone, imprimante, télévision…), sinon vérifiez qui s'est connecté.</p>
+          <div class="table-wrap"><table class="table" id="inv-table" hidden>
+            <thead><tr><th>État</th><th>Nom</th><th>Adresse</th><th>Adresse MAC</th><th>Première visite</th><th>Dernière présence</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="inv-empty"><svg><use href="#i-net"/></svg><p>Aucun appareil retenu pour l'instant.<br>Lancez « Découvrir les appareils » dans l'onglet Analyse : les appareils trouvés deviennent la référence, puis tout nouvel appareil sera signalé.</p></div>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-history">
+        <div class="grid-hist">
+          <div class="card">
+            <h2>Évolution des scans <span class="muted small-text" id="hist-count"></span></h2>
+            <svg id="hist-chart" class="hist-chart" viewBox="0 0 760 160" aria-label="Ports ouverts et constats par scan"></svg>
+            <div class="legend-row"><span><i class="lg ports"></i> ports ouverts</span><span><i class="lg finds"></i> constats de sécurité</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Scans enregistrés</h2>
+          <div class="table-wrap"><table class="table" id="hist-table" hidden>
+            <thead><tr><th>Date</th><th>Type</th><th>Cible</th><th>Profil</th><th>Appareils</th><th>Ports</th><th>Constats</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="hist-empty"><svg><use href="#i-log"/></svg><p>Aucun scan enregistré.<br>Chaque découverte et chaque scan de ports est gardé ici (300 au plus) : vous pourrez voir ce qui a changé d'une fois sur l'autre et produire un rapport.</p></div>
+        </div>
+        <div id="hist-detail"></div>
+      </div>
+
+      <div class="pane" id="pane-trace">
+        <div class="card net-bar">
+          <label class="field"><span>Destination (adresse du périmètre)</span><input id="tr-target" list="tr-list" placeholder="192.168.1.1" spellcheck="false"><datalist id="tr-list"></datalist></label>
+          <label class="field small"><span>Sauts au plus</span><select id="tr-hops"><option>15</option><option selected>30</option><option>48</option></select></label>
+          <button class="btn primary" id="btn-trace">Tracer le chemin</button>
+          <p class="muted small-text grow">Affiche chaque routeur traversé jusqu'à la destination, avec le temps de réponse et le pays des routeurs publics (base locale, aucune adresse envoyée en ligne).</p>
+        </div>
+        <p class="msg" id="tr-msg" hidden></p>
+        <div class="card" id="tr-run" hidden><div class="run-head"><div class="spinner"></div><div><h2>Traceroute en cours…</h2><p class="muted small-text">Jusqu'à 3 essais par saut ; les routeurs muets sont notés « * ».</p></div></div></div>
+        <div id="tr-result"><div class="empty-state"><svg><use href="#i-globe"/></svg><p>Choisissez une adresse de votre périmètre, par exemple votre box ou un serveur, puis « Tracer le chemin ».</p></div></div>
       </div>
 
       <div class="pane" id="pane-conns">

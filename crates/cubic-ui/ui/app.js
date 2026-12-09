@@ -709,6 +709,9 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
   if (t.dataset.pane === "audit") loadAudit();
   if (t.dataset.pane === "scope") loadNetwork();
   if (t.dataset.pane === "capture") checkCapture();
+  if (t.dataset.pane === "inventory") loadInventory();
+  if (t.dataset.pane === "history") loadHistory();
+  if (t.dataset.pane === "trace") fillTraceTargets();
 }));
 
 async function loadNetwork() {
@@ -727,6 +730,8 @@ async function loadNetwork() {
   if (prev && o.scope.some((e) => e.target === prev)) sel.value = prev;
   $("#btn-discover").disabled = !o.scope.length;
   $("#btn-portscan").disabled = !o.scope.length;
+  fillTraceTargets();
+  if (!netProfiles.length) loadProfiles();
   $("#scope-empty").hidden = o.scope.length > 0;
   $("#scope-table").hidden = o.scope.length === 0;
   $("#scope-table tbody").innerHTML = o.scope.map((e) => `
@@ -809,7 +814,11 @@ $("#btn-discover").addEventListener("click", async () => {
     netHosts = r.hosts;
     netSelected = null;
     renderHosts();
-    showMsg($("#net-msg"), `${r.hosts.length} appareil(s) trouvé(s) en ${r.seconds.toFixed(1)} s` + (r.cancelled ? " (arrêté)" : "") + ".", false);
+    const nd = (r.new_devices || []).length;
+    showMsg($("#net-msg"), `${r.hosts.length} appareil(s) trouvé(s) en ${r.seconds.toFixed(1)} s` + (r.cancelled ? " (arrêté)" : "") + "." +
+      (nd ? ` ${plural(nd, "nouvel appareil jamais vu", "nouveaux appareils jamais vus")} : ${r.new_devices.join(", ")} (onglet « Appareils connus »).` : "") +
+      (r.diff && !nd && (r.diff.gone_hosts || []).length ? ` ${plural(r.diff.gone_hosts.length, "appareil absent", "appareils absents")} depuis la dernière découverte.` : ""), false);
+    if (nd) refreshDeviceBadge();
   } catch (e) {
     showMsg($("#net-msg"), errText(e), true);
   } finally {
@@ -821,9 +830,13 @@ async function portScan(target) {
   if (netBusy || !target) return;
   const ports = $("#net-ports").value.trim() || "top";
   showMsg($("#net-msg"), "", false);
-  netRunning(true, "Scan des ports de " + target + "…");
+  netRunning(true, "Scan des ports de " + target + (netProfile !== "perso" ? " · profil " + netProfile : "") + "…");
   try {
-    const r = await invoke("net_scan", { target, ports, udp: $("#net-udp").checked ? "top" : "", versions: $("#net-versions").checked }, 0);
+    const custom = netProfile === "perso";
+    const r = await invoke("net_scan", {
+      target, ports, udp: $("#net-udp").checked ? "top" : "", versions: $("#net-versions").checked,
+      checks: $("#net-checks").checked, profile: custom ? null : netProfile,
+    }, 0);
     renderPorts(r, target);
   } catch (e) {
     showMsg($("#net-msg"), errText(e), true);
@@ -913,13 +926,14 @@ function drawTopology() {
 function renderPorts(r, target) {
   const box = $("#net-ports-result");
   const n = r.hosts.reduce((a, h) => a + h.open.length + h.udp.filter((u) => u.state === "open").length, 0);
-  const weak = r.hosts.reduce((a, h) => a + h.open.filter((o) => o.weakness).length + h.udp.filter((u) => u.weakness).length, 0);
+  const nf = r.hosts.reduce((a, h) => a + (h.findings || []).filter((f) => f.severity !== "info").length, 0);
+  const weak = nf || r.hosts.reduce((a, h) => a + h.open.filter((o) => o.weakness).length + h.udp.filter((u) => u.weakness).length, 0);
   const head = `<div class="result-banner ${weak ? "bad" : n ? "" : "ok"}"><strong>${n} port${n > 1 ? "s" : ""} ouvert${n > 1 ? "s" : ""} sur ${esc(target)}` +
-    (weak ? ` · ${weak} faiblesse${weak > 1 ? "s" : ""} constatée${weak > 1 ? "s" : ""}` : "") + `</strong>` +
+    (weak ? ` · ${weak} problème${weak > 1 ? "s" : ""} de sécurité` : "") + `</strong>` +
     `<span>${r.probes.toLocaleString("fr-FR")} ports testés en ${r.seconds.toFixed(1)} s${r.cancelled ? " · scan arrêté" : ""}</span></div>`;
   const tlsText = (t) => t ? `${esc(t.version)}${t.subject ? " · certificat " + esc(t.subject) : ""}${t.issuer && !t.self_signed ? " (émis par " + esc(t.issuer) + ")" : ""}${t.self_signed ? " · auto-signé" : ""}${t.not_after ? " · expire le " + esc(t.not_after) : ""}` : "";
   const notes = (o) => [o.weakness ? `<span class="tag">${esc(o.weakness)}</span>` : "", o.risk ? `<span class="tag warn">${esc(o.risk)}</span>` : ""].join(" ");
-  box.innerHTML = head + r.hosts.map((h) => `
+  box.innerHTML = head + secSummary(r) + r.hosts.map((h) => `
     <div class="card port-card">
       <h3><span class="mono">${esc(h.ip)}</span>
         ${h.os ? `<span class="tag info" title="${esc(h.os.reasons.join("\n"))}">${esc(h.os.family)} · confiance ${esc(h.os.confidence)}</span>` : ""}
@@ -942,6 +956,7 @@ function renderPorts(r, target) {
             <td>${u.weakness ? `<span class="tag">${esc(u.weakness)}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
+      ${findingsTable(h.findings || [])}
     </div>`).join("") + vulnBlock(r);
   const vb = $("#btn-vulns");
   if (vb) {
@@ -1003,6 +1018,352 @@ async function checkVulns(items) {
   } finally {
     btn.disabled = false;
   }
+}
+
+/* ------------------------------------------------------------------
+ * 0.13 : profils de scan, constats de sécurité, historique,
+ * appareils connus, traceroute, rapport.
+ * ---------------------------------------------------------------- */
+const SEV_ORDER = ["critique", "élevée", "moyenne", "faible", "info"];
+const SEV_COLOR = { critique: "#dc2626", "élevée": "#f97316", moyenne: "#eab308", faible: "var(--accent-2)", info: "var(--muted)" };
+const SEV_WEIGHT = { critique: 30, "élevée": 15, moyenne: 6, faible: 2, info: 0 };
+// Note de 0 à 100 et lettre, identiques au rapport.
+function secScore(findings) {
+  const c = {};
+  findings.forEach((f) => { c[f.severity] = (c[f.severity] || 0) + 1; });
+  const score = Math.max(0, 100 - SEV_ORDER.reduce((a, s) => a + (c[s] || 0) * SEV_WEIGHT[s], 0));
+  const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 55 ? "C" : score >= 35 ? "D" : "E";
+  return { score, grade, counts: c };
+}
+const GRADE_COLOR = { A: "var(--ok)", B: "#84cc16", C: "#eab308", D: "#f97316", E: "#dc2626" };
+const GRADE_TEXT = { A: "Très bon", B: "Correct", C: "À améliorer", D: "Faible", E: "Critique" };
+const sevTag = (s) => `<span class="sev-tag" style="background:${SEV_COLOR[s] || "var(--muted)"}${s === "info" ? ";color:var(--bg)" : ""}">${esc(s)}</span>`;
+
+function gradeRing(score, grade, label) {
+  const R = 62, C = 2 * Math.PI * R;
+  return `<div class="grade" style="--gc:${GRADE_COLOR[grade]}">
+    <svg viewBox="0 0 150 150"><circle class="trk" cx="75" cy="75" r="${R}"/><circle class="val" cx="75" cy="75" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C}" data-off="${C * (1 - score / 100)}"/></svg>
+    <div class="gl"><div><b>${grade}</b><span>${score}/100<br>${esc(label || GRADE_TEXT[grade])}</span></div></div></div>`;
+}
+function animateRings(root) {
+  requestAnimationFrame(() => requestAnimationFrame(() => root.querySelectorAll(".grade .val").forEach((c) => { c.style.strokeDashoffset = c.dataset.off; })));
+}
+function sevStack(counts) {
+  const total = SEV_ORDER.reduce((a, s) => a + (counts[s] || 0), 0);
+  const bar = total
+    ? SEV_ORDER.filter((s) => counts[s]).map((s) => `<i style="width:${(100 * counts[s]) / total}%;background:${SEV_COLOR[s]}" title="${counts[s]} ${s}"></i>`).join("")
+    : `<i style="width:100%;background:var(--ok);opacity:.6"></i>`;
+  const chips = SEV_ORDER.map((s) => `<span class="sev-chip"><i style="background:${SEV_COLOR[s]}"></i>${s}<b>${counts[s] || 0}</b></span>`).join("");
+  return `<div class="sev-stack">${bar}</div><div class="sev-chips">${chips}</div>`;
+}
+function diffItems(d) {
+  if (!d) return [];
+  const it = [];
+  (d.new_hosts || []).forEach((h) => it.push(["add", "+", `nouvel appareil <span class="mono">${esc(h)}</span>`]));
+  (d.gone_hosts || []).forEach((h) => it.push(["del", "−", `appareil absent <span class="mono">${esc(h)}</span>`]));
+  (d.opened || []).forEach((c) => it.push(["add", "+", `port ouvert <span class="mono">${esc(c.ip)}:${c.port}/${esc(c.proto)}</span> ${esc(c.service || "")}`]));
+  (d.closed || []).forEach((c) => it.push(["del", "−", `port fermé <span class="mono">${esc(c.ip)}:${c.port}/${esc(c.proto)}</span> ${esc(c.service || "")}`]));
+  (d.changed || []).forEach((c) => it.push(["chg", "~", `<span class="mono">${esc(c.ip)}:${c.port}</span> ${esc(c.before || "?")} → ${esc(c.after || "?")}`]));
+  return it;
+}
+function diffBlock(d, title) {
+  if (!d) return `<div class="diff-mini"><h4>${title || "Évolution"}</h4><p class="muted small-text">Premier scan de cette cible : les prochains seront comparés à celui-ci.</p></div>`;
+  const it = diffItems(d);
+  return `<div class="diff-mini"><h4>${title || "Depuis le scan du " + fmtDate(d.since)}</h4>` +
+    (it.length ? `<ul class="diff-list">${it.map(([c, s, t]) => `<li class="${c}"><span class="d">${s}</span><span>${t}</span></li>`).join("")}</ul>`
+      : `<p class="muted small-text">✓ Aucun changement : mêmes appareils, mêmes ports, mêmes versions.</p>`) + `</div>`;
+}
+function secSummary(r) {
+  const all = r.hosts.flatMap((h) => h.findings || []);
+  const { score, grade, counts } = secScore(all);
+  const worst = SEV_ORDER.find((s) => counts[s] && s !== "info");
+  return `<div class="card sec-card"><div class="sec-sum">
+    ${gradeRing(score, grade)}
+    <div><h2>Bilan de sécurité${r.profile ? ` <span class="tag info">profil ${esc(r.profile)}</span>` : ""}</h2>
+      <p class="muted small-text">${all.length ? `${plural(all.length, "constat", "constats")} sur ${plural(r.hosts.length, "appareil", "appareils")}${worst ? ` · le plus grave : ${esc(worst)}` : ""}. Chaque constat indique comment corriger.` : "Aucun problème relevé par les vérifications de sécurité."}</p>
+      ${sevStack(counts)}</div>
+    ${diffBlock(r.diff)}
+  </div></div>`;
+}
+function findingsTable(list) {
+  if (!list.length) return "";
+  const sorted = [...list].sort((a, b) => SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity));
+  return `<h4 class="find-h">Vérifications de sécurité</h4><div class="table-wrap"><table class="table find-table">
+    <thead><tr><th>Gravité</th><th>Port</th><th>Constat</th><th>Comment corriger</th></tr></thead>
+    <tbody>${sorted.map((f) => `<tr><td>${sevTag(f.severity)}</td><td class="mono">${f.port ? f.port + "/" + esc(f.proto) : "–"}</td>
+      <td><strong>${esc(f.title)}</strong>${f.detail ? `<br><span class="muted small-text">${esc(f.detail)}</span>` : ""}</td><td class="fix">${esc(f.fix)}</td></tr>`).join("")}</tbody>
+  </table></div>`;
+}
+// Le bilan s'anime quand il apparaît.
+new MutationObserver(() => animateRings($("#net-ports-result"))).observe($("#net-ports-result"), { childList: true });
+
+/* Profils de scan */
+let netProfiles = [];
+let netProfile = localStorage.getItem("cubic-net-profile") || "standard";
+const PROF_META = {
+  rapide: { speed: 95, depth: 25, tip: "≈ 1 000 ports, sans versions" },
+  standard: { speed: 70, depth: 65, tip: "≈ 1 000 ports + versions + vérifications" },
+  complet: { speed: 15, depth: 100, tip: "65 535 ports TCP + UDP" },
+  discret: { speed: 8, depth: 65, tip: "4 connexions à la fois, pauses" },
+  perso: { speed: 50, depth: 50, tip: "vos ports et options" },
+};
+async function loadProfiles() {
+  try { netProfiles = await invoke("net_profiles", undefined, 5000); } catch { netProfiles = []; }
+  renderProfiles();
+}
+function renderProfiles() {
+  const list = [...netProfiles, { name: "perso", what: "Vous choisissez les ports (ex. 22,80,443 ou 1-1024), l'UDP et les options." }];
+  if (!list.some((p) => p.name === netProfile)) netProfile = "standard";
+  $("#net-profiles").innerHTML = list.map((p) => {
+    const m = PROF_META[p.name] || PROF_META.perso;
+    return `<button class="prof${p.name === netProfile ? " on" : ""}" role="radio" aria-checked="${p.name === netProfile}" data-prof="${esc(p.name)}" title="${esc(m.tip)}">
+      <b>${p.name === "perso" ? "Personnalisé" : esc(p.name[0].toUpperCase() + p.name.slice(1))}</b>
+      <span class="pd">${esc(p.what)}</span>
+      <span class="pm"><span>Rapidité</span><i class="${m.speed < 30 ? "slow" : ""}" style="--w:${m.speed}%"></i><span>Profondeur</span><i style="--w:${m.depth}%"></i></span>
+    </button>`;
+  }).join("");
+  $("#net-custom").hidden = netProfile !== "perso";
+}
+$("#net-profiles").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-prof]");
+  if (!b) return;
+  netProfile = b.dataset.prof;
+  localStorage.setItem("cubic-net-profile", netProfile);
+  renderProfiles();
+});
+
+/* Rapport */
+async function makeReport(file, btn, msgEl) {
+  btn.disabled = true;
+  const old = btn.innerHTML;
+  btn.innerHTML = '<span class="spinner sm"></span> Rapport…';
+  try {
+    const path = await invoke("net_report", { file: file || null, vulns: true }, 0);
+    showMsg(msgEl, "Rapport ouvert dans votre navigateur : " + path + " (Ctrl+P pour l'enregistrer en PDF).", false);
+  } catch (e) {
+    showMsg(msgEl, errText(e), true);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = old;
+  }
+}
+$("#btn-report").addEventListener("click", () => makeReport(null, $("#btn-report"), $("#net-msg")));
+
+/* Appareils connus */
+let invData = null;
+async function refreshDeviceBadge(data) {
+  try {
+    const d = data || await invoke("net_devices", undefined, 15000);
+    invData = d;
+    const untrusted = d.devices.filter((x) => !x.trusted).length;
+    $("#nav-net").hidden = !untrusted;
+    $("#nav-net").textContent = untrusted;
+    $("#tab-inv-badge").hidden = !untrusted;
+    $("#tab-inv-badge").textContent = untrusted;
+    d.new.forEach((x) => feedPush("threat", `Nouvel appareil sur votre réseau : <b>${esc(x.ip)}</b>${x.name ? " (" + esc(x.name) + ")" : ""}`));
+    if (d.new.length) renderFeed();
+    return d;
+  } catch { return null; }
+}
+async function loadInventory() {
+  const d = await refreshDeviceBadge();
+  if (d) renderInventory(d);
+}
+function renderInventory(d) {
+  const now = Date.now() / 1000;
+  const devs = [...d.devices].sort((a, b) => (a.trusted - b.trusted) || (b.last_seen - a.last_seen));
+  const untrusted = devs.filter((x) => !x.trusted);
+  const present = devs.filter((x) => now - x.last_seen < 600);
+  countUp($("#iv-known"), devs.length);
+  countUp($("#iv-new"), untrusted.length);
+  countUp($("#iv-now"), present.length);
+  $("#iv-known-s").textContent = devs.length ? `${devs.length - untrusted.length} fiable(s)` : "aucun pour l'instant";
+  $("#iv-new-s").textContent = untrusted.length ? `dernier : ${untrusted[0].ip}` : "aucun appareil inconnu";
+  $("#iv-known-m").style.width = devs.length ? (100 * (devs.length - untrusted.length)) / devs.length + "%" : "0";
+  $("#iv-new-m span").style.width = Math.min(100, untrusted.length * 34) + "%";
+  $("#iv-now-m").style.width = devs.length ? (100 * present.length) / devs.length + "%" : "0";
+  setVerdict("#iv-known-v", devs.length ? "ok" : "idle", devs.length ? "Référence prise" : "À établir");
+  setVerdict("#iv-new-v", untrusted.length ? "bad" : "ok", untrusted.length ? "À vérifier" : "Rien à signaler");
+  setVerdict("#iv-now-v", present.length ? "ok" : "idle", present.length ? "En ligne" : "–");
+  $("#inv-since").textContent = d.since ? "· référence du " + fmtDate(d.since) : "";
+  const al = $("#inv-alert");
+  al.hidden = !untrusted.length;
+  if (untrusted.length) {
+    al.innerHTML = `<span class="sev-dot" style="color:var(--bad);background:var(--bad)"></span><span><strong>${plural(untrusted.length, "appareil inconnu s'est connecté", "appareils inconnus se sont connectés")} à votre réseau.</strong> Si vous le reconnaissez, marquez-le « fiable » ; sinon changez le mot de passe Wi-Fi et vérifiez votre box.</span>
+      <button class="btn small" id="btn-trust-all">Tout marquer fiable</button>`;
+    $("#btn-trust-all").addEventListener("click", async () => {
+      for (const x of untrusted) await invoke("net_device_set", { key: x.key, label: null, trusted: true }).catch(() => {});
+      loadInventory();
+    });
+  }
+  $("#inv-table").hidden = !devs.length;
+  $("#inv-empty").hidden = devs.length > 0;
+  const span = Math.max(1, now - (d.since || now));
+  $("#inv-table tbody").innerHTML = devs.map((x) => {
+    const rec = Math.max(4, 100 - (100 * (now - x.last_seen)) / span);
+    return `<tr class="${x.trusted ? "" : "new"}" data-key="${esc(x.key)}">
+      <td><span class="dev-state ${x.trusted ? "" : "new"}"><i></i>${x.trusted ? "Fiable" : "Nouveau"}</span></td>
+      <td><span class="inv-name"><strong>${esc(x.label || x.name || "Sans nom")}</strong>${x.label && x.name ? ` <span class="muted small-text">${esc(x.name)}</span>` : ""}
+        <button class="link small-text" data-rename="${esc(x.key)}">renommer</button></span></td>
+      <td class="mono">${esc(x.ip)}</td>
+      <td class="mono">${esc(x.mac || "–")}</td>
+      <td class="date">${fmtDate(x.first_seen)}</td>
+      <td><span class="presence"><i style="--w:${rec}%"></i>${now - x.last_seen < 600 ? "maintenant" : ago(x.last_seen)}</span></td>
+      <td class="actions"><button class="btn small${x.trusted ? " ghost" : ""}" data-trust="${x.trusted ? 0 : 1}">${x.trusted ? "Retirer la confiance" : "Marquer fiable"}</button></td>
+    </tr>`;
+  }).join("");
+}
+$("#inv-table").addEventListener("click", async (ev) => {
+  const tr = ev.target.closest("tr[data-key]");
+  if (!tr) return;
+  const key = tr.dataset.key;
+  const t = ev.target.closest("[data-trust]");
+  if (t) {
+    await invoke("net_device_set", { key, label: null, trusted: t.dataset.trust === "1" }).catch(() => {});
+    loadInventory();
+    return;
+  }
+  const r = ev.target.closest("[data-rename]");
+  if (r) {
+    const cell = r.closest(".inv-name");
+    const cur = (invData && invData.devices.find((x) => x.key === key)) || {};
+    cell.innerHTML = `<input value="${esc(cur.label || cur.name || "")}" maxlength="60" placeholder="ex. Téléphone de Paul"><button class="btn small" data-save="1">OK</button>`;
+    const inp = cell.querySelector("input");
+    inp.focus();
+    const save = async () => {
+      await invoke("net_device_set", { key, label: inp.value, trusted: !!cur.trusted }).catch(() => {});
+      loadInventory();
+    };
+    cell.querySelector("[data-save]").addEventListener("click", save);
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+  }
+});
+// Surveillance passive des nouveaux appareils : toutes les 30 s, même hors de la vue Réseau.
+setInterval(async () => {
+  if (document.hidden) return;
+  const d = await refreshDeviceBadge();
+  if (d && $("#view-network").classList.contains("active") && $("#pane-inventory").classList.contains("active")) renderInventory(d);
+}, 30000);
+setTimeout(() => refreshDeviceBadge(), 4000);
+
+/* Historique */
+let histList = [];
+async function loadHistory() {
+  try { histList = await invoke("net_history", { limit: 120 }, 15000); } catch (e) { histList = []; }
+  $("#hist-count").textContent = histList.length ? `(${histList.length})` : "";
+  $("#hist-table").hidden = !histList.length;
+  $("#hist-empty").hidden = histList.length > 0;
+  const maxP = Math.max(1, ...histList.map((e) => e.ports));
+  const maxF = Math.max(1, ...histList.map((e) => e.findings));
+  $("#hist-table tbody").innerHTML = histList.map((e, i) => `<tr>
+    <td class="date">${fmtDate(e.time)}</td>
+    <td>${e.kind === "ports" ? '<span class="tag info">scan de ports</span>' : '<span class="tag ok">découverte</span>'}</td>
+    <td class="mono">${esc(e.target)}</td>
+    <td>${esc(e.profile || "–")}</td>
+    <td>${e.hosts}</td>
+    <td><span class="cnt-bar"><i style="--w:${(100 * e.ports) / maxP}%"></i>${e.ports}</span></td>
+    <td><span class="cnt-bar" style="--kc:var(--bad)"><i style="--w:${(100 * e.findings) / maxF}%"></i>${e.findings}</span></td>
+    <td class="actions"><button class="btn small" data-hview="${i}">Voir</button>${e.kind === "ports" ? ` <button class="btn small ghost" data-hrep="${i}">Rapport</button>` : ""}</td>
+  </tr>`).join("");
+  drawHistChart();
+}
+function drawHistChart() {
+  const svg = $("#hist-chart");
+  const pts = histList.filter((e) => e.kind === "ports").slice(0, 30).reverse();
+  if (!pts.length) { svg.innerHTML = `<text x="50%" y="85" text-anchor="middle">Aucun scan de ports pour l'instant</text>`; return; }
+  const W = Math.max(300, Math.round(svg.clientWidth || 760)), H = 160, pad = 24, n = pts.length, bw = Math.min(34, (W - pad * 2) / n - 6);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const max = Math.max(1, ...pts.map((e) => Math.max(e.ports, e.findings)));
+  let out = [0.25, 0.5, 0.75, 1].map((k) => `<line class="grid" x1="${pad}" x2="${W - 4}" y1="${H - pad - (H - pad * 2) * k}" y2="${H - pad - (H - pad * 2) * k}"/>`).join("");
+  pts.forEach((e, i) => {
+    const x = pad + i * ((W - pad * 2) / n) + 3;
+    const hp = ((H - pad * 2) * e.ports) / max, hf = ((H - pad * 2) * e.findings) / max;
+    out += `<rect class="bp" x="${x}" y="${H - pad - hp}" width="${bw / 2}" height="${hp}" rx="2"><title>${fmtDate(e.time)} · ${e.ports} port(s)</title></rect>`;
+    out += `<rect class="bf" x="${x + bw / 2 + 1}" y="${H - pad - hf}" width="${bw / 2}" height="${hf}" rx="2"><title>${fmtDate(e.time)} · ${e.findings} constat(s)</title></rect>`;
+    if (n <= 12 || i % Math.ceil(n / 12) === 0) out += `<text x="${x}" y="${H - 6}">${new Date(e.time * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}</text>`;
+  });
+  out += `<text x="2" y="${pad - 6}">${max}</text>`;
+  svg.innerHTML = out;
+}
+$("#hist-table").addEventListener("click", async (ev) => {
+  const v = ev.target.closest("[data-hview]"), r = ev.target.closest("[data-hrep]");
+  if (r) { makeReport(histList[+r.dataset.hrep].file, r, $("#net-msg")); return; }
+  if (!v) return;
+  const e = histList[+v.dataset.hview];
+  const box = $("#hist-detail");
+  box.innerHTML = `<p class="muted"><span class="spinner sm"></span> Lecture…</p>`;
+  try {
+    const { snapshot: s, diff } = await invoke("net_history_get", { file: e.file }, 15000);
+    const all = s.hosts.flatMap((h) => h.findings || []);
+    const { score, grade, counts } = secScore(all);
+    box.innerHTML = `<div class="card sec-card"><div class="sec-sum">
+      ${s.kind === "ports" ? gradeRing(score, grade) : `<div class="grade" style="--gc:var(--accent)"><div class="gl"><div><b>${s.hosts.length}</b><span>appareil(s)</span></div></div></div>`}
+      <div><h2>${s.kind === "ports" ? "Scan de ports" : "Découverte"} · <span class="mono">${esc(s.target)}</span></h2>
+        <p class="muted small-text">${fmtDate(s.time)}${s.profile ? " · profil " + esc(s.profile) : ""} · ${plural(s.hosts.length, "appareil", "appareils")}</p>
+        ${s.kind === "ports" ? sevStack(counts) : ""}</div>
+      ${diffBlock(diff, diff ? "Changements depuis le " + fmtDate(diff.since) : "Évolution")}
+    </div></div>` + s.hosts.filter((h) => h.ports.length || (h.findings || []).length).map((h) => `<div class="card port-card">
+      <h3><span class="mono">${esc(h.ip)}</span> ${esc(h.name || "")} ${h.os ? `<span class="tag info">${esc(h.os)}</span>` : ""}</h3>
+      <p class="small-text">${h.ports.map((p) => `<span class="tag info mono">${p.port}/${esc(p.proto)} ${esc([p.service, p.product, p.version].filter(Boolean).join(" "))}</span>`).join(" ") || "–"}</p>
+      ${findingsTable(h.findings || [])}</div>`).join("");
+    animateRings(box);
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    box.innerHTML = `<p class="bad">${esc(errText(err))}</p>`;
+  }
+});
+
+/* Traceroute */
+function fillTraceTargets() {
+  const opts = new Set();
+  (netOverview ? netOverview.scope : []).forEach((e) => { if (!e.target.includes("/") || e.target.endsWith("/32")) opts.add(e.target.replace(/\/32$/, "")); });
+  netHosts.forEach((h) => { if (!h.is_self) opts.add(h.ip); });
+  if (netOverview) netOverview.interfaces.forEach((i) => i.gateways.forEach((g) => { if (g.includes(".")) opts.add(g); }));
+  $("#tr-list").innerHTML = [...opts].map((o) => `<option value="${esc(o)}">`).join("");
+  if (!$("#tr-target").value && opts.size) $("#tr-target").value = [...opts][0];
+}
+$("#btn-trace").addEventListener("click", async () => {
+  const target = $("#tr-target").value.trim();
+  if (!target) return;
+  showMsg($("#tr-msg"), "", false);
+  $("#tr-run").hidden = false;
+  $("#btn-trace").disabled = true;
+  try {
+    const t = await invoke("net_traceroute", { target, maxHops: +$("#tr-hops").value }, 0);
+    const pub = t.hops.map((h) => h.ip).filter((ip) => ip && !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(ip));
+    const geo = new Map();
+    if (pub.length) { try { (await invoke("osint_lookup", { ips: pub }, 30000)).forEach((i) => geo.set(i.ip, i)); } catch {} }
+    renderTrace(t, geo);
+  } catch (e) {
+    showMsg($("#tr-msg"), errText(e), true);
+  } finally {
+    $("#tr-run").hidden = true;
+    $("#btn-trace").disabled = false;
+  }
+});
+function renderTrace(t, geo) {
+  const avg = (h) => { const v = h.rtt_ms.filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const maxR = Math.max(1, ...t.hops.map((h) => avg(h) || 0));
+  const countries = new Set(t.hops.map((h) => h.ip && geo.get(h.ip)?.country).filter(Boolean));
+  const last = [...t.hops].reverse().find((h) => avg(h) != null);
+  const silent = t.hops.filter((h) => !h.ip).length;
+  const kpi = (tone, k, v, sub, verdict, vv) => `<div class="kpi" data-tone="${tone}" data-v="${vv}"><div class="kpi-top"><span class="k">${k}</span><span class="verdict" data-v="${vv}">${verdict}</span></div><span class="v">${v}</span><span class="sub">${sub}</span></div>`;
+  $("#tr-result").innerHTML = `<div class="kpis trace-kpis">
+      ${kpi("accent", "Destination", `<span class="mono" style="font-size:22px">${esc(t.target)}</span>`, t.reached ? "atteinte" : "non atteinte", t.reached ? "✓ Atteinte" : "! Non atteinte", t.reached ? "ok" : "warn")}
+      ${kpi("accent2", "Sauts", t.hops.length, `${silent} routeur(s) muet(s)`, `${t.seconds.toFixed(1)} s`, "idle")}
+      ${kpi("warn", "Latence finale", last ? Math.round(avg(last)) + " ms" : "–", "moyenne des essais", last && avg(last) > 150 ? "Lente" : "Bonne", last && avg(last) > 150 ? "warn" : "ok")}
+      ${kpi("accent", "Pays traversés", countries.size, [...countries].map((c) => flag(c) + " " + esc(cname(c))).join(", ") || "réseau local seulement", countries.size > 1 ? "International" : "Local", "idle")}
+    </div>
+    <div class="card"><h2>Chemin jusqu'à ${esc(t.target)}</h2><ol class="hops">${t.hops.map((h, i) => {
+      const a = avg(h), g = h.ip && geo.get(h.ip);
+      const col = a == null ? "var(--muted)" : a > 150 ? "var(--bad)" : a > 60 ? "var(--warn)" : "var(--ok)";
+      return `<li class="hop${h.ip ? "" : " silent"}${h.reached ? " dest" : ""}" style="animation-delay:${i * 0.04}s">
+        <span class="n">${h.ttl}</span>
+        <span class="who"><b>${h.ip ? esc(h.ip) : "*"}</b><span>${h.ip ? esc(h.name || (h.reached ? "destination" : "routeur")) : "ne répond pas (filtré)"}</span></span>
+        <span class="geo">${g && g.country ? flag(g.country) + " " + esc(cname(g.country)) + (g.org ? ` <span class="muted small-text">· ${esc(g.org)}</span>` : "") : h.ip ? '<span class="muted">réseau privé</span>' : ""}</span>
+        <span class="rtt" style="--rc:${col}"><i style="--w:${a == null ? 0 : Math.max(3, (100 * a) / maxR)}%"></i>${h.rtt_ms.map((x) => (x == null ? "*" : x)).join(" / ")} ms</span>
+      </li>`;
+    }).join("")}</ol></div>`;
 }
 
 async function loadConnections() {

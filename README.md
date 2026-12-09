@@ -87,6 +87,26 @@ cubic-defender net audit
 
 Périmètre et journal : `%LOCALAPPDATA%\CubicDefender\net-scope.json` et `net-audit.jsonl`. Une cible hors périmètre est refusée (code de sortie 3).
 
+### Profils, vérifications de sécurité, historique, appareils, traceroute, rapport (0.13)
+
+- **Profils de scan** : `rapide` (ports courants, sans identification), `standard` (ports courants, versions, vérifications), `complet` (65 535 ports TCP + UDP courants), `discret` (4 connexions à la fois, pauses entre les essais : moins visible et sans risque pour un petit équipement). Dans l'interface : cartes à choisir au-dessus des résultats, plus « Personnalisé ».
+- **Vérifications de sécurité** sur les services trouvés, à la manière des scripts sûrs de Nmap mais écrites par nous et **non intrusives** (aucune exploitation, aucun essai de mot de passe) : SMBv1, signature SMB, RDP sans NLA, Telnet, FTP anonyme, SSH (version 1, algorithmes faibles), VNC sans mot de passe, Redis / Docker / Elasticsearch ouverts, certificats expirés, bientôt expirés ou auto-signés, anciennes versions de TLS, serveur web (version affichée, liste de dossiers, page par défaut, en-têtes de sécurité, méthode TRACE, `/.git`, `/.env`, `server-status`, phpMyAdmin, Tomcat Manager), SNMP, UPnP, TFTP, amplification UDP. Chaque constat a une gravité (critique, élevée, moyenne, faible, info) et **une correction**. Note globale de A à E.
+- **Historique et comparaison** : chaque découverte et chaque scan est gardé (300 au plus, `%LOCALAPPDATA%\CubicDefender\net-history`). Le résultat indique ce qui a changé depuis le scan précédent de la même cible : appareils apparus ou disparus, ports ouverts ou fermés, versions modifiées.
+- **Appareils connus et alerte « nouvel appareil »** : la première découverte sert de référence ; ensuite, un appareil jamais vu (par son adresse MAC) déclenche une alerte. L'interface surveille la table ARP de Windows toutes les 30 s, **sans envoyer de paquet**. Chaque appareil peut être nommé et marqué « fiable » (`devices.json`).
+- **Traceroute** (IPv4) vers une adresse du périmètre : routeurs traversés, temps de réponse, pays et opérateur des routeurs publics (base locale).
+- **Rapport d'audit** HTML autonome et imprimable en PDF (Ctrl+P) : note, constats et corrections, CVE des logiciels identifiés, évolution, détail par machine.
+
+```
+cubic-defender net profiles
+cubic-defender net scan 192.168.1.0/24 --profile standard
+cubic-defender net scan 192.168.1.10 --profile complet --vulns
+cubic-defender net history
+cubic-defender net report --vulns                    # rapport du dernier scan
+cubic-defender net traceroute 192.168.1.1
+cubic-defender net devices                           # appareils connus, nouveaux signalés
+cubic-defender net devices --trust 62:4f:a1:0c:3b:9e --label "Téléphone de Paul"
+```
+
 ## Carte des menaces (OSINT)
 
 La vue **Carte** montre sur une carte du monde où se trouvent les machines avec lesquelles cet ordinateur communique (connexions actives et, au choix, la dernière capture de paquets), avec des liaisons depuis votre pays. Chaque adresse est comparée à des listes publiques d'adresses malveillantes : une correspondance déclenche une alerte qui nomme le programme responsable. L'onglet Réseau › Connexions affiche aussi le pays et l'opérateur de chaque adresse.
@@ -205,7 +225,7 @@ cubic-defender scan -v C:\dossier-de-test
 | `crates/cubic-cli` | Exécutable `cubic-defender.exe` (scanner à la demande) |
 | `crates/cubic-monitor` | Surveillance des dossiers en temps réel + configuration |
 | `crates/cubic-service` | Exécutable `cubic-defender-service.exe` (service Windows) |
-| `crates/cubic-net` | Analyse réseau : périmètre, audit, découverte, scan de ports, connexions |
+| `crates/cubic-net` | Analyse réseau : périmètre, audit, découverte, scan de ports, vérifications de sécurité, historique, appareils connus, traceroute, rapport, capture |
 | `crates/cubic-osint` | OSINT : pays et opérateur des IP, listes de blocage, carte des menaces |
 | `crates/cubic-privacy` | Confidentialité : trafic par programme, démarrage, caméra et micro, signatures, pare-feu |
 | `crates/cubic-ui` | Exécutable `cubic-defender-ui.exe` (interface Tauri, pages dans `ui/`) |

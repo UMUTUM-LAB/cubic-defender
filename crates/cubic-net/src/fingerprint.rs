@@ -40,7 +40,7 @@ type Probe = fn(IpAddr, u16, Duration, &mut ServiceInfo) -> bool;
 
 const IO_TIMEOUT: Duration = Duration::from_millis(2000);
 
-fn connect(ip: IpAddr, port: u16, timeout: Duration) -> Option<TcpStream> {
+pub(crate) fn connect(ip: IpAddr, port: u16, timeout: Duration) -> Option<TcpStream> {
     let s = TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout).ok()?;
     let _ = s.set_read_timeout(Some(IO_TIMEOUT));
     let _ = s.set_write_timeout(Some(IO_TIMEOUT));
@@ -48,7 +48,7 @@ fn connect(ip: IpAddr, port: u16, timeout: Duration) -> Option<TcpStream> {
 }
 
 /// Lit jusqu'à `max` octets ou jusqu'à la fin du délai.
-fn read_some(s: &mut TcpStream, max: usize, total: Duration) -> Vec<u8> {
+pub(crate) fn read_some(s: &mut TcpStream, max: usize, total: Duration) -> Vec<u8> {
     let start = Instant::now();
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];
@@ -259,7 +259,7 @@ pub fn from_banner(b: &[u8], info: &mut ServiceInfo) -> bool {
     false
 }
 
-fn header<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn header<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     text.lines().take_while(|l| !l.trim().is_empty()).find_map(|l| {
         let (k, v) = l.split_once(':')?;
         k.trim().eq_ignore_ascii_case(name).then(|| v.trim())
