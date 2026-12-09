@@ -311,12 +311,41 @@ mod etw {
 
     /// Microsoft-Windows-Kernel-Network.
     const KERNEL_NETWORK: &str = "7DD42A49-5329-4832-8DFD-43D979153A88";
+    /// Microsoft-Windows-Kernel-Process : démarrages de processus (nom de
+    /// l'exécutable connu même si le programme se termine aussitôt).
+    const KERNEL_PROCESS: &str = "22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716";
     const SESSION: &str = "CubicDefender-KernelNetwork";
     /// Mots-clés IPv4 (0x10) et IPv6 (0x20).
     const KEYWORDS: u64 = 0x30;
 
+    type Raw = HashMap<(u32, IpAddr), (u64, u64)>;
+
     pub struct UsageTrace {
         _trace: UserTrace,
+        raw: Arc<Mutex<Raw>>,
+        names: Arc<Mutex<Names>>,
+    }
+
+    impl UsageTrace {
+        /// Échanges depuis le dernier appel, regroupés par exécutable. Le nom
+        /// est résolu ici : l'événement de démarrage du processus (même
+        /// bref) est alors presque toujours arrivé.
+        pub fn drain(&self) -> Pending {
+            let raw = std::mem::take(&mut *self.raw.lock().unwrap());
+            let mut n = self.names.lock().unwrap();
+            let now = Instant::now();
+            if now.duration_since(n.last_gc).as_secs() > 120 {
+                n.map.retain(|_, (_, t)| now.duration_since(*t).as_secs() < 300);
+                n.last_gc = now;
+            }
+            let mut out = Pending::default();
+            for ((pid, ip), (sent, recv)) in raw {
+                let e = n.map.entry(pid).or_insert_with(|| (image_opt(pid).unwrap_or_else(|| format!("Processus {pid}")), now));
+                e.1 = now;
+                out.add(&e.0, ip, sent, recv);
+            }
+            out
+        }
     }
 
     pub fn stop_session() {
@@ -330,11 +359,11 @@ mod etw {
         last_gc: Instant,
     }
 
-    fn image(pid: u32) -> String {
+    fn image_opt(pid: u32) -> Option<String> {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
         if pid == 4 {
-            return "System".into();
+            return Some("System".into());
         }
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -344,11 +373,11 @@ mod etw {
                 let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
                 CloseHandle(h);
                 if ok != 0 {
-                    return String::from_utf16_lossy(&buf[..len as usize]);
+                    return Some(String::from_utf16_lossy(&buf[..len as usize]));
                 }
             }
         }
-        snapshot_name(pid).unwrap_or_else(|| format!("Processus {pid}"))
+        snapshot_name(pid)
     }
 
     fn snapshot_name(pid: u32) -> Option<String> {
@@ -376,6 +405,34 @@ mod etw {
         }
     }
 
+    /// Table « \Device\HarddiskVolume3 » -> « C: ».
+    fn device_map() -> Vec<(String, String)> {
+        use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+        let mut out = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let drive: Vec<u16> = format!("{}:", letter as char).encode_utf16().chain(Some(0)).collect();
+            let mut buf = vec![0u16; 1024];
+            let n = unsafe { QueryDosDeviceW(drive.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+            if n > 0 {
+                let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
+                out.push((String::from_utf16_lossy(&buf[..end]).to_lowercase(), format!("{}:", letter as char)));
+            }
+        }
+        out
+    }
+
+    fn to_dos(devices: &[(String, String)], p: &str) -> String {
+        let lower = p.to_lowercase();
+        for (dev, drive) in devices {
+            if let Some(rest) = lower.strip_prefix(dev.as_str()) {
+                if rest.starts_with('\\') {
+                    return format!("{drive}{}", &p[dev.len()..]);
+                }
+            }
+        }
+        p.to_string()
+    }
+
     fn addr(p: &Parser, name: &str) -> Option<IpAddr> {
         if let Ok(a) = p.try_parse::<IpAddr>(name) {
             return Some(a);
@@ -383,10 +440,23 @@ mod etw {
         p.try_parse::<u32>(name).ok().map(|v| IpAddr::V4(Ipv4Addr::from(v.to_ne_bytes())))
     }
 
-    pub fn start(pending: Arc<Mutex<Pending>>) -> Result<UsageTrace, String> {
+    pub fn start() -> Result<UsageTrace, String> {
         stop_session();
         let own = std::process::id();
         let names = Arc::new(Mutex::new(Names { map: HashMap::new(), last_gc: Instant::now() }));
+        let devices = device_map();
+        let pnames = names.clone();
+        let raw: Arc<Mutex<Raw>> = Arc::new(Mutex::new(HashMap::new()));
+        let (craw, cnames) = (raw.clone(), names.clone());
+        let proc_cb = move |record: &EventRecord, locator: &SchemaLocator| {
+            if record.event_id() != 1 {
+                return; // 1 = ProcessStart
+            }
+            let Ok(schema) = locator.event_schema(record) else { return };
+            let p = Parser::create(record, &schema);
+            let (Ok(pid), Ok(image)) = (p.try_parse::<u32>("ProcessID"), p.try_parse::<String>("ImageName")) else { return };
+            pnames.lock().unwrap().map.insert(pid, (to_dos(&devices, &image), Instant::now()));
+        };
         let cb = move |record: &EventRecord, locator: &SchemaLocator| {
             let id = record.event_id();
             let send = matches!(id, 10 | 26 | 42 | 58);
@@ -411,31 +481,33 @@ mod etw {
                 Some(s) if super::is_internet(s, false) && !super::is_internet(d, false) => s,
                 _ => d,
             };
-            let exe = {
-                let mut n = names.lock().unwrap();
-                let now = Instant::now();
-                if now.duration_since(n.last_gc).as_secs() > 120 {
-                    n.map.retain(|_, (_, t)| now.duration_since(*t).as_secs() < 300);
-                    n.last_gc = now;
+            {
+                // Nom pris tant que le processus existe encore (sinon : à la vidange).
+                let mut n = cnames.lock().unwrap();
+                if let std::collections::hash_map::Entry::Vacant(v) = n.map.entry(pid) {
+                    if let Some(img) = image_opt(pid) {
+                        v.insert((img, Instant::now()));
+                    }
                 }
-                let e = n.map.entry(pid).or_insert_with(|| (image(pid), now));
-                e.1 = now;
-                e.0.clone()
-            };
-            let mut pd = pending.lock().unwrap();
+            }
+            let mut r = craw.lock().unwrap();
+            let e = r.entry((pid, remote)).or_default();
             if send {
-                pd.add(&exe, remote, size, 0);
+                e.0 += size;
             } else {
-                pd.add(&exe, remote, 0, size);
+                e.1 += size;
             }
         };
         let provider = Provider::by_guid(KERNEL_NETWORK).any(KEYWORDS).level(0xff).add_callback(cb).build();
+        // Mot-clé 0x10 : WINEVENT_KEYWORD_PROCESS.
+        let procs = Provider::by_guid(KERNEL_PROCESS).any(0x10).level(0xff).add_callback(proc_cb).build();
         let trace = UserTrace::new()
             .named(String::from(SESSION))
             .enable(provider)
+            .enable(procs)
             .start_and_process()
             .map_err(|e| format!("suivi du trafic par programme indisponible : {e:?}"))?;
-        Ok(UsageTrace { _trace: trace })
+        Ok(UsageTrace { _trace: trace, raw, names })
     }
 }
 

@@ -4,10 +4,10 @@
 use crate::Sink;
 use cubic_monitor::config::{data_dir, Config};
 use cubic_monitor::{now_secs, MonitorEvent};
-use cubic_privacy::usage::{self, Alert, Pending, Tracker};
+use cubic_privacy::usage::{self, Alert, Tracker};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -34,10 +34,9 @@ pub fn start(cfg: &Config, cfg_path: Option<PathBuf>, sink: Sink) -> Option<Traf
     if !cfg.privacy.traffic {
         return None;
     }
-    let pending = Arc::new(Mutex::new(Pending::default()));
     #[cfg(windows)]
-    let trace = match usage::start(pending.clone()) {
-        Ok(t) => Some(t),
+    let trace = match usage::start() {
+        Ok(t) => t,
         Err(e) => {
             sink(MonitorEvent::ScanError { path: PathBuf::from("ETW Kernel-Network"), error: e });
             return None;
@@ -50,8 +49,6 @@ pub fn start(cfg: &Config, cfg_path: Option<PathBuf>, sink: Sink) -> Option<Traf
     let thread = std::thread::Builder::new()
         .name("traffic".into())
         .spawn(move || {
-            #[cfg(windows)]
-            let _trace = trace;
             let mut tracker = Tracker::load(&path, pcfg, now_secs());
             let _ = tracker.save(&path);
             let mut ticks = 0u64;
@@ -64,7 +61,10 @@ pub fn start(cfg: &Config, cfg_path: Option<PathBuf>, sink: Sink) -> Option<Traf
                         tracker.cfg = Config::load_or_default(p).privacy;
                     }
                 }
-                let batch = std::mem::take(&mut *pending.lock().unwrap());
+                #[cfg(windows)]
+                let batch = trace.drain();
+                #[cfg(not(windows))]
+                let batch = usage::Pending::default();
                 let now = now_secs();
                 for a in tracker.tick(now, batch) {
                     sink(match a {
