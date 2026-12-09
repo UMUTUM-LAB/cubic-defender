@@ -57,8 +57,24 @@ function show(view) {
   if (view === "network") loadNetwork();
   if (view === "map") loadMap();
   if (view === "privacy") loadPrivacy();
+  if (view === "about") loadAbout();
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+$("#side-credit").addEventListener("click", () => show("about"));
+
+/* ---------- à propos ---------- */
+async function loadAbout() {
+  try {
+    const s = await invoke("get_status");
+    $("#ab-version").textContent = s.version;
+    const m = String(s.rules_version || "").match(/^(\d{4})(\d{2})(\d{2})/);
+    $("#ab-rules").textContent = m ? `${m[3]}/${m[2]}/${m[1]} · ${s.rules.toLocaleString("fr-FR")} règles` : "–";
+  } catch {}
+}
+$("#view-about").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-link]");
+  if (b) invoke("open_about_link", { id: b.dataset.link }).catch(() => {});
+});
 
 /* ---------- accueil ---------- */
 let serviceState = "unknown";

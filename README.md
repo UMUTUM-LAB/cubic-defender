@@ -2,6 +2,8 @@
 
 Antivirus open source pour Windows, écrit en Rust. Licence Apache 2.0.
 
+Créé par **METSIEM Éric Gabriel**. © 2026 METSIEM Éric Gabriel.
+
 > **État : MVP en cours.** Scanner en ligne de commande basé sur
 > [YARA-X](https://virustotal.github.io/yara-x/) + service Windows de protection en
 > temps réel (analyse des nouveaux fichiers, sans pilote noyau pour l'instant).

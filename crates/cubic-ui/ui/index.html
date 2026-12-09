@@ -8,6 +8,7 @@
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.3-4.3"/></symbol>
     <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></symbol>
@@ -38,6 +39,7 @@
       <button class="nav" data-view="map" title="Carte des menaces"><svg><use href="#i-globe"/></svg><span class="nav-label">Carte</span><span class="badge" id="nav-map" hidden></span></button>
       <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
+      <button class="nav nav-about" data-view="about" title="À propos de CUBIC DEFENDER"><svg><use href="#i-info"/></svg><span class="nav-label">À propos</span></button>
     </nav>
     <div class="side-foot">
       <div class="themes" role="group" aria-label="Thème">
@@ -47,6 +49,7 @@
         <button class="swatch" data-theme="clair" title="Clair (blanc et vert)" aria-pressed="false"></button>
       </div>
       <div id="version">version –</div>
+      <button class="link credit" id="side-credit" title="À propos de CUBIC DEFENDER">par METSIEM Éric Gabriel</button>
     </div>
   </aside>
 
@@ -670,7 +673,73 @@
       <div class="empty" id="j-empty" hidden><svg><use href="#i-log"/></svg><p>Aucune menace détectée pour l'instant.</p></div>
       <ul class="timeline" id="j-list"></ul>
     </section>
-  </main>
+  
+    <!-- À PROPOS -->
+    <section class="view" id="view-about">
+      <div class="about-hero">
+        <div class="about-logo"><img src="logo.png" alt="Logo CUBIC DEFENDER" width="120" height="120"></div>
+        <div class="about-id">
+          <p class="about-kicker">À propos de</p>
+          <h1>CUBIC DEFENDER</h1>
+          <p class="about-tag">Antivirus, analyse réseau et protection de la vie privée pour Windows.</p>
+          <div class="about-chips">
+            <span class="chip"><b>Version</b> <span id="ab-version">–</span></span>
+            <span class="chip"><b>Signatures</b> <span id="ab-rules">–</span></span>
+            <span class="chip"><b>Licence</b> Apache 2.0</span>
+          </div>
+        </div>
+        <div class="about-author">
+          <span class="k">Créateur</span>
+          <strong>METSIEM Éric Gabriel</strong>
+          <span class="muted small-text">Conception et direction du projet</span>
+          <span class="muted small-text">© 2026 METSIEM Éric Gabriel</span>
+        </div>
+      </div>
+
+      <h3 class="sub-title">Ce que fait CUBIC DEFENDER</h3>
+      <div class="about-mods">
+        <div class="about-mod"><span class="kpi-ic"><svg><use href="#i-shield"/></svg></span><b>Antivirus</b><p>Analyse rapide, complète ou personnalisée, protection en temps réel, clés USB analysées à l'insertion, quarantaine, signatures mises à jour et signées.</p></div>
+        <div class="about-mod"><span class="kpi-ic"><svg><use href="#i-alert"/></svg></span><b>Anti-rançongiciel</b><p>Surveillance du comportement des programmes : un programme qui chiffre vos fichiers en masse est arrêté et mis en quarantaine.</p></div>
+        <div class="about-mod"><span class="kpi-ic"><svg><use href="#i-net"/></svg></span><b>Réseau</b><p>Découverte des appareils, scan de ports et de failles, vérifications de sécurité, capture du trafic, traceroute, rapport d'audit, alerte « nouvel appareil ».</p></div>
+        <div class="about-mod"><span class="kpi-ic"><svg><use href="#i-globe"/></svg></span><b>Carte des menaces</b><p>Pays et opérateur de chaque connexion, listes de serveurs malveillants, failles connues (CVE) des logiciels repérés.</p></div>
+        <div class="about-mod"><span class="kpi-ic"><svg><use href="#i-eye"/></svg></span><b>Confidentialité</b><p>Données envoyées par chaque programme, alertes de fuite, programmes au démarrage, caméra et micro, logiciels non signés, pare-feu.</p></div>
+      </div>
+
+      <div class="about-grid">
+        <div class="card">
+          <h2>Logiciel libre</h2>
+          <p class="muted">CUBIC DEFENDER est publié sous licence Apache 2.0 : vous pouvez l'utiliser, l'étudier, le modifier et le redistribuer, y compris dans un cadre commercial, en conservant les mentions de licence et d'auteur.</p>
+          <div class="about-links">
+            <button class="btn" data-link="repo">Code source sur GitHub</button>
+            <button class="btn ghost" data-link="licence">Texte de la licence</button>
+          </div>
+          <h3>Engagements</h3>
+          <ul class="about-list">
+            <li>Aucune télémétrie : rien n'est envoyé sur vos fichiers, vos programmes ou votre réseau. Le logiciel ne fait que télécharger ses mises à jour et les listes publiques de menaces.</li>
+            <li>Analyses réseau limitées au périmètre que vous déclarez, et inscrites au journal d'audit.</li>
+            <li>Recherche de CVE : seul le nom du logiciel est envoyé à la base NVD, jamais une adresse.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h2>Composants et données tiers</h2>
+          <table class="table about-credits">
+            <tbody>
+              <tr><td><button class="link" data-link="yarax">YARA-X</button></td><td>moteur d'analyse (VirusTotal)</td><td>BSD-3-Clause</td></tr>
+              <tr><td><button class="link" data-link="rl">Règles ReversingLabs</button></td><td>règles de détection</td><td>MIT</td></tr>
+              <tr><td><button class="link" data-link="tauri">Tauri</button></td><td>interface</td><td>MIT / Apache 2.0</td></tr>
+              <tr><td><button class="link" data-link="dbip">DB-IP</button></td><td>IP Geolocation by DB-IP</td><td>CC BY 4.0</td></tr>
+              <tr><td><button class="link" data-link="ne">Natural Earth</button></td><td>fond de carte</td><td>domaine public</td></tr>
+              <tr><td><button class="link" data-link="feodo">abuse.ch Feodo Tracker</button></td><td>serveurs malveillants</td><td>CC0</td></tr>
+              <tr><td><button class="link" data-link="nvd">NVD</button></td><td>failles connues (CVE)</td><td>domaine public</td></tr>
+              <tr><td><button class="link" data-link="kev">CISA KEV</button></td><td>failles exploitées</td><td>domaine public</td></tr>
+            </tbody>
+          </table>
+          <p class="muted small-text">Ce produit utilise l'API du NVD mais n'est ni approuvé ni certifié par le NVD. Le détail des licences est dans le dossier « licences » à côté du programme.</p>
+        </div>
+      </div>
+      <p class="about-foot">CUBIC DEFENDER · créé par <strong>METSIEM Éric Gabriel</strong> · © 2026 · Licence Apache 2.0</p>
+    </section>
+</main>
 
   <script src="world.js"></script>
   <script src="app.js"></script>

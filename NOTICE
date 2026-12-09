@@ -1,0 +1,13 @@
+CUBIC DEFENDER
+Copyright 2026 METSIEM Éric Gabriel
+
+Ce produit est créé par METSIEM Éric Gabriel et distribué sous licence
+Apache 2.0 (voir LICENSE). Toute redistribution doit conserver ce fichier
+NOTICE (licence Apache 2.0, section 4 d).
+
+Composants et données tiers :
+- YARA-X (VirusTotal), licence BSD-3-Clause.
+- Règles YARA de ReversingLabs, licence MIT (licences/ReversingLabs-YARA-rules-MIT.txt).
+- IP Geolocation by DB-IP (https://db-ip.com), licence CC BY 4.0.
+- Fond de carte Natural Earth (https://www.naturalearthdata.com), domaine public.
+- Ce produit utilise l'API du NVD mais n'est ni approuvé ni certifié par le NVD.

@@ -152,7 +152,7 @@ h2 { font-size: 15px; margin-bottom: 4px; }
 
 @media (max-width: 900px) {
   .sidebar { width: 64px; padding: 16px 8px; }
-  .brand div, .nav-label, .themes span, #version { display: none; }
+  .brand div, .nav-label, .themes span, #version, .credit { display: none; }
   .brand { justify-content: center; padding: 0 0 20px; }
   .nav { justify-content: center; padding: 10px; position: relative; }
   .badge { position: absolute; top: 2px; right: 2px; margin: 0; }
@@ -807,3 +807,35 @@ main > .view { max-width: 1440px; margin-left: auto; margin-right: auto; }
 .hop .rtt i { display: block; height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
 .hop .rtt i::before { content: ""; display: block; height: 100%; width: var(--w); background: var(--rc, var(--ok)); box-shadow: 0 0 8px var(--rc, var(--ok)); }
 .view.active .hop { animation: rise .4s both; }
+
+/* ---- À propos ---- */
+.nav-about { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 14px; }
+.credit { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); text-decoration: none; }
+.credit:hover { color: var(--accent-2); }
+.about-hero { position: relative; overflow: hidden; display: grid; grid-template-columns: 150px minmax(0, 1fr) 300px; gap: 28px; align-items: center; min-height: 210px; padding: 28px 32px; border-radius: var(--radius); border: 1px solid var(--line);
+  background: radial-gradient(circle at 12% 50%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 45%), radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--accent-2) 16%, transparent), transparent 50%), linear-gradient(120deg, var(--panel-2), var(--panel)); }
+@media (max-width: 1250px) { .about-hero { grid-template-columns: 130px minmax(0, 1fr); } .about-author { grid-column: 1 / -1; } }
+.about-logo { width: 150px; height: 150px; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%); animation: floaty 6s ease-in-out infinite; }
+.about-logo img { filter: drop-shadow(0 12px 28px var(--glow)); }
+@keyframes floaty { 50% { transform: translateY(-6px); } }
+.about-kicker { margin: 0; color: var(--accent-2); letter-spacing: .2em; text-transform: uppercase; font-size: 12px; }
+.about-id h1 { margin: 4px 0 6px; font-size: 38px; letter-spacing: .06em; }
+.about-tag { margin: 0 0 14px; color: var(--muted); }
+.about-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; gap: 6px; align-items: center; padding: 5px 12px; border-radius: 999px; background: color-mix(in srgb, var(--panel-2) 80%, transparent); border: 1px solid var(--line); font-size: 12px; }
+.chip b { color: var(--muted); font-weight: 600; }
+.about-author { display: flex; flex-direction: column; gap: 4px; padding: 18px 20px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--panel) 75%, transparent); box-shadow: 0 0 30px -14px var(--glow); }
+.about-author .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
+.about-author strong { font-size: 20px; }
+.about-mods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+@media (max-width: 1250px) { .about-mods { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.about-mod { --kc: var(--accent); height: 206px; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); overflow: hidden; }
+.about-mod:nth-child(2) { --kc: var(--bad); } .about-mod:nth-child(3) { --kc: var(--accent-2); } .about-mod:nth-child(4) { --kc: var(--warn); } .about-mod:nth-child(5) { --kc: var(--ok); }
+.about-mod p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.about-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1100px) { .about-grid { grid-template-columns: minmax(0, 1fr); } }
+.about-links { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 16px; }
+.about-list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.about-credits td { font-size: 13px; padding: 8px 10px; }
+.about-credits td:last-child { color: var(--muted); white-space: nowrap; text-align: right; }
+.about-foot { text-align: center; color: var(--muted); font-size: 12px; margin: 22px 0 8px; }

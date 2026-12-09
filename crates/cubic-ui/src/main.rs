@@ -653,6 +653,25 @@ async fn open_cve_page(url: String) -> Result<(), String> {
     std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Ouvre une page de l'écran « À propos » (liste fermée d'adresses).
+#[tauri::command]
+async fn open_about_link(id: String) -> Result<(), String> {
+    let url = match id.as_str() {
+        "repo" => "https://github.com/UMUTUM-LAB/cubic-defender",
+        "licence" => "https://www.apache.org/licenses/LICENSE-2.0",
+        "yarax" => "https://virustotal.github.io/yara-x/",
+        "rl" => "https://github.com/reversinglabs/reversinglabs-yara-rules",
+        "dbip" => "https://db-ip.com",
+        "ne" => "https://www.naturalearthdata.com",
+        "nvd" => "https://nvd.nist.gov",
+        "kev" => "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+        "feodo" => "https://feodotracker.abuse.ch",
+        "tauri" => "https://tauri.app",
+        _ => return Err("adresse refusée".into()),
+    };
+    std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Ouvre le dossier des listes personnelles dans l'Explorateur.
 #[tauri::command]
 async fn osint_open_custom(state: State<'_, AppState>) -> Result<(), String> {
@@ -952,6 +971,7 @@ fn main() {
             osint_lookup,
             osint_vulns,
             open_cve_page,
+            open_about_link,
             osint_open_custom,
             privacy_usage,
             privacy_save_settings,

@@ -203,7 +203,7 @@ pub fn html(snap: &Snapshot, diff: Option<&Diff>, vulns: &Value, author: &str) -
         }
         o.push_str("</div>");
     }
-    o.push_str("<footer>Rapport produit par CUBIC DEFENDER. Les vérifications sont non intrusives (aucune exploitation, aucun essai de mot de passe) et portent uniquement sur le périmètre déclaré ; chaque action est inscrite au journal d'audit. Pour obtenir un PDF : Imprimer, puis « Enregistrer au format PDF ».</footer>");
+    o.push_str("<footer>Rapport produit par CUBIC DEFENDER, logiciel créé par METSIEM Éric Gabriel. Les vérifications sont non intrusives (aucune exploitation, aucun essai de mot de passe) et portent uniquement sur le périmètre déclaré ; chaque action est inscrite au journal d'audit. Pour obtenir un PDF : Imprimer, puis « Enregistrer au format PDF ».</footer>");
     o.push_str("</div></body></html>");
     o
 }
