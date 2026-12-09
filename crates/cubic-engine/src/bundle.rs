@@ -66,6 +66,13 @@ pub fn verify_with(bytes: &[u8], sig_hex: &str, public_key_hex: &str) -> io::Res
     RuleBundle::from_json(bytes)
 }
 
+/// Vérifie une signature détachée (n'importe quel contenu) avec une clé donnée.
+pub fn verify_detached_with(bytes: &[u8], sig_hex: &str, public_key_hex: &str) -> io::Result<()> {
+    let key = VerifyingKey::from_bytes(&decode_hex::<32>(public_key_hex)?).map_err(|_| invalid("clé publique invalide"))?;
+    let sig = Signature::from_bytes(&decode_hex::<64>(sig_hex)?);
+    key.verify_strict(bytes, &sig).map_err(|_| invalid("signature invalide : fichier refusé"))
+}
+
 /// Vérifie avec la clé officielle de CUBIC DEFENDER.
 pub fn verify(bytes: &[u8], sig_hex: &str) -> io::Result<RuleBundle> {
     verify_with(bytes, sig_hex, PUBLIC_KEY_HEX)

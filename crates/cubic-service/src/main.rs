@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod planner;
+mod selfprotect;
 mod traffic;
 #[cfg(windows)]
 mod winetw;
@@ -87,6 +88,15 @@ enum Command {
         /// Seuil de l'alerte de fuite de données (Mo envoyés en 10 minutes)
         #[arg(long)]
         exfil_mb: Option<u64>,
+    },
+    /// Installe une nouvelle version téléchargée par l'interface (administrateur)
+    AppUpdate {
+        /// Dossier où l'interface a téléchargé et vérifié la nouvelle version
+        #[arg(long)]
+        staged: PathBuf,
+        /// Dossier des programmes à remplacer
+        #[arg(long)]
+        install_dir: PathBuf,
     },
     /// Point d'entrée du service (appelé par Windows)
     #[command(hide = true)]
@@ -206,6 +216,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::Enable => winsvc::enable(),
         #[cfg(windows)]
         Command::Disable => winsvc::disable(),
+        #[cfg(windows)]
+        Command::AppUpdate { staged, install_dir } => winsvc::app_update(&staged, &install_dir),
         #[cfg(not(windows))]
         _ => anyhow::bail!("cette commande n'existe que sous Windows"),
     }
@@ -357,6 +369,13 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
     Ok(Protection { monitor, stop, updater, planner, traffic })
 }
 
+/// Ajoute un événement au journal du service (en dehors de la surveillance).
+pub fn log_event(ev: &MonitorEvent) {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(data_dir().join("events.jsonl")) {
+        let _ = writeln!(f, "{}", serde_json::to_string(ev).unwrap_or_default());
+    }
+}
+
 fn print_event(ev: &MonitorEvent) {
     match ev {
         MonitorEvent::Started { paths, rules } => {
@@ -402,6 +421,7 @@ fn print_event(ev: &MonitorEvent) {
             sent / 1_048_576,
             received / 1_048_576
         ),
+        MonitorEvent::SelfProtection { kind, detail, .. } => println!("AUTOPROTECTION [{kind}] {detail}"),
         MonitorEvent::Stopped => println!("Protection arrêtée."),
     }
 }

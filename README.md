@@ -50,6 +50,35 @@ d'un dossier, de gérer la quarantaine et de consulter le journal. Les actions
 sensibles (service, restauration) demandent l'autorisation administrateur.
 L'interface utilise WebView2, déjà présent sur Windows 10 et 11.
 
+Au premier lancement, un **assistant** active la protection, ajoute le réseau local au
+périmètre et règle les notifications. L'interface reste ensuite active **près de
+l'horloge** (clic droit : ouvrir, analyse rapide, quitter) et se lance avec Windows
+(désactivable dans **Réglages**). Elle affiche des **notifications Windows** : menace mise
+en quarantaine, rançongiciel bloqué, nouvel appareil sur le réseau, fuite de données
+possible, tentative d'arrêt de la protection.
+
+### Autoprotection (sans pilote noyau)
+
+- Le processus du service refuse l'arrêt et l'injection à tout programme non SYSTEM.
+- `%ProgramData%\CubicDefender` (configuration, signatures, journal) n'est modifiable que
+  par SYSTEM et les administrateurs ; les utilisateurs peuvent seulement déposer un
+  fichier dans la quarantaine.
+- Le service est toujours exécuté depuis `%ProgramFiles%\CUBIC DEFENDER` : la version
+  portable y copie son programme de service, pour qu'aucun service SYSTEM ne tourne
+  depuis un dossier modifiable par un utilisateur.
+- S'il est tué, Windows le relance (2 s, 5 s, 30 s) et il note l'incident dans le journal ;
+  l'interface affiche une alerte.
+
+### Mise à jour de l'application
+
+**Réglages › Mise à jour de l'application** vérifie `app-latest.json` sur le dépôt de
+mises à jour. Ce fichier est signé avec la même clé Ed25519 que les signatures de virus
+et donne l'empreinte SHA-256 de chaque programme. L'interface télécharge, vérifie, puis
+`cubic-defender-service app-update` (en administrateur) revérifie la signature et les
+empreintes, arrête la protection, remplace les programmes et la relance. Publication :
+`cubic-rules-tool app-manifest <version> <dossier des exe> <dépôt de mises à jour> "nouveauté" …`
+(variable `RULES_SIGNING_KEY`).
+
 ## Anti-rançongiciel (analyse comportementale)
 
 Le service repère un programme qui se comporte comme un rançongiciel, même
@@ -231,6 +260,7 @@ cubic-defender scan -v C:\dossier-de-test
 | `crates/cubic-osint` | OSINT : pays et opérateur des IP, listes de blocage, carte des menaces |
 | `crates/cubic-privacy` | Confidentialité : trafic par programme, démarrage, caméra et micro, signatures, pare-feu |
 | `crates/cubic-ui` | Exécutable `cubic-defender-ui.exe` (interface Tauri, pages dans `ui/`) |
+| `tools/logo.svg` | Logo (monogramme « C ») ; `node tools/render_logo.js` puis `python3 tools/make_ico.py` régénèrent les icônes |
 | `.github/workflows` | Compilation et tests automatiques sous Windows |
 
 ## Compiler

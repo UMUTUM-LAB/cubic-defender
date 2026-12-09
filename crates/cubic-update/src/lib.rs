@@ -1,6 +1,8 @@
 //! Mise à jour des règles : télécharge le paquet signé, vérifie la signature,
 //! vérifie qu'il compile, puis l'installe dans `%ProgramData%\CubicDefender\rules`.
 
+pub mod app;
+
 use cubic_engine::bundle::{self, RuleBundle, RuleFile, BUNDLE_FILE, SIG_FILE};
 use std::io::Read;
 use std::path::Path;
@@ -11,7 +13,7 @@ use std::time::Duration;
 pub const DEFAULT_UPDATE_URL: &str =
     "https://raw.githubusercontent.com/UMUTUM-LAB/cubic-defender-updates/main/";
 
-const MAX_SIZE: u64 = 64 * 1024 * 1024;
+const MAX_SIZE: u64 = 96 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -30,11 +32,11 @@ impl std::fmt::Display for Outcome {
     }
 }
 
-fn fetch(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(30))
-        .timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(600))
         .build();
     let resp = agent.get(url).call().map_err(|e| format!("téléchargement de {url} impossible : {e}"))?;
     let mut buf = Vec::new();

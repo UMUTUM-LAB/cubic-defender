@@ -62,6 +62,21 @@ fn service_body() -> Result<()> {
     })?;
     handle.set_service_status(svc_status(ServiceState::StartPending, 0))?;
 
+    // Autoprotection : processus et dossier de données verrouillés, arrêt anormal détecté.
+    let data = cubic_monitor::config::data_dir();
+    let _ = std::fs::create_dir_all(&data);
+    let mut notes = Vec::new();
+    if crate::selfprotect::begin(&data) {
+        notes.push(("recovered", "La protection a été arrêtée anormalement (programme qui l'a tuée, ou plantage) puis relancée automatiquement par Windows.".to_string()));
+    }
+    let mut errs = crate::selfprotect::harden_data(&data);
+    if let Err(e) = crate::selfprotect::harden_process() {
+        errs.push(format!("processus : {e}"));
+    }
+    if !errs.is_empty() {
+        notes.push(("harden_failed", errs.join(" ; ")));
+    }
+
     let cfg_path = CONFIG_PATH.get().cloned().unwrap_or_else(|| cubic_monitor::config::data_dir().join("config.json"));
     let result = Config::load_or_create(&cfg_path)
         .map_err(anyhow::Error::from)
@@ -74,10 +89,14 @@ fn service_body() -> Result<()> {
         }
     };
     handle.set_service_status(svc_status(ServiceState::Running, 0))?;
+    for (kind, detail) in notes {
+        crate::log_event(&cubic_monitor::MonitorEvent::SelfProtection { time: cubic_monitor::now_secs(), kind: kind.into(), detail });
+    }
 
     let _ = rx.recv(); // attend l'ordre d'arrêt
     handle.set_service_status(svc_status(ServiceState::StopPending, 0))?;
     monitor.stop();
+    crate::selfprotect::end(&data);
     handle.set_service_status(svc_status(ServiceState::Stopped, 0))?;
     Ok(())
 }
@@ -102,11 +121,60 @@ fn service_info(exe: PathBuf) -> ServiceInfo {
     }
 }
 
+/// Windows relance le service s'il s'arrête sans qu'on le lui demande (tué, planté).
+fn set_recovery(svc: &windows_service::service::Service) {
+    use windows_service::service::{ServiceAction, ServiceActionType, ServiceFailureActions, ServiceFailureResetPeriod};
+    let restart = |s| ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(s) };
+    let _ = svc.update_failure_actions(ServiceFailureActions {
+        reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86400)),
+        reboot_msg: None,
+        command: None,
+        actions: Some(vec![restart(2), restart(5), restart(30)]),
+    });
+    let _ = svc.set_failure_actions_on_non_crash_failures(true);
+}
+
+/// Programme à enregistrer pour le service : l'exécutable courant s'il est déjà dans
+/// %ProgramFiles%, sinon une copie placée dans %ProgramFiles%\CUBIC DEFENDER (un service
+/// SYSTEM ne doit jamais tourner depuis un dossier modifiable par un utilisateur).
+fn service_exe() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let pf = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles")).map(PathBuf::from);
+    let Some(target) = crate::selfprotect::secure_target(&exe, pf.as_deref()) else {
+        return Ok(exe);
+    };
+    if crate::selfprotect::same_file_content(&exe, &target) {
+        return Ok(target);
+    }
+    if let Some(d) = target.parent() {
+        std::fs::create_dir_all(d).with_context(|| format!("création de {}", d.display()))?;
+    }
+    // Le service peut encore tourner depuis l'ancienne copie : on l'arrête d'abord.
+    if let Ok(m) = manager(ServiceManagerAccess::CONNECT) {
+        if let Ok(svc) = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS) {
+            if svc.query_status().map(|s| s.current_state != ServiceState::Stopped).unwrap_or(false) {
+                let _ = svc.stop();
+                let _ = wait_for(&svc, ServiceState::Stopped);
+            }
+        }
+    }
+    let mut last = None;
+    for _ in 0..20 {
+        match std::fs::copy(&exe, &target) {
+            Ok(_) => return Ok(target),
+            Err(e) => last = Some(e),
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err(anyhow::anyhow!("copie du service vers {} impossible : {}", target.display(), last.map(|e| e.to_string()).unwrap_or_default()))
+}
+
 pub fn install() -> Result<()> {
     let m = manager(ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
-    let exe = std::env::current_exe()?;
-    let svc = m.create_service(&service_info(exe.clone()), ServiceAccess::CHANGE_CONFIG)?;
+    let exe = service_exe()?;
+    let svc = m.create_service(&service_info(exe.clone()), ServiceAccess::CHANGE_CONFIG | ServiceAccess::START)?;
     svc.set_description("Analyse les nouveaux fichiers et met les menaces en quarantaine.")?;
+    set_recovery(&svc);
     println!("Service {SERVICE_NAME} installé ({}).", exe.display());
     println!("Démarrez-le avec : cubic-defender-service start");
     Ok(())
@@ -186,8 +254,9 @@ pub fn enable() -> Result<()> {
         SERVICE_NAME,
         ServiceAccess::START | ServiceAccess::STOP | ServiceAccess::QUERY_STATUS | ServiceAccess::QUERY_CONFIG | ServiceAccess::CHANGE_CONFIG,
     )?;
-    let exe = std::env::current_exe()?;
+    let exe = service_exe()?;
     let configured = svc.query_config()?.executable_path;
+    set_recovery(&svc);
     if !points_to(&configured, &exe) {
         println!("Le service pointait vers {} : il utilise maintenant {}.", configured.display(), exe.display());
         if svc.query_status()?.current_state != ServiceState::Stopped {
@@ -223,6 +292,30 @@ pub fn disable() -> Result<()> {
         wait_for(&svc, ServiceState::Stopped)?;
     }
     println!("Protection en temps réel désactivée.");
+    Ok(())
+}
+
+/// Installe une nouvelle version de l'application : revérifie la signature et
+/// les empreintes (le dossier préparé est modifiable par l'utilisateur), arrête
+/// la protection, remplace les programmes puis relance la protection.
+pub fn app_update(staged: &std::path::Path, install_dir: &std::path::Path) -> Result<()> {
+    let r = cubic_update::app::verify_staged(staged, cubic_engine::bundle::PUBLIC_KEY_HEX).map_err(anyhow::Error::msg)?;
+    let m = manager(ServiceManagerAccess::CONNECT)?;
+    let svc = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS).ok();
+    let was_running = svc.as_ref().is_some_and(|s| s.query_status().map(|st| st.current_state == ServiceState::Running).unwrap_or(false));
+    if let (Some(s), true) = (&svc, was_running) {
+        let _ = s.stop();
+        wait_for(s, ServiceState::Stopped)?;
+    }
+    let done = cubic_update::app::install_files(staged, &r, install_dir).map_err(anyhow::Error::msg)?;
+    println!("Version {} installée : {}.", r.version, done.join(", "));
+    if was_running {
+        // Le nouveau programme du service se réinstalle lui-même (copie dans Program Files).
+        let st = std::process::Command::new(install_dir.join("cubic-defender-service.exe")).arg("enable").status()?;
+        if !st.success() {
+            anyhow::bail!("la nouvelle version est installée mais la protection n'a pas redémarré : activez-la depuis l'accueil");
+        }
+    }
     Ok(())
 }
 

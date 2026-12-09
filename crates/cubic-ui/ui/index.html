@@ -8,6 +8,8 @@
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.3-4.3"/></symbol>
@@ -39,6 +41,7 @@
       <button class="nav" data-view="map" title="Carte des menaces"><svg><use href="#i-globe"/></svg><span class="nav-label">Carte</span><span class="badge" id="nav-map" hidden></span></button>
       <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
+      <button class="nav nav-settings" data-view="settings" title="Réglages"><svg><use href="#i-gear"/></svg><span class="nav-label">Réglages</span></button>
       <button class="nav nav-about" data-view="about" title="À propos de CUBIC DEFENDER"><svg><use href="#i-info"/></svg><span class="nav-label">À propos</span></button>
     </nav>
     <div class="side-foot">
@@ -126,6 +129,11 @@
         <button class="link" id="btn-retry">Réessayer</button>
       </p>
       <p class="msg" id="protect-msg" hidden></p>
+      <div class="alert info-alert" id="update-alert" hidden>
+        <strong>Nouvelle version disponible</strong>
+        <span id="ua-text"></span>
+        <button class="link" id="ua-more">Voir et installer</button>
+      </div>
       <div class="alert" id="behavior-alert" hidden>
         <strong id="ba-title"></strong>
         <span id="ba-text"></span>
@@ -144,6 +152,7 @@
           <ul class="mod-list" id="mod-list">
             <li data-mod="rt"><i></i><div><strong>Protection en temps réel</strong><span>–</span></div></li>
             <li data-mod="rw"><i></i><div><strong>Anti-rançongiciel</strong><span>–</span></div></li>
+            <li data-mod="self"><i></i><div><strong>Autoprotection</strong><span>–</span></div></li>
             <li data-mod="rules"><i></i><div><strong>Règles de détection</strong><span>–</span></div></li>
             <li data-mod="osint"><i></i><div><strong>Renseignement sur les menaces</strong><span>–</span></div></li>
             <li data-mod="net"><i></i><div><strong>Surveillance réseau</strong><span>–</span></div></li>
@@ -739,6 +748,86 @@
       </div>
       <p class="about-foot">CUBIC DEFENDER · créé par <strong>METSIEM Éric Gabriel</strong> · © 2026 · Licence Apache 2.0</p>
     </section>
+
+    <!-- RÉGLAGES -->
+    <section class="view" id="view-settings">
+      <h1 class="title">Réglages</h1>
+      <p class="muted">Vos préférences pour cet ordinateur. Les réglages des analyses automatiques sont dans « Analyse », ceux du trafic par programme dans « Confidentialité ».</p>
+      <div class="set-grid">
+        <div class="card set-card">
+          <div class="set-head"><span class="kpi-ic"><svg><use href="#i-bell"/></svg></span><h2>Notifications</h2></div>
+          <label class="set-row"><span><strong>Notifications Windows</strong><small>Menace mise en quarantaine, rançongiciel bloqué, nouvel appareil sur le réseau, fuite de données possible, tentative d'arrêt de la protection.</small></span><span class="switch"><input type="checkbox" data-set="notifications"><span></span></span></label>
+          <label class="set-row"><span><strong>Nouveaux programmes sur Internet</strong><small>Prévenir aussi à chaque programme qui se connecte pour la première fois (peut être fréquent).</small></span><span class="switch"><input type="checkbox" data-set="notify_new_programs"><span></span></span></label>
+          <button class="btn ghost small" id="btn-test-notif">Envoyer une notification d'essai</button>
+        </div>
+        <div class="card set-card">
+          <div class="set-head"><span class="kpi-ic"><svg><use href="#i-power"/></svg></span><h2>Démarrage et arrière-plan</h2></div>
+          <label class="set-row"><span><strong>Lancer avec Windows</strong><small>CUBIC DEFENDER s'ouvre réduit près de l'horloge à chaque ouverture de session.</small></span><span class="switch"><input type="checkbox" data-set="autostart"><span></span></span></label>
+          <label class="set-row"><span><strong>Rester actif quand la fenêtre est fermée</strong><small>Les notifications et la surveillance des appareils continuent. Clic droit sur l'icône près de l'horloge pour quitter.</small></span><span class="switch"><input type="checkbox" data-set="background"><span></span></span></label>
+          <p class="muted small-text">La protection en temps réel (service Windows) fonctionne toujours, que l'interface soit ouverte ou non.</p>
+        </div>
+        <div class="card set-card">
+          <div class="set-head"><span class="kpi-ic"><svg><use href="#i-shield"/></svg></span><h2>Autoprotection</h2></div>
+          <ul class="set-list">
+            <li><i class="ok"></i>Le service ne peut pas être arrêté ni modifié par un programme sans droits administrateur.</li>
+            <li><i class="ok"></i>Windows le relance aussitôt s'il est tué ; vous êtes prévenu.</li>
+            <li><i class="ok"></i>Les signatures, la configuration et la quarantaine sont protégées en écriture.</li>
+            <li><i class="ok"></i>Le service tourne depuis « Program Files », jamais depuis un dossier modifiable.</li>
+          </ul>
+          <p class="muted small-text" id="set-self-state">–</p>
+        </div>
+        <div class="card set-card">
+          <div class="set-head"><span class="kpi-ic"><svg><use href="#i-eye"/></svg></span><h2>Apparence et accueil</h2></div>
+          <div class="set-row"><span><strong>Thème</strong><small>Aussi disponible en bas du menu.</small></span><span class="themes set-themes"><button class="swatch" data-theme="cobalt" title="Cobalt"></button><button class="swatch" data-theme="violet" title="Graphite et violet"></button><button class="swatch" data-theme="clair" title="Clair"></button></span></div>
+          <div class="set-row"><span><strong>Assistant de premier lancement</strong><small>Revoir les étapes de mise en route.</small></span><button class="btn small" id="btn-rerun-wizard">Relancer</button></div>
+        </div>
+        <div class="card set-card set-wide">
+          <div class="set-head"><span class="kpi-ic"><svg><use href="#i-up"/></svg></span><h2>Mise à jour de l'application</h2><span class="verdict" id="upd-verdict" data-v="idle">…</span></div>
+          <div class="upd-row">
+            <div class="upd-ver"><span class="k">Version installée</span><strong id="upd-current">–</strong></div>
+            <div class="upd-arrow">→</div>
+            <div class="upd-ver"><span class="k">Dernière version</span><strong id="upd-latest">–</strong><small id="upd-date"></small></div>
+            <div class="upd-act"><button class="btn primary" id="btn-upd-install" hidden>Installer la mise à jour</button><button class="btn ghost" id="btn-upd-check">Vérifier maintenant</button></div>
+          </div>
+          <div class="bar" id="upd-bar" hidden><span></span></div>
+          <ul class="upd-notes" id="upd-notes"></ul>
+          <p class="muted small-text">Chaque mise à jour est signée : CUBIC DEFENDER vérifie la signature et l'empreinte de chaque programme avant de l'installer. Windows demande l'autorisation administrateur, puis l'interface redémarre. Les signatures de virus, elles, se mettent à jour toutes seules toutes les 6 heures.</p>
+        </div>
+      </div>
+      <p class="msg" id="set-msg" hidden></p>
+    </section>
+
+    <!-- ASSISTANT DE PREMIER LANCEMENT -->
+    <div class="wizard" id="wizard" hidden>
+      <div class="wz-box">
+        <div class="wz-steps"><i class="on"></i><i></i><i></i><i></i></div>
+        <div class="wz-page" data-step="0">
+          <img src="logo.png" alt="" width="84" height="84">
+          <h2>Bienvenue dans CUBIC DEFENDER</h2>
+          <p>Antivirus, analyse réseau et protection de la vie privée pour Windows.<br>Créé par <strong>METSIEM Éric Gabriel</strong>.</p>
+          <p class="muted">Trois étapes rapides pour être protégé.</p>
+        </div>
+        <div class="wz-page" data-step="1" hidden>
+          <h2>1. Protection en temps réel</h2>
+          <p>Analyse chaque nouveau fichier, arrête les rançongiciels et suit le trafic de vos programmes. Windows va demander l'autorisation administrateur.</p>
+          <button class="btn primary" id="wz-protect">Activer la protection</button>
+          <p class="wz-state" id="wz-protect-state"></p>
+        </div>
+        <div class="wz-page" data-step="2" hidden>
+          <h2>2. Votre réseau</h2>
+          <p>Ajoutez votre réseau local à votre périmètre : vous pourrez découvrir les appareils connectés et être prévenu quand un inconnu se connecte.</p>
+          <button class="btn primary" id="wz-net">Ajouter mon réseau local</button>
+          <p class="wz-state" id="wz-net-state"></p>
+        </div>
+        <div class="wz-page" data-step="3" hidden>
+          <h2>3. Préférences</h2>
+          <label class="set-row"><span><strong>Notifications Windows</strong><small>Menaces, nouvel appareil, fuite de données.</small></span><span class="switch"><input type="checkbox" data-wz="notifications" checked><span></span></span></label>
+          <label class="set-row"><span><strong>Lancer avec Windows</strong><small>Réduit près de l'horloge.</small></span><span class="switch"><input type="checkbox" data-wz="autostart" checked><span></span></span></label>
+          <button class="btn primary" id="wz-quick">Terminer et lancer une analyse rapide</button>
+        </div>
+        <div class="wz-nav"><button class="link" id="wz-skip">Passer</button><span></span><button class="btn ghost" id="wz-prev" hidden>Retour</button><button class="btn primary" id="wz-next">Commencer</button></div>
+      </div>
+    </div>
 </main>
 
   <script src="world.js"></script>

@@ -839,3 +839,52 @@ main > .view { max-width: 1440px; margin-left: auto; margin-right: auto; }
 .about-credits td { font-size: 13px; padding: 8px 10px; }
 .about-credits td:last-child { color: var(--muted); white-space: nowrap; text-align: right; }
 .about-foot { text-align: center; color: var(--muted); font-size: 12px; margin: 22px 0 8px; }
+
+/* ---- Réglages ---- */
+.set-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1100px) { .set-grid { grid-template-columns: minmax(0, 1fr); } }
+.set-card { min-height: 290px; display: flex; flex-direction: column; gap: 4px; --kc: var(--accent); }
+.set-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.set-head h2 { margin: 0; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.set-row:last-of-type { border-bottom: 0; }
+.set-row > span:first-child { display: flex; flex-direction: column; gap: 3px; }
+.set-row small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.set-row .switch { flex: none; }
+.set-card > .btn { align-self: flex-start; margin-top: auto; }
+.set-themes { display: flex; gap: 8px; }
+.set-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
+.set-list li { display: flex; gap: 10px; align-items: baseline; }
+.set-list i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.nav-settings { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 14px; }
+.nav-settings + .nav-about { margin-top: 0; border-top: 0; padding-top: 10px; }
+
+/* ---- Assistant ---- */
+.wizard { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: blur(6px); }
+.wizard[hidden] { display: none; }
+.wz-box { width: 560px; min-height: 400px; display: flex; flex-direction: column; gap: 14px; padding: 28px 32px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 55%), var(--panel); box-shadow: 0 30px 80px -30px var(--glow); }
+.wz-steps { display: flex; gap: 6px; }
+.wz-steps i { flex: 1; height: 4px; border-radius: 2px; background: var(--panel-2); transition: background .3s; }
+.wz-steps i.on { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.wz-page { flex: 1; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.wz-page[data-step="0"] { align-items: center; text-align: center; justify-content: center; }
+.wz-page[hidden] { display: none; }
+.wz-page h2 { margin: 0; font-size: 22px; }
+.wz-page p { margin: 0; line-height: 1.5; }
+.wz-page .set-row { width: 100%; }
+.wz-state { color: var(--ok); font-size: 13px; min-height: 18px; }
+.wz-nav { display: flex; align-items: center; gap: 10px; }
+.wz-nav span { flex: 1; }
+.set-wide { grid-column: 1 / -1; min-height: 0; }
+.set-head .verdict { margin-left: auto; }
+.upd-row { display: grid; grid-template-columns: 200px 40px 260px 1fr; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.upd-ver { display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; border-radius: 10px; background: var(--panel-2); }
+.upd-ver .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.upd-ver strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.upd-ver small { color: var(--muted); font-size: 11px; }
+.upd-arrow { text-align: center; font-size: 22px; color: var(--accent-2); }
+.upd-act { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+.upd-notes { margin: 0 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.upd-notes:empty { display: none; }
+.alert.info-alert { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.alert.info-alert strong { color: var(--accent-2); }

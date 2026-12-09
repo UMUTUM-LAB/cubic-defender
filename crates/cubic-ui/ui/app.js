@@ -58,6 +58,7 @@ function show(view) {
   if (view === "map") loadMap();
   if (view === "privacy") loadPrivacy();
   if (view === "about") loadAbout();
+  if (view === "settings") { loadSettings(); checkAppUpdate(false); }
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 $("#side-credit").addEventListener("click", () => show("about"));
@@ -1176,8 +1177,6 @@ async function refreshDeviceBadge(data) {
     $("#nav-net").textContent = untrusted;
     $("#tab-inv-badge").hidden = !untrusted;
     $("#tab-inv-badge").textContent = untrusted;
-    d.new.forEach((x) => feedPush("threat", `Nouvel appareil sur votre réseau : <b>${esc(x.ip)}</b>${x.name ? " (" + esc(x.name) + ")" : ""}`));
-    if (d.new.length) renderFeed();
     return d;
   } catch { return null; }
 }
@@ -1588,6 +1587,14 @@ function behaviorWho(e) {
   return "activité dans " + ((e.actor && e.actor.path) || "?");
 }
 function renderEvent(e) {
+  if (e.event === "self_protection") {
+    const t = e.kind === "recovered" ? '<span class="tag">Protection relancée</span>' : '<span class="tag warn">Autoprotection partielle</span>';
+    return `
+    <li>
+      <div class="when">${fmtDate(e.time)}</div>
+      <div class="what">${t} <span>${esc(e.detail)}</span></div>
+    </li>`;
+  }
   if (e.event === "behavior") {
     const lvl = e.level === "block" ? '<span class="tag">Rançongiciel bloqué</span>' : '<span class="tag warn">Comportement suspect</span>';
     return `
@@ -1629,7 +1636,15 @@ async function refreshAlert() {
     const items = await invoke("recent_events", { limit: 50 });
     const now = Date.now() / 1000;
     const b = items.find((e) => e.event === "behavior" && now - e.time < 86400);
-    $("#behavior-alert").hidden = !b;
+    const tp = items.find((e) => e.event === "self_protection" && e.kind === "recovered" && now - e.time < 86400);
+    const on = serviceState === "running";
+    setMod("self", !on ? "warn" : tp ? "bad" : "ok", !on ? "Inactive (fonctionne avec la protection en temps réel)"
+      : tp ? `Arrêt forcé détecté le ${fmtDate(tp.time)} : protection relancée` : "Active · service verrouillé, relancé automatiquement");
+    $("#behavior-alert").hidden = !b && !tp;
+    if (!b && tp) {
+      $("#ba-title").textContent = "Tentative d'arrêt de la protection";
+      $("#ba-text").textContent = `${fmtDate(tp.time)}. La protection en temps réel a été arrêtée anormalement puis relancée automatiquement. Si cela se répète, lancez une analyse complète.`;
+    }
     if (b) {
       $("#ba-title").textContent = b.level === "block" ? "Rançongiciel bloqué" : "Comportement suspect détecté";
       $("#ba-text").textContent = `${behaviorWho(b)} — ${fmtDate(b.time)}. ${(b.actions || []).join(", ")}`;
@@ -1781,7 +1796,8 @@ function setVerdict(id, v, text) {
   const el = $(id);
   el.dataset.v = v;
   el.textContent = (v === "ok" ? "✓ " : v === "bad" ? "! " : "") + text;
-  el.closest(".kpi").dataset.v = v;
+  const k = el.closest(".kpi");
+  if (k) k.dataset.v = v;
 }
 function renderMapKpis(m, blocked) {
   // Pays : barre de répartition des machines par pays (5 premiers + autres).
@@ -2269,3 +2285,123 @@ setInterval(() => {
   if (document.hidden || !$("#view-privacy").classList.contains("active")) return;
   loadCamera();
 }, 10000);
+
+/* ---------- fond : nouveaux appareils, icône près de l'horloge ---------- */
+T.event.listen("devices-new", (ev) => {
+  (ev.payload || []).forEach((x) => feedPush("threat", `Nouvel appareil sur votre réseau : <b>${esc(x.ip)}</b>${x.name ? " (" + esc(x.name) + ")" : ""}`));
+  renderFeed();
+  refreshDeviceBadge().then((d) => { if (d && $("#pane-inventory").classList.contains("active")) renderInventory(d); });
+});
+T.event.listen("service-events", () => { refreshAlert(); if ($("#view-journal").classList.contains("active")) loadJournal(); });
+T.event.listen("tray-action", (ev) => { if (ev.payload === "quick") { show("scan"); startQuick(); } });
+
+/* ---------- réglages ---------- */
+let uiSet = null;
+async function loadSettings() {
+  try { uiSet = await invoke("ui_settings", undefined, 5000); } catch { return; }
+  document.querySelectorAll("[data-set]").forEach((c) => { c.checked = !!uiSet[c.dataset.set]; });
+  $("#set-self-state").textContent = serviceState === "running"
+    ? "✓ Active : la protection en temps réel est en marche."
+    : "Inactive : activez la protection en temps réel depuis l'accueil.";
+}
+async function saveSettings(patch) {
+  uiSet = { ...(uiSet || await invoke("ui_settings", undefined, 5000)), ...patch };
+  try {
+    await invoke("ui_settings_save", { settings: uiSet }, 5000);
+    showMsg($("#set-msg"), "Réglages enregistrés.", false);
+    setTimeout(() => showMsg($("#set-msg"), "", false), 2500);
+  } catch (e) { showMsg($("#set-msg"), errText(e), true); }
+}
+document.querySelectorAll("[data-set]").forEach((c) => c.addEventListener("change", () => saveSettings({ [c.dataset.set]: c.checked })));
+$("#btn-test-notif").addEventListener("click", () => invoke("notify_test").then(
+  () => showMsg($("#set-msg"), "Notification envoyée : elle apparaît en bas à droite de l'écran.", false),
+  (e) => showMsg($("#set-msg"), errText(e), true)));
+$("#btn-rerun-wizard").addEventListener("click", () => openWizard());
+
+/* ---------- assistant de premier lancement ---------- */
+let wzStep = 0;
+function wzShow(n) {
+  wzStep = n;
+  document.querySelectorAll(".wz-page").forEach((p) => { p.hidden = +p.dataset.step !== n; });
+  document.querySelectorAll(".wz-steps i").forEach((d, i) => d.classList.toggle("on", i <= n));
+  $("#wz-prev").hidden = n === 0;
+  $("#wz-next").hidden = n === 3;
+  $("#wz-next").textContent = n === 0 ? "Commencer" : "Suivant";
+}
+function openWizard() { $("#wizard").hidden = false; wzShow(0); }
+async function closeWizard(quick) {
+  const patch = { first_run_done: true };
+  document.querySelectorAll("[data-wz]").forEach((c) => { patch[c.dataset.wz] = c.checked; });
+  await saveSettings(patch);
+  $("#wizard").hidden = true;
+  if (quick) { show("scan"); startQuick(); }
+}
+$("#wz-next").addEventListener("click", () => wzShow(Math.min(3, wzStep + 1)));
+$("#wz-prev").addEventListener("click", () => wzShow(Math.max(0, wzStep - 1)));
+$("#wz-skip").addEventListener("click", () => closeWizard(false));
+$("#wz-quick").addEventListener("click", () => closeWizard(true));
+$("#wz-protect").addEventListener("click", async () => {
+  const b = $("#wz-protect");
+  b.disabled = true;
+  $("#wz-protect-state").textContent = "Activation… acceptez la demande de Windows.";
+  try {
+    await invoke("set_protection", { enabled: true }, 0);
+    $("#wz-protect-state").textContent = "✓ Protection en temps réel active.";
+    refreshStatus();
+  } catch (e) {
+    $("#wz-protect-state").textContent = "Non activée : " + errText(e) + " Vous pourrez l'activer depuis l'accueil.";
+    b.disabled = false;
+  }
+});
+$("#wz-net").addEventListener("click", async () => {
+  try {
+    const added = await invoke("net_scope_add_local", undefined, 15000);
+    $("#wz-net-state").textContent = added.length ? "✓ Ajouté : " + added.join(", ") : "✓ Votre réseau local est déjà dans le périmètre.";
+  } catch (e) { $("#wz-net-state").textContent = errText(e); }
+});
+invoke("ui_settings", undefined, 5000).then((st) => { uiSet = st; if (!st.first_run_done) openWizard(); }).catch(() => {});
+
+/* ---------- mise à jour de l'application ---------- */
+let updInfo = null;
+async function checkAppUpdate(quiet) {
+  if (!quiet) { setVerdict("#upd-verdict", "idle", "Vérification…"); }
+  try {
+    updInfo = await invoke("app_update_check", undefined, 30000);
+  } catch (e) {
+    if (!quiet) { setVerdict("#upd-verdict", "warn", "Hors ligne"); $("#upd-latest").textContent = "inconnue"; $("#upd-notes").innerHTML = `<li class="muted">${esc(errText(e))}</li>`; }
+    return;
+  }
+  const a = updInfo.available;
+  $("#upd-current").textContent = updInfo.current;
+  $("#upd-latest").textContent = a ? a.version : updInfo.current;
+  $("#upd-date").textContent = a && a.date ? "publiée le " + a.date.split("-").reverse().join("/") : "";
+  $("#btn-upd-install").hidden = !a;
+  $("#upd-notes").innerHTML = a ? a.notes.map((n) => `<li>${esc(n)}</li>`).join("") : "";
+  setVerdict("#upd-verdict", a ? "warn" : "ok", a ? "Mise à jour disponible" : "À jour");
+  $("#update-alert").hidden = !a;
+  if (a) $("#ua-text").textContent = `CUBIC DEFENDER ${a.version} est disponible (vous avez la ${updInfo.current}).`;
+}
+$("#btn-upd-check").addEventListener("click", () => checkAppUpdate(false));
+$("#ua-more").addEventListener("click", () => show("settings"));
+$("#btn-upd-install").addEventListener("click", async () => {
+  const b = $("#btn-upd-install");
+  b.disabled = true;
+  b.textContent = "Téléchargement…";
+  $("#upd-bar").hidden = false;
+  try {
+    const v = await invoke("app_update_install", undefined, 0);
+    b.textContent = "Version " + v + " installée : redémarrage…";
+  } catch (e) {
+    showMsg($("#set-msg"), errText(e), true);
+    b.disabled = false;
+    b.textContent = "Installer la mise à jour";
+    $("#upd-bar").hidden = true;
+  }
+});
+T.event.listen("app-update-progress", (ev) => {
+  const [d, t] = ev.payload;
+  $("#upd-bar span").style.width = (t ? (100 * d) / t : 0) + "%";
+  if (d === t) $("#btn-upd-install").textContent = "Installation (autorisation administrateur)…";
+});
+setTimeout(() => checkAppUpdate(true), 20000);
+setInterval(() => checkAppUpdate(true), 6 * 3600 * 1000);

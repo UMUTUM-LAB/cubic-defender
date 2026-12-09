@@ -80,6 +80,9 @@ pub enum MonitorEvent {
         severity: String,
         remotes: Vec<String>,
     },
+    /// Autoprotection : `recovered` (le service a été arrêté anormalement puis
+    /// relancé par Windows) ou `harden_failed` (protection partielle).
+    SelfProtection { time: u64, kind: String, detail: String },
     Stopped,
 }
 

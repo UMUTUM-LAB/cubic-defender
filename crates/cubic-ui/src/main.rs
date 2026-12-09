@@ -7,8 +7,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod elevate;
-
 use cubic_engine::quarantine::{Quarantine, QuarantineEntry};
 use cubic_engine::{Engine, ScanEvent};
 use cubic_monitor::config::{data_dir, Config};
@@ -96,7 +96,7 @@ const EVENTS_TAIL: u64 = 2 * 1024 * 1024;
 /// Lit les lignes « threat » et « behavior » de la fin du journal du service,
 /// de la plus récente à la plus ancienne. Ne lit jamais plus de 2 Mo.
 fn read_threat_events() -> Vec<serde_json::Value> {
-    read_events(&["threat", "behavior"], usize::MAX)
+    read_events(&["threat", "behavior", "self_protection"], usize::MAX)
 }
 
 /// Derniers événements du journal du service dont le type est dans `kinds` (plus récents d'abord).
@@ -527,13 +527,182 @@ struct DevicesView {
 /// Inventaire des appareils + nouveaux appareils vus passivement (table ARP, aucun paquet envoyé).
 #[tauri::command]
 async fn net_devices() -> Result<DevicesView, String> {
+    // La surveillance elle-même tourne dans le fil des notifications (une seule
+    // observation à la fois) ; ici on lit seulement l'inventaire.
     background(|| {
         let p = ops::Paths::default();
-        let new = ops::watch_new_devices(&p);
         let inv = cubic_net::inventory::Inventory::load(&p.devices);
-        DevicesView { devices: inv.devices, new, since: inv.since }
+        DevicesView { devices: inv.devices, new: Vec::new(), since: inv.since }
     })
     .await
+}
+
+// ------------------------------------------------------- réglages et fond ---
+
+#[tauri::command]
+async fn ui_settings() -> Result<background::UiSettings, String> {
+    background(|| background::UiSettings::load(&background::settings_path())).await
+}
+
+#[tauri::command]
+async fn ui_settings_save(settings: background::UiSettings) -> Result<(), String> {
+    background(move || {
+        settings.save(&background::settings_path()).map_err(|e| e.to_string())?;
+        background::set_autostart(settings.autostart);
+        Ok(())
+    })
+    .await?
+}
+
+// ------------------------------------------------- mise à jour de l'appli ---
+
+#[derive(Serialize)]
+struct AppUpdateInfo {
+    current: &'static str,
+    available: Option<cubic_update::app::AppRelease>,
+}
+
+fn update_base() -> String {
+    read_config().update_url.filter(|u| !u.is_empty()).unwrap_or_else(|| cubic_update::DEFAULT_UPDATE_URL.to_string())
+}
+
+#[tauri::command]
+async fn app_update_check() -> Result<AppUpdateInfo, String> {
+    background(|| {
+        let a = cubic_update::app::check(&update_base(), env!("CARGO_PKG_VERSION"))?;
+        Ok(AppUpdateInfo { current: env!("CARGO_PKG_VERSION"), available: a.map(|a| a.release) })
+    })
+    .await?
+}
+
+/// Télécharge, vérifie, installe (en administrateur) puis relance l'interface.
+#[tauri::command]
+async fn app_update_install(app: AppHandle) -> Result<String, String> {
+    let app2 = app.clone();
+    let (version, install_dir) = background(move || -> Result<(String, PathBuf), String> {
+        let base = update_base();
+        let a = cubic_update::app::check(&base, env!("CARGO_PKG_VERSION"))?.ok_or("CUBIC DEFENDER est déjà à jour.")?;
+        let staged = cubic_net::user_dir().join("app-update").join(&a.release.version);
+        let _ = fs::remove_dir_all(&staged);
+        cubic_update::app::download(&base, &a, &staged, |d, t| {
+            let _ = app2.emit("app-update-progress", (d, t));
+        })?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let install_dir = exe.parent().ok_or("dossier introuvable")?.to_path_buf();
+        let args = [
+            "app-update".to_string(),
+            "--staged".into(),
+            admin_arg(&staged.display().to_string())?,
+            "--install-dir".into(),
+            admin_arg(&install_dir.display().to_string())?,
+        ];
+        let a2: Vec<&str> = args.iter().map(String::as_str).collect();
+        elevate::run_tool("cubic-defender-service.exe", &a2)?;
+        Ok((a.release.version, install_dir))
+    })
+    .await??;
+    // Relance la nouvelle interface (elle attend que celle-ci se ferme).
+    let _ = std::process::Command::new(install_dir.join("cubic-defender-ui.exe")).arg("--after-update").spawn();
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(600));
+        handle.exit(0);
+    });
+    Ok(version)
+}
+
+#[tauri::command]
+fn notify_test(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
+        .builder()
+        .title("CUBIC DEFENDER")
+        .body("Les notifications fonctionnent : vous serez prévenu ici en cas de menace.")
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// Fil d'arrière-plan : notifications Windows pour les événements du service
+/// et surveillance passive des nouveaux appareils du réseau.
+fn start_notifier(app: AppHandle) {
+    use tauri_plugin_notification::NotificationExt;
+    std::thread::spawn(move || {
+        lower_thread_priority();
+        let log = data_dir().join("events.jsonl");
+        let mut offset = fs::metadata(&log).map(|m| m.len()).unwrap_or(0); // pas de rattrapage du passé
+        let mut tick: u64 = 0;
+        loop {
+            std::thread::sleep(Duration::from_secs(4));
+            tick += 1;
+            let s = background::UiSettings::load(&background::settings_path());
+            let toast = |t: &str, b: &str| {
+                let _ = app.notification().builder().title(t).body(b).show();
+            };
+            let events = background::read_new_lines(&log, &mut offset);
+            for ev in &events {
+                if let Some((t, b)) = background::toast_for(ev, &s) {
+                    toast(&t, &b);
+                }
+            }
+            if !events.is_empty() {
+                let _ = app.emit("service-events", events.len());
+            }
+            if tick % 8 == 1 {
+                let new = ops::watch_new_devices(&ops::Paths::default());
+                if !new.is_empty() {
+                    if s.notifications {
+                        let names: Vec<String> = new.iter().map(|d| d.name.clone().map(|n| format!("{} ({n})", d.ip)).unwrap_or_else(|| d.ip.clone())).collect();
+                        toast(
+                            if new.len() > 1 { "Nouveaux appareils sur votre réseau" } else { "Nouvel appareil sur votre réseau" },
+                            &format!("{}. Ouvrez Réseau › Appareils connus pour vérifier.", names.join(", ")),
+                        );
+                    }
+                    let _ = app.emit("devices-new", &new);
+                }
+            }
+        }
+    });
+}
+
+fn show_main(app: &AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let open = MenuItem::with_id(app, "open", "Ouvrir CUBIC DEFENDER", true, None::<&str>)?;
+    let quick = MenuItem::with_id(app, "quick", "Analyse rapide", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quitter l'interface", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quick, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let mut b = TrayIconBuilder::with_id("main")
+        .tooltip("CUBIC DEFENDER - protection active")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id().as_ref() {
+            "open" => show_main(app),
+            "quick" => {
+                show_main(app);
+                let _ = app.emit("tray-action", "quick");
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, ev| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.build(app)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -928,8 +1097,46 @@ fn main() {
             Err(e) => *err.lock().unwrap() = Some(e.to_string()),
         });
     }
+    let start_hidden = std::env::args().any(|a| a == "--background");
+    if std::env::args().any(|a| a == "--after-update") {
+        // Laisse l'ancienne version se fermer (une seule interface à la fois).
+        std::thread::sleep(Duration::from_secs(3));
+        // Nettoyage des programmes remplacés.
+        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+            for n in cubic_update::app::ALLOWED {
+                let _ = fs::remove_file(dir.join(format!("{n}.old")));
+            }
+        }
+    }
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .setup(move |app| {
+            use tauri::Manager;
+            let settings = background::UiSettings::load(&background::settings_path());
+            background::register_notifications(&app.config().identifier);
+            background::set_autostart(settings.autostart);
+            if let Err(e) = build_tray(app) {
+                eprintln!("icône de notification impossible : {e}");
+            }
+            if start_hidden {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+            start_notifier(app.handle().clone());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Fermer la fenêtre la cache : la surveillance et les notifications continuent.
+                if background::UiSettings::load(&background::settings_path()).background {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_status,
@@ -980,7 +1187,12 @@ fn main() {
             privacy_camera,
             privacy_unsigned,
             firewall_status,
-            firewall_set
+            firewall_set,
+            ui_settings,
+            ui_settings_save,
+            notify_test,
+            app_update_check,
+            app_update_install
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer l'interface");
