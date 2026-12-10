@@ -18,6 +18,7 @@ cubic-osint = { path = "../cubic-osint" }
 cubic-privacy = { path = "../cubic-privacy" }
 cubic-monitor = { path = "../cubic-monitor" }
 cubic-behavior = { path = "../cubic-behavior" }
+cubic-intel = { path = "../cubic-intel" }
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

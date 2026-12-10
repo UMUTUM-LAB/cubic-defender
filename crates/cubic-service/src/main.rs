@@ -43,6 +43,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Command {
     /// Lance la surveillance dans cette fenêtre (Ctrl+C pour arrêter)
     Console {

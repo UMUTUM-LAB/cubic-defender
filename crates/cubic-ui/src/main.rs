@@ -9,6 +9,7 @@
 
 mod background;
 mod elevate;
+mod intel;
 use cubic_engine::quarantine::{Quarantine, QuarantineEntry};
 use cubic_engine::{Engine, ScanEvent};
 use cubic_monitor::config::{data_dir, Config};
@@ -1097,6 +1098,7 @@ fn main() {
             Err(e) => *err.lock().unwrap() = Some(e.to_string()),
         });
     }
+    let intel_osint = state.osint.clone();
     let start_hidden = std::env::args().any(|a| a == "--background");
     if std::env::args().any(|a| a == "--after-update") {
         // Laisse l'ancienne version se fermer (une seule interface à la fois).
@@ -1126,6 +1128,7 @@ fn main() {
                 }
             }
             start_notifier(app.handle().clone());
+            intel::start(app.handle().clone(), intel_osint.clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1180,6 +1183,12 @@ fn main() {
             open_cve_page,
             open_about_link,
             osint_open_custom,
+            intel::intel_overview,
+            intel::intel_set,
+            intel::intel_reset,
+            intel::intel_plan,
+            intel::intel_apply,
+            intel::intel_active,
             privacy_usage,
             privacy_save_settings,
             privacy_startup,

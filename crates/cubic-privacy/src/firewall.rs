@@ -141,6 +141,15 @@ pub fn unblock(program: &str) -> Result<(), String> {
     unblock_rules(&name).map(|_| ()).map_err(|e| format!("suppression de la règle impossible (droits administrateur ?) : {e}"))
 }
 
+/// Noms de toutes les règles du pare-feu (lus dans le registre, sans droits administrateur).
+#[cfg(windows)]
+pub fn rule_names() -> Vec<String> {
+    use crate::reg::{Key, HKEY_LOCAL_MACHINE};
+    Key::open(HKEY_LOCAL_MACHINE, RULES_KEY)
+        .map(|k| k.values().into_iter().filter_map(|v| v.string()).filter_map(|r| parse_rule(&r).into_iter().find(|(k, _)| k.eq_ignore_ascii_case("Name")).map(|(_, v)| v)).collect())
+        .unwrap_or_default()
+}
+
 #[cfg(windows)]
 pub fn status() -> Status {
     use crate::reg::{Key, HKEY_LOCAL_MACHINE};

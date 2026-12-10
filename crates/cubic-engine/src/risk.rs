@@ -257,7 +257,7 @@ pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskRepor
 
     let total: i32 = reasons.iter().map(|r| r.points).sum();
     let score = total.clamp(0, 100) as u32;
-    reasons.sort_by(|a, b| b.points.cmp(&a.points));
+    reasons.sort_by_key(|r| std::cmp::Reverse(r.points));
     Some(RiskReport {
         score,
         level: level_of(score),

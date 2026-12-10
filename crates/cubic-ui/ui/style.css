@@ -938,3 +938,13 @@ main > .view { max-width: 1440px; margin-left: auto; margin-right: auto; }
 .risk-reasons li.bad b { color: var(--bad); }
 .risk-reasons li.good b { color: var(--ok); }
 @media (max-width: 1250px) { .adv-over, .adv-two, .risk-two { grid-template-columns: minmax(0, 1fr); } .adv-layers, .adv-feed { height: auto; max-height: 640px; } }
+.adv-vault td:nth-child(3), .adv-vault td:nth-child(5) { white-space: nowrap; }
+#risk-recent li, #exp-result li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+#risk-recent li:last-child, #exp-result li:last-child { border-bottom: 0; }
+#exp-table .mono.details { word-break: break-all; }
+#exp-table td:nth-child(3) { max-width: 520px; }
+#exp-table .chain { flex-wrap: wrap; }
+#pane-aset select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; flex: none; }
+.adv-kpis .kpi .sub { margin-top: auto; }
+#exp-table td:nth-child(3) { min-width: 420px; }
+#exp-table td:nth-child(5) { max-width: 230px; }
