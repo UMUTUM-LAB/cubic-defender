@@ -11,6 +11,7 @@
 //! peut s'exécuter avant d'être bloqué.
 
 pub mod config;
+pub mod vault;
 
 pub use cubic_privacy;
 
@@ -24,7 +25,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -83,6 +84,41 @@ pub enum MonitorEvent {
     /// Autoprotection : `recovered` (le service a été arrêté anormalement puis
     /// relancé par Windows) ou `harden_failed` (protection partielle).
     SelfProtection { time: u64, kind: String, detail: String },
+    /// Garde anti-exploit : lancement de programme suspect.
+    ExploitBehavior {
+        time: u64,
+        pid: u32,
+        image: String,
+        cmdline: String,
+        parent_pid: u32,
+        parent_image: String,
+        #[serde(flatten)]
+        finding: cubic_behavior::exploit::Finding,
+        actions: Vec<String>,
+    },
+    /// Nouvel exécutable inconnu au score de risque élevé.
+    RiskyFile {
+        time: u64,
+        path: PathBuf,
+        sha256: String,
+        score: u32,
+        level: String,
+        reasons: Vec<String>,
+        signed: bool,
+        quarantine_id: Option<String>,
+    },
+    /// Fichiers remis en état après l'arrêt d'un rançongiciel.
+    FilesRestored {
+        time: u64,
+        image: Option<PathBuf>,
+        restored: usize,
+        failed: usize,
+        set_aside: usize,
+        samples: Vec<PathBuf>,
+        errors: Vec<String>,
+    },
+    /// Première sauvegarde complète des dossiers protégés terminée.
+    VaultReady { time: u64, files: usize, versions: usize, bytes: u64, seconds: f64 },
     Stopped,
 }
 
@@ -111,11 +147,15 @@ pub struct MonitorOptions {
     pub canaries: bool,
     pub attributor: Option<Attributor>,
     pub responder: Option<Responder>,
+    /// Coffre de sauvegarde des documents (protection avancée).
+    pub vault: Option<Arc<Mutex<vault::Vault>>>,
+    /// Score de risque des nouveaux exécutables : (seuil d'alerte, seuil de quarantaine, 0 = jamais).
+    pub risk: Option<(u32, u32)>,
 }
 
 impl MonitorOptions {
     pub fn new(paths: Vec<PathBuf>, settle: Duration, quarantine: Option<Quarantine>) -> Self {
-        Self { paths, settle, quarantine, behavior: true, canaries: false, attributor: None, responder: None }
+        Self { paths, settle, quarantine, behavior: true, canaries: false, attributor: None, responder: None, vault: None, risk: None }
     }
 }
 
@@ -190,6 +230,8 @@ impl Monitor {
             .as_ref()
             .map(|q| std::fs::canonicalize(q.dir()).unwrap_or_else(|_| q.dir().to_path_buf()));
 
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
         let mut analyzer = Analyzer::new();
         if options.behavior && options.canaries {
             for p in &options.paths {
@@ -214,10 +256,34 @@ impl Monitor {
         }
         on_event(MonitorEvent::Started { paths: watched, rules: engine.rule_count() });
 
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop2 = stop.clone();
         let settle = options.settle;
         let vault = options.quarantine;
+        let docs = options.vault.clone();
+        let doc_folders: Vec<PathBuf> = docs
+            .as_ref()
+            .map(|v| v.lock().unwrap().cfg.effective_folders().iter().map(|p| norm(p)).collect())
+            .unwrap_or_default();
+        let auto_restore = docs.as_ref().is_some_and(|v| v.lock().unwrap().cfg.auto_restore);
+        let risk = options.risk;
+        // Messages des threads auxiliaires (première sauvegarde du coffre).
+        let (side_tx, side_rx) = mpsc::channel::<MonitorEvent>();
+        if let Some(v) = docs.clone() {
+            let (folders, stop3) = (doc_folders.clone(), stop.clone());
+            let _ = std::thread::Builder::new().name("cubic-vault".into()).spawn(move || {
+                let t0 = Instant::now();
+                baseline(&v, &folders, &stop3);
+                if !stop3.load(Ordering::Relaxed) {
+                    let st = v.lock().unwrap().stats();
+                    let _ = side_tx.send(MonitorEvent::VaultReady {
+                        time: now_secs(),
+                        files: st.files,
+                        versions: st.versions,
+                        bytes: st.bytes,
+                        seconds: t0.elapsed().as_secs_f64(),
+                    });
+                }
+            });
+        }
 
         let worker = std::thread::Builder::new()
             .name("cubic-monitor".into())
@@ -232,7 +298,12 @@ impl Monitor {
                 // Fichiers déjà analysés sains : (taille, date de modification).
                 // Un fichier inchangé n'est pas ré-analysé (évite les rafales sur Temp).
                 let mut clean: HashMap<PathBuf, (u64, std::time::SystemTime)> = HashMap::new();
+                // Opérations récentes (5 min) pour pouvoir défaire une attaque.
+                let mut recent: std::collections::VecDeque<(u64, Option<u32>, FileOp, PathBuf)> = Default::default();
                 while !stop2.load(Ordering::Relaxed) {
+                    while let Ok(ev) = side_rx.try_recv() {
+                        on_event(ev);
+                    }
                     match rx.recv_timeout(Duration::from_millis(100)) {
                         Ok(Ok(ev)) => {
                             if behavior {
@@ -294,8 +365,18 @@ impl Monitor {
                         if who.as_ref().is_some_and(|(pid, _)| *pid == own_pid) {
                             continue; // nos propres opérations (quarantaine...)
                         }
+                        let pid = who.as_ref().map(|(p, _)| *p);
+                        if docs.is_some() {
+                            let t = now_secs();
+                            while recent.front().is_some_and(|(s, ..)| s + 300 < t) || recent.len() > 200_000 {
+                                recent.pop_front();
+                            }
+                            // Heure réelle de l'opération (l'attribution la retarde).
+                            let real = t.saturating_sub(at.elapsed().as_secs());
+                            recent.push_back((real, pid, op.clone(), path.clone()));
+                        }
                         let act = FileActivity {
-                            pid: who.as_ref().map(|(p, _)| *p),
+                            pid,
                             image: who.and_then(|(_, i)| i),
                             op,
                             path,
@@ -306,7 +387,33 @@ impl Monitor {
                                 (Some(r), cubic_behavior::Level::Block) => r(&verdict),
                                 _ => vec![],
                             };
+                            let killed = match verdict.actor {
+                                cubic_behavior::Actor::Process { pid } => actions.iter().any(|a| a == &killed_action(pid)),
+                                _ => false,
+                            };
+                            let undo = (auto_restore && killed && verdict.level == cubic_behavior::Level::Block).then(|| {
+                                let cubic_behavior::Actor::Process { pid } = verdict.actor else { unreachable!() };
+                                let mine: Vec<&(u64, Option<u32>, FileOp, PathBuf)> = recent.iter().filter(|(_, p, ..)| *p == Some(pid)).collect();
+                                let since = mine.iter().map(|(s, ..)| *s).min().unwrap_or_else(now_secs);
+                                let touched: Vec<vault::Touched> = mine.iter().map(|(_, _, op, path)| vault::Touched { op: op.clone(), path: path.clone() }).collect();
+                                (verdict.image.clone(), since, touched)
+                            });
                             on_event(MonitorEvent::Behavior { time: now_secs(), verdict, actions });
+                            if let (Some((image, since, touched)), Some(v)) = (undo, &docs) {
+                                let rep = vault::undo_attack(&v.lock().unwrap(), &touched, since);
+                                for p in &rep.restored {
+                                    clean.remove(p);
+                                }
+                                on_event(MonitorEvent::FilesRestored {
+                                    time: now_secs(),
+                                    image,
+                                    restored: rep.restored.len(),
+                                    failed: rep.failed.len(),
+                                    set_aside: rep.set_aside.len(),
+                                    samples: rep.restored.iter().take(10).cloned().collect(),
+                                    errors: rep.failed.iter().take(10).map(|(p, e)| format!("{} : {e}", p.display())).collect(),
+                                });
+                            }
                         }
                     }
 
@@ -343,7 +450,54 @@ impl Monitor {
                                     quarantine_error: qerr,
                                 });
                             }
-                            ScanEvent::Scanned(_) | ScanEvent::Skipped { .. } => {
+                            ScanEvent::Scanned(r) => {
+                                let path = r.path;
+                                // Coffre : nouvelle version saine d'un document protégé.
+                                if let Some(v) = &docs {
+                                    let mut v = v.lock().unwrap();
+                                    if v.should_protect(&path, &doc_folders) {
+                                        let _ = v.backup(&path);
+                                    }
+                                }
+                                // Score de risque d'un nouvel exécutable.
+                                if let Some((alert, quar)) = risk {
+                                    if is_exe_name(&path) {
+                                        if let Some(rr) = cubic_engine::risk::assess_file(&path) {
+                                            if rr.score >= alert {
+                                                let qid = if quar > 0 && rr.score >= quar {
+                                                    vault.as_ref().and_then(|q| {
+                                                        let det = Detection {
+                                                            rule: "Heuristique.ScoreDeRisque".into(),
+                                                            namespace: "risk".into(),
+                                                            description: Some(format!("score {} / 100", rr.score)),
+                                                        };
+                                                        q.add(&path, &[det]).ok().map(|e| e.id)
+                                                    })
+                                                } else {
+                                                    None
+                                                };
+                                                on_event(MonitorEvent::RiskyFile {
+                                                    time: now_secs(),
+                                                    path: path.clone(),
+                                                    sha256: rr.sha256.clone(),
+                                                    score: rr.score,
+                                                    level: rr.level.to_string(),
+                                                    reasons: rr.reasons.iter().filter(|r| r.points > 0).map(|r| r.text.clone()).collect(),
+                                                    signed: rr.signed,
+                                                    quarantine_id: qid,
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(st) = stamp {
+                                    if clean.len() > 50_000 {
+                                        clean.clear();
+                                    }
+                                    clean.insert(path, st);
+                                }
+                            }
+                            ScanEvent::Skipped { .. } => {
                                 if let Some(st) = stamp {
                                     if clean.len() > 50_000 {
                                         clean.clear();
@@ -385,6 +539,48 @@ impl Monitor {
 impl Drop for Monitor {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Texte d'action produit par le répondeur quand il a arrêté le processus.
+pub fn killed_action(pid: u32) -> String {
+    format!("processus {pid} arrêté")
+}
+
+fn is_exe_name(p: &Path) -> bool {
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "exe" | "scr" | "com" | "pif" | "cpl")
+}
+
+/// Première sauvegarde : parcourt les dossiers protégés, doucement.
+fn baseline(v: &Mutex<vault::Vault>, folders: &[PathBuf], stop: &AtomicBool) {
+    let mut stack: Vec<PathBuf> = folders.to_vec();
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            let p = e.path();
+            if ft.is_symlink() {
+                continue; // jonctions (« Ma musique »...) : évite les boucles
+            }
+            if ft.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            {
+                let mut g = v.lock().unwrap();
+                if !g.should_protect(&p, folders) {
+                    continue;
+                }
+                let _ = g.backup(&p);
+            }
+            // Ménage les disques : ~1 ms par fichier + 4 ms par Mo.
+            std::thread::sleep(Duration::from_millis(1 + size / (256 * 1024)));
+        }
     }
 }
 
@@ -483,6 +679,61 @@ mod tests {
         mon.stop();
         let v = found.expect("comportement de rançongiciel non détecté");
         assert!(v.score >= cubic_behavior::BLOCK_SCORE, "{v:?}");
+    }
+
+    #[test]
+    fn ransomware_is_stopped_and_files_restored_from_vault() {
+        let work = tempfile::tempdir().unwrap();
+        let watched = norm(&work.path().join("Documents"));
+        fs::create_dir(&watched).unwrap();
+        let originals: Vec<String> = (0..30).map(|i| format!("Document {i} : contenu important. ").repeat(40)).collect();
+        for (i, t) in originals.iter().enumerate() {
+            fs::write(watched.join(format!("doc{i}.txt")), t).unwrap();
+        }
+        let cfg = vault::VaultConfig { folders: vec![watched.clone()], ..Default::default() };
+        let v = Arc::new(Mutex::new(vault::Vault::open(&work.path().join("data"), cfg).unwrap()));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let ev2 = events.clone();
+        let mut opts = MonitorOptions::new(vec![watched.clone()], Duration::from_millis(300), None);
+        opts.vault = Some(v.clone());
+        // Tout est attribué au « processus » 4242, que le répondeur « arrête ».
+        opts.attributor = Some(Arc::new(|_p: &Path| Some((4242, Some(PathBuf::from("C:/x/evil.exe"))))));
+        opts.responder = Some(Arc::new(|_v: &Verdict| vec![killed_action(4242)]));
+        let mon = Monitor::start(Arc::new(Engine::new().unwrap()), opts, move |e| ev2.lock().unwrap().push(e)).unwrap();
+        // Attend la première sauvegarde.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !events.lock().unwrap().iter().any(|e| matches!(e, MonitorEvent::VaultReady { .. })) {
+            assert!(Instant::now() < deadline, "première sauvegarde trop longue");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(v.lock().unwrap().stats().files, 30);
+        std::thread::sleep(Duration::from_millis(1100)); // versions datées d'avant l'attaque
+
+        let mut x: u32 = 777;
+        for i in 0..30 {
+            let p = watched.join(format!("doc{i}.txt"));
+            let data: Vec<u8> = (0..2000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+            fs::write(&p, data).unwrap();
+            fs::rename(&p, watched.join(format!("doc{i}.txt.locked"))).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let restored = loop {
+            if let Some(r) = events.lock().unwrap().iter().find_map(|e| match e { MonitorEvent::FilesRestored { restored, .. } => Some(*restored), _ => None }) {
+                break Some(r);
+            }
+            if Instant::now() > deadline { break None; }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        // Laisse le temps à la fin de l'attaque d'être vue (les derniers fichiers).
+        std::thread::sleep(Duration::from_millis(500));
+        mon.stop();
+        let restored = restored.expect("aucune restauration");
+        assert!(restored >= 1, "{restored}");
+        // Tous les fichiers touchés avant le blocage sont revenus ; les copies chiffrées sont mises de côté.
+        let back = (0..30).filter(|i| fs::read_to_string(watched.join(format!("doc{i}.txt"))).ok().as_deref() == Some(originals[*i].as_str())).count();
+        assert_eq!(back, restored, "fichiers restaurés = fichiers revenus intacts");
+        let left = (0..30).filter(|i| watched.join(format!("doc{i}.txt.locked")).exists()).count();
+        assert_eq!(left + back, 30);
     }
 
     #[test]

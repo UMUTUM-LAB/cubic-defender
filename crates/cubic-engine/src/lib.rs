@@ -7,6 +7,7 @@
 
 pub mod bundle;
 pub mod quarantine;
+pub mod risk;
 pub mod targets;
 
 use serde::Serialize;

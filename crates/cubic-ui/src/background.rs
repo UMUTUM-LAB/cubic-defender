@@ -81,6 +81,21 @@ pub fn toast_for(ev: &Value, s: &UiSettings) -> Option<(String, String)> {
         "new_program_online" if s.notify_new_programs => {
             Some(("Nouveau programme sur Internet".into(), format!("{} se connecte pour la première fois ({}).", st("name"), st("remote"))))
         }
+        "exploit_behavior" if st("severity") != "moyenne" => {
+            let stopped = ev.get("actions").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str().is_some_and(|t| t.contains("arrêté") && !t.contains("non arrêté"))));
+            Some((
+                format!("{}{}", st("title"), if stopped { " : bloqué" } else { "" }),
+                format!("{} → {}", file_name(st("parent_image")), file_name(st("image"))),
+            ))
+        }
+        "risky_file" => {
+            let score = ev.get("score").and_then(Value::as_u64).unwrap_or(0);
+            Some(("Programme inconnu à risque".into(), format!("{} · score de risque {score}/100. Ne l'ouvrez pas si vous n'êtes pas sûr de sa provenance.", file_name(st("path")))))
+        }
+        "files_restored" => {
+            let n = ev.get("restored").and_then(Value::as_u64).unwrap_or(0);
+            (n > 0).then(|| ("Fichiers récupérés".into(), format!("{n} fichier(s) touché(s) par le rançongiciel ont été remis dans leur état d'origine.")))
+        }
         "scan_finished" => {
             let n = ev.get("threats").and_then(Value::as_u64).unwrap_or(0);
             (n > 0).then(|| ("Analyse automatique terminée".into(), format!("{n} menace(s) trouvée(s) et traitée(s).")))
@@ -191,6 +206,10 @@ mod tests {
         assert!(toast_for(&json!({"event":"exfiltration_suspected","name":"a","sent":10485760,"severity":"high"}), &s).unwrap().1.contains("10.0 Mo"));
         assert!(toast_for(&json!({"event":"exfiltration_suspected","name":"OneDrive","sent":1,"severity":"info"}), &s).is_none());
         assert!(toast_for(&json!({"event":"scan_finished","threats":0}), &s).is_none());
+        assert!(toast_for(&json!({"event":"exploit_behavior","severity":"moyenne","title":"x"}), &s).is_none());
+        let t = toast_for(&json!({"event":"exploit_behavior","severity":"critique","title":"Document piégé","image":"C:\\W\\powershell.exe","parent_image":"C:\\O\\WINWORD.EXE","actions":["« powershell.exe » arrêté"]}), &s).unwrap();
+        assert!(t.0.ends_with("bloqué") && t.1.contains("WINWORD.EXE"), "{t:?}");
+        assert!(toast_for(&json!({"event":"files_restored","restored":3}), &s).unwrap().1.contains('3'));
         assert!(toast_for(&json!({"event":"self_protection","kind":"recovered"}), &s).is_some());
         let off = UiSettings { notifications: false, ..Default::default() };
         assert!(toast_for(&json!({"event":"self_protection","kind":"recovered"}), &off).is_none());

@@ -25,7 +25,7 @@ cubic-privacy = { path = "../cubic-privacy" }
 
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
-windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Security", "Win32_Security_Authorization"] }
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Security", "Win32_Security_Authorization", "Wdk_System_Threading"] }
 ferrisetw.workspace = true
 
 [build-dependencies]

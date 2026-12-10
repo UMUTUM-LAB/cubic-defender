@@ -96,7 +96,7 @@ const EVENTS_TAIL: u64 = 2 * 1024 * 1024;
 /// Lit les lignes « threat » et « behavior » de la fin du journal du service,
 /// de la plus récente à la plus ancienne. Ne lit jamais plus de 2 Mo.
 fn read_threat_events() -> Vec<serde_json::Value> {
-    read_events(&["threat", "behavior", "self_protection"], usize::MAX)
+    read_events(&["threat", "behavior", "self_protection", "exploit_behavior", "risky_file", "files_restored"], usize::MAX)
 }
 
 /// Derniers événements du journal du service dont le type est dans `kinds` (plus récents d'abord).
@@ -1192,8 +1192,145 @@ fn main() {
             ui_settings_save,
             notify_test,
             app_update_check,
-            app_update_install
+            app_update_install,
+            advanced_overview,
+            advanced_save,
+            vault_list,
+            vault_restore,
+            risk_analyze,
+            exploit_check
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer l'interface");
+}
+
+// ---------------------------------------------------------------------------
+// Protection avancée : garde anti-exploit, score de risque, coffre anti-rançongiciel.
+// ---------------------------------------------------------------------------
+
+/// Réglages, état du coffre et derniers événements de la protection avancée.
+#[tauri::command]
+async fn advanced_overview() -> Result<serde_json::Value, String> {
+    background(|| {
+        let cfg = Config::load_or_default(&data_dir().join("config.json"));
+        let (hist, _) = cubic_monitor::vault::read_index(&cubic_monitor::vault::index_path(&data_dir()));
+        let mut shas = std::collections::HashMap::new();
+        let mut by_ext: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        for h in &hist {
+            for v in &h.versions {
+                shas.insert(v.sha256.clone(), v.size);
+            }
+            let ext = h.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            *by_ext.entry(ext).or_default() += 1;
+        }
+        let mut exts: Vec<(String, u64)> = by_ext.into_iter().collect();
+        exts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        exts.truncate(6);
+        let versions: usize = hist.iter().map(|h| h.versions.len()).sum();
+        let last = hist.iter().flat_map(|h| h.versions.iter().map(|v| v.saved)).max();
+        let events = read_events(&["exploit_behavior", "risky_file", "files_restored", "behavior", "vault_ready"], 200);
+        serde_json::json!({
+            "service": elevate::service_state(),
+            "behavior": cfg.behavior,
+            "canaries": cfg.canaries,
+            "kill_ransomware": cfg.kill_ransomware,
+            "settings": cfg.advanced,
+            "folders": cfg.advanced.vault.effective_folders(),
+            "vault": {
+                "files": hist.len(),
+                "versions": versions,
+                "bytes": shas.values().sum::<u64>(),
+                "max_bytes": cfg.advanced.vault.max_total_mb * 1024 * 1024,
+                "last_backup": last,
+                "by_ext": exts,
+            },
+            "events": events,
+            "now": cubic_privacy::now_secs(),
+        })
+    })
+    .await
+}
+
+/// Enregistre les réglages de la protection avancée (administrateur).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn advanced_save(
+    exploit_guard: bool,
+    exploit_block: String,
+    risk: bool,
+    risk_alert: u32,
+    risk_quarantine: u32,
+    vault: bool,
+    vault_gb: u64,
+    auto_restore: bool,
+) -> Result<String, String> {
+    if !["off", "critique", "haute"].contains(&exploit_block.as_str()) || !(1..=100).contains(&risk_alert) || risk_quarantine > 100 || !(1..=1000).contains(&vault_gb) {
+        return Err("réglage invalide".into());
+    }
+    let onoff = |b: bool| if b { "on" } else { "off" }.to_string();
+    run_admin(
+        "cubic-defender-service.exe",
+        vec![
+            "configure".into(),
+            "--exploit-guard".into(),
+            onoff(exploit_guard),
+            "--exploit-block".into(),
+            exploit_block,
+            "--risk".into(),
+            onoff(risk),
+            "--risk-alert".into(),
+            risk_alert.to_string(),
+            "--risk-quarantine".into(),
+            risk_quarantine.to_string(),
+            "--vault".into(),
+            onoff(vault),
+            "--vault-gb".into(),
+            vault_gb.to_string(),
+            "--auto-restore".into(),
+            onoff(auto_restore),
+        ],
+    )
+    .await
+}
+
+/// Fichiers du coffre (les plus récemment sauvegardés d'abord).
+#[tauri::command]
+async fn vault_list(filter: String, limit: usize) -> Result<Vec<cubic_monitor::vault::FileHistory>, String> {
+    background(move || {
+        let (mut hist, _) = cubic_monitor::vault::read_index(&cubic_monitor::vault::index_path(&data_dir()));
+        let f = filter.to_lowercase();
+        if !f.is_empty() {
+            hist.retain(|h| h.path.to_string_lossy().to_lowercase().contains(&f));
+        }
+        hist.sort_by_key(|h| std::cmp::Reverse(h.versions.last().map(|v| v.saved).unwrap_or(0)));
+        hist.truncate(limit.clamp(1, 500));
+        hist
+    })
+    .await
+}
+
+/// Restaure une version d'un fichier (administrateur : le coffre est protégé).
+#[tauri::command]
+async fn vault_restore(path: String, version: usize, to: Option<String>) -> Result<String, String> {
+    let mut args = vec!["protect".into(), "vault-restore".into(), admin_arg(&path)?, "--version".into(), version.max(1).to_string()];
+    if let Some(t) = to.filter(|t| !t.is_empty()) {
+        args.push("--to".into());
+        args.push(admin_arg(&t)?);
+    }
+    run_admin("cubic-defender.exe", args).await
+}
+
+/// Score de risque d'un exécutable choisi par l'utilisateur.
+#[tauri::command]
+async fn risk_analyze(path: String) -> Result<Option<cubic_engine::risk::RiskReport>, String> {
+    background(move || cubic_engine::risk::assess_file(std::path::Path::new(&path))).await
+}
+
+/// Teste les règles anti-exploit sur un lancement décrit par l'utilisateur.
+#[tauri::command]
+async fn exploit_check(image: String, parent: String, cmdline: String) -> Result<Vec<cubic_behavior::exploit::Finding>, String> {
+    background(move || {
+        cubic_behavior::exploit::evaluate_all(&cubic_behavior::exploit::ProcStart { pid: 0, image, cmdline, parent_pid: 0, parent_image: parent })
+    })
+    .await
 }

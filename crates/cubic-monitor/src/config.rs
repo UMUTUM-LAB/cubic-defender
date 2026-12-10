@@ -35,6 +35,42 @@ pub struct Config {
     pub usb_autoscan: bool,
     /// Confidentialité : trafic par programme et alertes de fuite.
     pub privacy: cubic_privacy::usage::UsageConfig,
+    /// Protection avancée : garde anti-exploit, score de risque, coffre anti-rançongiciel.
+    pub advanced: AdvancedConfig,
+}
+
+/// Protection avancée.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AdvancedConfig {
+    /// Garde anti-exploit : surveiller les lancements de programmes.
+    pub exploit_guard: bool,
+    /// Arrêter les lancements de gravité critique (document piégé, suppression des sauvegardes...).
+    pub exploit_block: bool,
+    /// Arrêter aussi les lancements de gravité haute.
+    pub exploit_block_high: bool,
+    /// Score de risque des nouveaux exécutables (Téléchargements, Bureau, Temp...).
+    pub risk_scoring: bool,
+    /// Score à partir duquel on alerte (0-100).
+    pub risk_alert_score: u32,
+    /// Mettre en quarantaine un nouvel exécutable dont le score dépasse `risk_quarantine_score` (0 = jamais).
+    pub risk_quarantine_score: u32,
+    /// Coffre de sauvegarde des documents.
+    pub vault: crate::vault::VaultConfig,
+}
+
+impl Default for AdvancedConfig {
+    fn default() -> Self {
+        Self {
+            exploit_guard: true,
+            exploit_block: true,
+            exploit_block_high: false,
+            risk_scoring: true,
+            risk_alert_score: 60,
+            risk_quarantine_score: 0,
+            vault: Default::default(),
+        }
+    }
 }
 
 /// Analyse planifiée (heure locale). Si l'ordinateur était éteint à l'heure
@@ -109,6 +145,7 @@ impl Default for Config {
             schedule: Schedule::default(),
             usb_autoscan: true,
             privacy: Default::default(),
+            advanced: Default::default(),
         }
     }
 }

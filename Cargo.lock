@@ -1149,7 +1149,9 @@ version = "0.14.0"
 dependencies = [
  "anyhow",
  "clap",
+ "cubic-behavior",
  "cubic-engine",
+ "cubic-monitor",
  "cubic-net",
  "cubic-osint",
  "cubic-privacy",
@@ -1253,6 +1255,7 @@ version = "0.14.0"
 name = "cubic-ui"
 version = "0.14.0"
 dependencies = [
+ "cubic-behavior",
  "cubic-engine",
  "cubic-monitor",
  "cubic-net",

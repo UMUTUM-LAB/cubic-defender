@@ -96,6 +96,66 @@ enum Command {
         #[command(subcommand)]
         action: FirewallAction,
     },
+    /// Protection avancée : score de risque, garde anti-exploit, coffre anti-rançongiciel
+    Protect {
+        #[command(subcommand)]
+        action: ProtectAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProtectAction {
+    /// Score de risque d'un exécutable (indices statiques, sans signature connue)
+    Analyze {
+        file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Teste les règles de la garde anti-exploit sur un lancement de programme
+    CheckLaunch {
+        /// Programme lancé (chemin complet)
+        #[arg(long)]
+        image: String,
+        /// Programme parent (chemin complet)
+        #[arg(long, default_value = "")]
+        parent: String,
+        /// Ligne de commande
+        #[arg(long, default_value = "")]
+        cmd: String,
+    },
+    /// État du coffre de sauvegarde des documents
+    VaultStatus {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Liste les fichiers sauvegardés (filtre sur le chemin)
+    VaultList {
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restaure un fichier depuis le coffre (administrateur)
+    VaultRestore {
+        /// Chemin d'origine du fichier
+        path: PathBuf,
+        /// Version (1 = la plus ancienne ; par défaut la plus récente)
+        #[arg(long)]
+        version: Option<usize>,
+        /// Restaurer vers ce fichier au lieu de l'emplacement d'origine
+        #[arg(long)]
+        to: Option<PathBuf>,
+    },
+    /// Restaure tous les fichiers d'un dossier tels qu'ils étaient avant une date (administrateur)
+    VaultRollback {
+        /// Dossier à restaurer
+        folder: PathBuf,
+        /// Date limite, en secondes Unix (versions sauvegardées avant)
+        #[arg(long)]
+        before: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -520,6 +580,7 @@ fn run() -> Result<ExitCode> {
         Command::Osint { action } => run_osint(action),
         Command::Privacy { action } => run_privacy(action),
         Command::Firewall { action } => run_firewall(action),
+        Command::Protect { action } => run_protect(action),
 
         Command::Quarantine { action } => {
             let vault = Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?;
@@ -1256,4 +1317,104 @@ fn print_vulns(list: &[cubic_osint::vulns::ProductVulns]) {
         }
     }
     println!("{}", cubic_osint::vulns::NVD_NOTICE);
+}
+
+fn run_protect(action: ProtectAction) -> Result<ExitCode> {
+    use cubic_monitor::vault;
+    let data = cubic_engine::data_dir();
+    match action {
+        ProtectAction::Analyze { file, json } => {
+            let Some(r) = cubic_engine::risk::assess_file(&file) else {
+                anyhow::bail!("{} n'est pas un exécutable Windows lisible", file.display());
+            };
+            if json {
+                println!("{}", serde_json::to_string(&r)?);
+            } else {
+                println!("Score de risque : {}/100 ({})", r.score, match r.level { "eleve" => "élevé", l => l });
+                if let Some(s) = &r.signer {
+                    println!("Signé par : {s}");
+                }
+                for x in &r.reasons {
+                    println!("  {:+4}  {}", x.points, x.text);
+                }
+            }
+            Ok(if r.score >= cubic_engine::risk::HIGH { ExitCode::from(1) } else { ExitCode::SUCCESS })
+        }
+        ProtectAction::CheckLaunch { image, parent, cmd } => {
+            let ev = cubic_behavior::exploit::ProcStart { pid: 0, image, cmdline: cmd, parent_pid: 0, parent_image: parent };
+            let all = cubic_behavior::exploit::evaluate_all(&ev);
+            if all.is_empty() {
+                println!("Aucune règle ne correspond : lancement normal.");
+                return Ok(ExitCode::SUCCESS);
+            }
+            for f in all {
+                println!("[{:?}] {} ({}, {})", f.severity, f.title, f.rule, f.mitre);
+                println!("    {}", f.explanation);
+            }
+            Ok(ExitCode::from(1))
+        }
+        ProtectAction::VaultStatus { json } => {
+            let (hist, _) = vault::read_index(&vault::index_path(&data));
+            let versions: usize = hist.iter().map(|h| h.versions.len()).sum();
+            let mut shas = std::collections::HashMap::new();
+            for h in &hist {
+                for v in &h.versions {
+                    shas.insert(v.sha256.clone(), v.size);
+                }
+            }
+            let bytes: u64 = shas.values().sum();
+            let last = hist.iter().flat_map(|h| h.versions.iter().map(|v| v.saved)).max();
+            if json {
+                println!("{}", serde_json::json!({ "files": hist.len(), "versions": versions, "bytes": bytes, "last_backup": last }));
+            } else {
+                println!("Coffre : {} fichier(s), {versions} version(s), {} Mo ; dernière sauvegarde : {}", hist.len(), bytes / 1_048_576, ago(last));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProtectAction::VaultList { filter, limit, json } => {
+            let (mut hist, _) = vault::read_index(&vault::index_path(&data));
+            if let Some(f) = filter {
+                let f = f.to_lowercase();
+                hist.retain(|h| h.path.to_string_lossy().to_lowercase().contains(&f));
+            }
+            hist.sort_by_key(|h| std::cmp::Reverse(h.versions.last().map(|v| v.saved).unwrap_or(0)));
+            hist.truncate(limit);
+            if json {
+                println!("{}", serde_json::to_string(&hist)?);
+            } else {
+                for h in hist {
+                    println!("{}  ({} version(s), dernière {})", h.path.display(), h.versions.len(), ago(h.versions.last().map(|v| v.saved)));
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProtectAction::VaultRestore { path, version, to } => {
+            let v = vault::Vault::open(&data, Default::default()).context("ouverture du coffre (administrateur requis)")?;
+            let h = v.history(&path).with_context(|| format!("{} n'est pas dans le coffre", path.display()))?;
+            let ver = match version {
+                Some(n) => h.versions.get(n.checked_sub(1).context("versions numérotées à partir de 1")?).context("version inexistante")?,
+                None => h.versions.last().context("aucune version")?,
+            };
+            let dest = to.unwrap_or_else(|| path.clone());
+            v.restore_to(&ver.sha256, &dest).map_err(anyhow::Error::msg)?;
+            println!("Restauré vers {}", dest.display());
+            Ok(ExitCode::SUCCESS)
+        }
+        ProtectAction::VaultRollback { folder, before } => {
+            let v = vault::Vault::open(&data, Default::default()).context("ouverture du coffre (administrateur requis)")?;
+            let (hist, _) = vault::read_index(&vault::index_path(&data));
+            let fk = folder.to_string_lossy().to_lowercase();
+            let touched: Vec<vault::Touched> = hist
+                .iter()
+                .filter(|h| h.path.to_string_lossy().to_lowercase().starts_with(&fk))
+                .map(|h| vault::Touched { op: cubic_behavior::FileOp::Write, path: h.path.clone() })
+                .collect();
+            let rep = vault::undo_attack(&v, &touched, before);
+            println!("{} fichier(s) restauré(s), {} échec(s)", rep.restored.len(), rep.failed.len());
+            for (p, e) in rep.failed.iter().take(20) {
+                println!("  échec : {} : {e}", p.display());
+            }
+            Ok(if rep.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        }
+    }
 }

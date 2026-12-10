@@ -24,6 +24,8 @@ mod planner;
 mod selfprotect;
 mod traffic;
 #[cfg(windows)]
+mod exploitguard;
+#[cfg(windows)]
 mod winetw;
 #[cfg(windows)]
 mod winsvc;
@@ -88,6 +90,30 @@ enum Command {
         /// Seuil de l'alerte de fuite de données (Mo envoyés en 10 minutes)
         #[arg(long)]
         exfil_mb: Option<u64>,
+        /// Garde anti-exploit : on ou off
+        #[arg(long)]
+        exploit_guard: Option<String>,
+        /// Arrêt des lancements suspects : off, critique ou haute
+        #[arg(long)]
+        exploit_block: Option<String>,
+        /// Score de risque des nouveaux exécutables : on ou off
+        #[arg(long)]
+        risk: Option<String>,
+        /// Seuil d'alerte du score de risque (1-100)
+        #[arg(long)]
+        risk_alert: Option<u32>,
+        /// Seuil de mise en quarantaine du score de risque (0 = jamais)
+        #[arg(long)]
+        risk_quarantine: Option<u32>,
+        /// Coffre de sauvegarde des documents : on ou off
+        #[arg(long)]
+        vault: Option<String>,
+        /// Taille maximale du coffre (Go)
+        #[arg(long)]
+        vault_gb: Option<u64>,
+        /// Restauration automatique après un rançongiciel : on ou off
+        #[arg(long)]
+        auto_restore: Option<String>,
     },
     /// Installe une nouvelle version téléchargée par l'interface (administrateur)
     AppUpdate {
@@ -152,7 +178,7 @@ fn run(cli: Cli) -> Result<()> {
             monitor.stop();
             Ok(())
         }
-        Command::Configure { schedule, frequency, day, time, usb, new_apps, exfil_mb } => {
+        Command::Configure { schedule, frequency, day, time, usb, new_apps, exfil_mb, exploit_guard, exploit_block, risk, risk_alert, risk_quarantine, vault, vault_gb, auto_restore } => {
             let mut cfg = Config::load_or_create(&cfg_path).with_context(|| format!("lecture de {}", cfg_path.display()))?;
             let s = &mut cfg.schedule;
             match schedule.as_deref() {
@@ -193,10 +219,50 @@ fn run(cli: Cli) -> Result<()> {
                 anyhow::ensure!((1..=100_000).contains(&mb), "--exfil-mb : entre 1 et 100000");
                 cfg.privacy.exfil_threshold_mb = mb;
             }
+            let onoff = |v: &str, flag: &str| -> Result<bool> {
+                match v {
+                    "on" => Ok(true),
+                    "off" => Ok(false),
+                    _ => anyhow::bail!("--{flag} attend on ou off"),
+                }
+            };
+            let a = &mut cfg.advanced;
+            if let Some(v) = exploit_guard {
+                a.exploit_guard = onoff(&v, "exploit-guard")?;
+            }
+            if let Some(v) = exploit_block {
+                (a.exploit_block, a.exploit_block_high) = match v.as_str() {
+                    "off" => (false, false),
+                    "critique" => (true, false),
+                    "haute" => (true, true),
+                    _ => anyhow::bail!("--exploit-block attend off, critique ou haute"),
+                };
+            }
+            if let Some(v) = risk {
+                a.risk_scoring = onoff(&v, "risk")?;
+            }
+            if let Some(v) = risk_alert {
+                anyhow::ensure!((1..=100).contains(&v), "--risk-alert : entre 1 et 100");
+                a.risk_alert_score = v;
+            }
+            if let Some(v) = risk_quarantine {
+                anyhow::ensure!(v <= 100, "--risk-quarantine : entre 0 et 100");
+                a.risk_quarantine_score = v;
+            }
+            if let Some(v) = vault {
+                a.vault.enabled = onoff(&v, "vault")?;
+            }
+            if let Some(g) = vault_gb {
+                anyhow::ensure!((1..=1000).contains(&g), "--vault-gb : entre 1 et 1000");
+                a.vault.max_total_mb = g * 1024;
+            }
+            if let Some(v) = auto_restore {
+                a.vault.auto_restore = onoff(&v, "auto-restore")?;
+            }
             cfg.save(&cfg_path).with_context(|| format!("écriture de {}", cfg_path.display()))?;
             println!(
                 "Réglages enregistrés : {}",
-                serde_json::to_string(&serde_json::json!({ "schedule": cfg.schedule, "usb_autoscan": cfg.usb_autoscan, "privacy": cfg.privacy }))?
+                serde_json::to_string(&serde_json::json!({ "schedule": cfg.schedule, "usb_autoscan": cfg.usb_autoscan, "privacy": cfg.privacy, "advanced": cfg.advanced }))?
             );
             Ok(())
         }
@@ -232,6 +298,8 @@ pub struct Protection {
     updater: Option<std::thread::JoinHandle<()>>,
     planner: Option<planner::Planner>,
     traffic: Option<traffic::Traffic>,
+    #[cfg(windows)]
+    guard: Option<exploitguard::ExploitGuard>,
 }
 
 impl Protection {
@@ -251,7 +319,11 @@ impl Protection {
             m.stop();
         }
         #[cfg(windows)]
-        winetw::stop_session();
+        {
+            drop(self.guard.take());
+            exploitguard::stop_session();
+            winetw::stop_session();
+        }
     }
 }
 
@@ -280,8 +352,31 @@ fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
     } else {
         None
     };
-    let mut opts = MonitorOptions::new(cfg.watch_paths.clone(), Duration::from_millis(cfg.settle_ms), quarantine);
+    // Les dossiers du coffre sont aussi surveillés (sauvegarde à chaque modification).
+    let mut paths = cfg.watch_paths.clone();
+    let vault_cfg = &cfg.advanced.vault;
+    if cfg.behavior && vault_cfg.enabled {
+        for f in vault_cfg.effective_folders() {
+            let k = f.to_string_lossy().to_lowercase();
+            if !paths.iter().any(|p| {
+                let pk = p.to_string_lossy().to_lowercase();
+                k == pk || k.starts_with(&format!("{pk}\\"))
+            }) {
+                paths.push(f);
+            }
+        }
+    }
+    let mut opts = MonitorOptions::new(paths, Duration::from_millis(cfg.settle_ms), quarantine);
     opts.behavior = cfg.behavior;
+    if cfg.behavior && vault_cfg.enabled {
+        match cubic_monitor::vault::Vault::open(&data, vault_cfg.clone()) {
+            Ok(v) => opts.vault = Some(Arc::new(Mutex::new(v))),
+            Err(e) => sink(MonitorEvent::ScanError { path: cubic_monitor::vault::vault_dir(&data), error: format!("coffre indisponible : {e}") }),
+        }
+    }
+    if cfg.advanced.risk_scoring {
+        opts.risk = Some((cfg.advanced.risk_alert_score.clamp(1, 100), cfg.advanced.risk_quarantine_score));
+    }
     opts.canaries = cfg.behavior && cfg.canaries;
     #[cfg(windows)]
     if cfg.behavior {
@@ -366,7 +461,17 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
     };
     let planner = cfg_path.map(|p| planner::start(p.to_path_buf(), sink.clone()));
     let traffic = traffic::start(cfg, cfg_path.map(|p| p.to_path_buf()), sink.clone());
-    Ok(Protection { monitor, stop, updater, planner, traffic })
+    #[cfg(windows)]
+    let guard = exploitguard::start(&cfg.advanced, sink.clone());
+    Ok(Protection {
+        monitor,
+        stop,
+        updater,
+        planner,
+        traffic,
+        #[cfg(windows)]
+        guard,
+    })
 }
 
 /// Ajoute un événement au journal du service (en dehors de la surveillance).
@@ -422,6 +527,25 @@ fn print_event(ev: &MonitorEvent) {
             received / 1_048_576
         ),
         MonitorEvent::SelfProtection { kind, detail, .. } => println!("AUTOPROTECTION [{kind}] {detail}"),
+        MonitorEvent::ExploitBehavior { image, cmdline, parent_image, finding, actions, .. } => {
+            println!("EXPLOIT  [{:?}] {} ({})", finding.severity, finding.title, finding.mitre);
+            println!("         {parent_image} -> {image}");
+            if !cmdline.is_empty() {
+                println!("         {cmdline}");
+            }
+            for a in actions {
+                println!("         -> {a}");
+            }
+        }
+        MonitorEvent::RiskyFile { path, score, quarantine_id, .. } => {
+            println!("RISQUE   {score}/100  {}{}", path.display(), quarantine_id.as_ref().map(|q| format!(" (quarantaine {q})")).unwrap_or_default())
+        }
+        MonitorEvent::FilesRestored { restored, failed, set_aside, .. } => {
+            println!("COFFRE   {restored} fichier(s) restauré(s), {set_aside} mis de côté, {failed} échec(s)")
+        }
+        MonitorEvent::VaultReady { files, bytes, seconds, .. } => {
+            println!("COFFRE   première sauvegarde : {files} fichier(s), {} Mo en {seconds:.0} s", bytes / 1_048_576)
+        }
         MonitorEvent::Stopped => println!("Protection arrêtée."),
     }
 }

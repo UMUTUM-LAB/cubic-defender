@@ -25,6 +25,10 @@
     <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3z"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 7.2a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><rect x="9" y="10.5" width="6" height="5" rx="1"/><path d="M10.2 10.5V9a1.8 1.8 0 0 1 3.6 0v1.5"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="4"/><path d="M12 8v1.5M12 14.5V16M8 12h1.5M14.5 12H16M6 20v1.5M18 20v1.5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L5 13.5h6L10 22l8-11.5h-6z"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></symbol>
     <symbol id="i-wall" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 10h18M3 14.5h18M9 5v5M15 10v4.5M9 14.5V19"/></symbol>
   </svg>
 
@@ -40,6 +44,7 @@
       <button class="nav" data-view="network" title="Réseau"><svg><use href="#i-net"/></svg><span class="nav-label">Réseau</span><span class="badge" id="nav-net" hidden></span></button>
       <button class="nav" data-view="map" title="Carte des menaces"><svg><use href="#i-globe"/></svg><span class="nav-label">Carte</span><span class="badge" id="nav-map" hidden></span></button>
       <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
+      <button class="nav" data-view="advanced" title="Protection avancée"><svg><use href="#i-lock"/></svg><span class="nav-label">Protection avancée</span><span class="badge" id="nav-adv" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
       <button class="nav nav-settings" data-view="settings" title="Réglages"><svg><use href="#i-gear"/></svg><span class="nav-label">Réglages</span></button>
       <button class="nav nav-about" data-view="about" title="À propos de CUBIC DEFENDER"><svg><use href="#i-info"/></svg><span class="nav-label">À propos</span></button>
@@ -152,6 +157,7 @@
           <ul class="mod-list" id="mod-list">
             <li data-mod="rt"><i></i><div><strong>Protection en temps réel</strong><span>–</span></div></li>
             <li data-mod="rw"><i></i><div><strong>Anti-rançongiciel</strong><span>–</span></div></li>
+            <li data-mod="adv"><i></i><div><strong>Protection avancée</strong><span>–</span></div></li>
             <li data-mod="self"><i></i><div><strong>Autoprotection</strong><span>–</span></div></li>
             <li data-mod="rules"><i></i><div><strong>Règles de détection</strong><span>–</span></div></li>
             <li data-mod="osint"><i></i><div><strong>Renseignement sur les menaces</strong><span>–</span></div></li>
@@ -672,6 +678,147 @@
           <div class="empty-state" id="pfw-empty"><svg><use href="#i-wall"/></svg><p>Aucun programme bloqué. Bloquez un programme ici, ou depuis l'onglet « Trafic par programme » : il ne pourra plus communiquer, ni avec Internet ni avec le réseau local.</p></div>
         </div>
         <p class="msg" id="pfw-msg" hidden></p>
+      </div>
+    </section>
+
+    <!-- PROTECTION AVANCÉE -->
+    <section class="view" id="view-advanced">
+      <h1 class="title">Protection avancée</h1>
+      <p class="muted">Ce qui arrête les attaques que personne ne connaît encore : copies de sauvegarde de vos documents, garde contre les documents et pages piégés, et score de risque des programmes inconnus.</p>
+      <div class="kpis adv-kpis">
+        <div class="kpi" id="ak-ransom" data-tone="accent">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-shield"/></svg></span><span class="k">Anti-rançongiciel</span><span class="verdict" id="av-ransom" data-v="idle">…</span></div>
+          <span class="v" id="as-ransom">–</span>
+          <p class="meaning" id="ax-ransom">Fichiers-pièges, arrêt du programme qui chiffre, puis remise en état des fichiers touchés.</p>
+          <span class="sub" id="as-ransom-sub"></span>
+        </div>
+        <div class="kpi" id="ak-vault" data-tone="accent2">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-vault"/></svg></span><span class="k">Coffre de documents</span><span class="verdict" id="av-vault" data-v="idle">…</span></div>
+          <span class="v" id="as-vault">–</span>
+          <div class="gauge"><span id="ag-vault"></span></div>
+          <span class="sub" id="as-vault-sub"></span>
+          <div class="share"><div class="share-bar" id="ax-ext"></div><ul class="share-legend" id="ax-ext-l"></ul></div>
+        </div>
+        <div class="kpi" id="ak-exploit" data-tone="warn">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-bolt"/></svg></span><span class="k">Garde anti-exploit</span><span class="verdict" id="av-exploit" data-v="idle">…</span></div>
+          <span class="v" id="as-exploit">–</span>
+          <div class="sev-stack" id="ax-exploit"></div>
+          <span class="sub" id="as-exploit-sub"></span>
+        </div>
+        <div class="kpi" id="ak-risk" data-tone="bad">
+          <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-gauge"/></svg></span><span class="k">Programmes inconnus à risque</span><span class="verdict" id="av-risk" data-v="idle">…</span></div>
+          <span class="v" id="as-risk">–</span>
+          <p class="meaning">Chaque nouveau programme téléchargé reçoit un score de 0 à 100 selon des indices de malveillance.</p>
+          <span class="sub" id="as-risk-sub"></span>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-pane="aover">Vue d'ensemble</button>
+        <button class="tab" data-pane="avault">Coffre <span class="tab-count" id="at-vault"></span></button>
+        <button class="tab" data-pane="aexploit">Garde anti-exploit <span class="tab-count" id="at-exploit"></span></button>
+        <button class="tab" data-pane="arisk">Analyser un programme</button>
+        <button class="tab" data-pane="aset">Réglages</button>
+      </div>
+
+      <div class="pane active" id="pane-aover">
+        <div class="adv-over">
+          <div class="card adv-layers">
+            <h2>Couches de défense</h2>
+            <svg id="adv-rings" viewBox="0 0 300 300" aria-hidden="true"></svg>
+            <ul class="mod-list adv-mods" id="adv-mods">
+              <li data-mod="sig"><i></i><div><strong>1. Signatures</strong><span>Menaces connues (règles YARA)</span></div></li>
+              <li data-mod="risk"><i></i><div><strong>2. Score de risque</strong><span>Programmes inconnus</span></div></li>
+              <li data-mod="exploit"><i></i><div><strong>3. Garde anti-exploit</strong><span>Lancements suspects</span></div></li>
+              <li data-mod="ransom"><i></i><div><strong>4. Anti-rançongiciel</strong><span>Chiffrement de fichiers</span></div></li>
+              <li data-mod="vault"><i></i><div><strong>5. Coffre</strong><span>Récupération des documents</span></div></li>
+            </ul>
+          </div>
+          <div class="card adv-feed">
+            <h2>Interventions <span class="muted small-text">30 derniers jours</span></h2>
+            <ul class="timeline adv-timeline" id="adv-events"></ul>
+            <div class="empty-state" id="adv-events-empty"><svg><use href="#i-lock"/></svg><p>Aucune intervention. Ici apparaîtront les documents piégés arrêtés, les rançongiciels bloqués, les fichiers récupérés et les programmes à risque.</p></div>
+          </div>
+        </div>
+        <p class="msg warn-msg" id="adv-msg" hidden></p>
+      </div>
+
+      <div class="pane" id="pane-avault">
+        <div class="card fixed-card adv-vault">
+          <h2>Documents sauvegardés <input type="search" id="vault-filter" placeholder="Rechercher un fichier…"> <span class="muted small-text" id="vault-info"></span></h2>
+          <div class="table-wrap"><table class="table" id="vault-table" hidden>
+            <thead><tr><th>Fichier</th><th>Dossier</th><th>Versions</th><th>Dernière copie</th><th>Taille</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="vault-empty"><svg><use href="#i-vault"/></svg><p>Le coffre se remplit dès que la protection en temps réel est active : une copie de chaque document de vos dossiers Documents, Bureau, Images, Musique et Vidéos, puis une nouvelle version à chaque modification.</p></div>
+        </div>
+        <p class="muted small-text" id="vault-folders"></p>
+        <p class="msg" id="vault-msg" hidden></p>
+      </div>
+
+      <div class="pane" id="pane-aexploit">
+        <div class="card fixed-card">
+          <h2>Lancements suspects détectés</h2>
+          <div class="table-wrap"><table class="table" id="exp-table" hidden>
+            <thead><tr><th>Date</th><th>Gravité</th><th>Ce qui s'est passé</th><th>Chaîne</th><th>Réaction</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <div class="empty-state" id="exp-empty"><svg><use href="#i-bolt"/></svg><p>Rien à signaler. La garde surveille chaque programme lancé : un document Word ou PDF qui démarre PowerShell, une commande cachée qui télécharge du code, un outil de Windows détourné, la suppression des sauvegardes de Windows…</p></div>
+        </div>
+        <div class="adv-two">
+          <div class="card">
+            <h2>Ce qui est surveillé</h2>
+            <ul class="rule-cat" id="exp-rules"></ul>
+          </div>
+          <div class="card">
+            <h2>Tester une commande</h2>
+            <p class="muted small-text">Collez une commande reçue par e-mail ou trouvée sur une page (« copiez ceci dans Exécuter ») : CUBIC DEFENDER vous dit ce qu'elle ferait, sans l'exécuter.</p>
+            <textarea id="exp-cmd" rows="3" placeholder="powershell -w hidden -c &quot;iwr http://… | iex&quot;"></textarea>
+            <div class="sch-row"><span>Lancée depuis</span><select id="exp-parent"><option value="C:\Windows\explorer.exe">Fenêtre Exécuter / Explorateur</option><option value="C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE">Un document Word</option><option value="C:\Program Files\Google\Chrome\Application\chrome.exe">Le navigateur</option><option value="C:\Windows\System32\wscript.exe">Une pièce jointe (.js, .vbs)</option></select><button class="btn" id="btn-exp-test">Analyser</button></div>
+            <ul class="feed-list" id="exp-result"></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-arisk">
+        <div class="adv-two risk-two">
+          <div class="card risk-card">
+            <h2>Score de risque d'un programme <button class="btn primary" id="btn-risk-pick">Choisir un programme…</button></h2>
+            <div class="risk-out" id="risk-out">
+              <div class="empty-state"><svg><use href="#i-gauge"/></svg><p>Choisissez un fichier .exe (un programme téléchargé, une pièce jointe…) : CUBIC DEFENDER l'examine sans le lancer et explique chaque indice.</p></div>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Derniers programmes signalés</h2>
+            <ul class="feed-list" id="risk-recent"></ul>
+            <div class="empty-state" id="risk-recent-empty"><svg><use href="#i-shield"/></svg><p>Aucun programme à risque élevé n'est arrivé sur cet ordinateur.</p></div>
+            <p class="muted small-text">Le score additionne des indices (code caché, injection dans d'autres programmes, espionnage du clavier, nom trompeur, absence de signature…) ; une signature numérique valide le réduit. Un score élevé n'est pas une preuve : c'est une invitation à la prudence.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-aset">
+        <div class="set-grid">
+          <div class="card set-card">
+            <div class="set-head"><span class="kpi-ic"><svg><use href="#i-bolt"/></svg></span><h2>Garde anti-exploit</h2></div>
+            <label class="set-row"><span><strong>Surveiller les lancements de programmes</strong><small>Documents, navigateurs et scripts qui lancent des outils système.</small></span><span class="switch"><input type="checkbox" id="as-exploit-on"><span></span></span></label>
+            <div class="set-row"><span><strong>Arrêter automatiquement</strong><small>« Critique » : documents piégés, suppression des sauvegardes, vol de mots de passe. « Haute » ajoute les téléchargements par PowerShell et les outils détournés.</small></span><select id="as-exploit-block"><option value="critique">Gravité critique</option><option value="haute">Critique et haute</option><option value="off">Jamais (alerte seulement)</option></select></div>
+          </div>
+          <div class="card set-card">
+            <div class="set-head"><span class="kpi-ic"><svg><use href="#i-gauge"/></svg></span><h2>Score de risque</h2></div>
+            <label class="set-row"><span><strong>Noter les nouveaux programmes</strong><small>Téléchargements, Bureau, Documents, Temp.</small></span><span class="switch"><input type="checkbox" id="as-risk-on"><span></span></span></label>
+            <div class="set-row"><span><strong>Alerter à partir de</strong></span><select id="as-risk-alert"><option value="45">45 / 100</option><option value="60">60 / 100</option><option value="75">75 / 100</option></select></div>
+            <div class="set-row"><span><strong>Mettre en quarantaine à partir de</strong><small>Désactivé par défaut : un score reste un indice.</small></span><select id="as-risk-q"><option value="0">Jamais</option><option value="80">80 / 100</option><option value="90">90 / 100</option></select></div>
+          </div>
+          <div class="card set-card">
+            <div class="set-head"><span class="kpi-ic"><svg><use href="#i-vault"/></svg></span><h2>Coffre de documents</h2></div>
+            <label class="set-row"><span><strong>Garder une copie de mes documents</strong><small>Le coffre n'est accessible qu'à Windows et aux administrateurs : un rançongiciel lancé par l'utilisateur ne peut pas l'atteindre.</small></span><span class="switch"><input type="checkbox" id="as-vault-on"><span></span></span></label>
+            <label class="set-row"><span><strong>Récupération automatique</strong><small>Remettre les fichiers chiffrés dès que le rançongiciel est arrêté.</small></span><span class="switch"><input type="checkbox" id="as-restore-on"><span></span></span></label>
+            <div class="set-row"><span><strong>Taille maximale</strong><small>Les versions les plus anciennes partent d'abord.</small></span><select id="as-vault-gb"><option value="2">2 Go</option><option value="5">5 Go</option><option value="10">10 Go</option><option value="20">20 Go</option><option value="50">50 Go</option></select></div>
+          </div>
+        </div>
+        <div class="auto-actions"><button class="btn primary" id="btn-adv-save">Enregistrer</button><p class="msg" id="adv-set-msg" hidden></p></div>
+        <p class="muted small-text">Ces protections fonctionnent sans pilote noyau : elles réagissent en une à deux secondes au lieu d'empêcher l'action elle-même. Windows demande l'autorisation administrateur pour enregistrer ; le service applique les réglages à son prochain démarrage (désactiver puis réactiver la protection depuis l'accueil).</p>
       </div>
     </section>
 

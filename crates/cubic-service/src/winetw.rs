@@ -44,7 +44,7 @@ pub struct EtwAttribution {
 }
 
 /// Table « \Device\HarddiskVolume3 » -> « C: ».
-fn device_map() -> Vec<(String, String)> {
+pub(crate) fn device_map() -> Vec<(String, String)> {
     use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
     let mut out = Vec::new();
     for letter in b'A'..=b'Z' {
@@ -61,7 +61,7 @@ fn device_map() -> Vec<(String, String)> {
     out
 }
 
-fn to_dos(devices: &[(String, String)], p: &str) -> Option<String> {
+pub(crate) fn to_dos(devices: &[(String, String)], p: &str) -> Option<String> {
     let lower = p.to_lowercase();
     for (dev, drive) in devices {
         if let Some(rest) = lower.strip_prefix(dev.as_str()) {
@@ -202,7 +202,7 @@ fn is_protected(pid: u32, image: Option<&Path>) -> bool {
     lower.starts_with(&windir) || lower.ends_with("\\explorer.exe")
 }
 
-fn kill(pid: u32) -> Result<(), String> {
+pub(crate) fn kill(pid: u32) -> Result<(), String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE, PROCESS_SYNCHRONIZE};
     // SAFETY: handle vérifié puis fermé.
@@ -233,7 +233,7 @@ pub fn responder(quarantine: Option<cubic_engine::quarantine::Quarantine>) -> Re
             return actions;
         }
         match kill(pid) {
-            Ok(()) => actions.push(format!("processus {pid} arrêté")),
+            Ok(()) => actions.push(cubic_monitor::killed_action(pid)),
             Err(e) => actions.push(format!("arrêt du processus {pid} impossible : {e}")),
         }
         if let (Some(q), Some(img)) = (&q, &image) {

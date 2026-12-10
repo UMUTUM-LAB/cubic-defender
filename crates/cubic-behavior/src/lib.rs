@@ -17,6 +17,8 @@
 //!
 //! Score ≥ 60 : alerte. Score ≥ 100 : blocage (arrêt du processus).
 
+pub mod exploit;
+
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};

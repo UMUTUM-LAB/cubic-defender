@@ -16,6 +16,7 @@ tauri-build.workspace = true
 [dependencies]
 cubic-engine = { path = "../cubic-engine" }
 cubic-monitor = { path = "../cubic-monitor" }
+cubic-behavior = { path = "../cubic-behavior" }
 cubic-net = { path = "../cubic-net" }
 cubic-osint = { path = "../cubic-osint" }
 cubic-privacy = { path = "../cubic-privacy" }

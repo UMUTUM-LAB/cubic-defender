@@ -54,6 +54,9 @@ pub const PROCESS_SDDL: &str = "D:P(A;;GA;;;SY)(A;;0x1000;;;BA)";
 pub const DATA_SDDL: &str = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
 /// Quarantaine : les utilisateurs peuvent y déposer un fichier (analyse manuelle),
 /// le créateur garde la main sur ce qu'il a déposé.
+/// SDDL du coffre anti-rançongiciel : SYSTEM et administrateurs seulement
+/// (un programme de l'utilisateur ne peut ni lire ni chiffrer les copies).
+pub const VAULT_SDDL: &str = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 pub const QUARANTINE_SDDL: &str = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1201bf;;;BU)(A;OICIIO;FA;;;CO)";
 
 #[cfg(windows)]
@@ -148,6 +151,11 @@ pub fn harden_data(data: &Path) -> Vec<String> {
     let _ = std::fs::create_dir_all(&q);
     if let Err(e) = harden_path(&q, QUARANTINE_SDDL) {
         errs.push(format!("{} : {e}", q.display()));
+    }
+    let v = cubic_monitor::vault::vault_dir(data);
+    let _ = std::fs::create_dir_all(&v);
+    if let Err(e) = harden_path(&v, VAULT_SDDL) {
+        errs.push(format!("{} : {e}", v.display()));
     }
     errs
 }

@@ -57,6 +57,7 @@ function show(view) {
   if (view === "network") loadNetwork();
   if (view === "map") loadMap();
   if (view === "privacy") loadPrivacy();
+  if (view === "advanced") loadAdvanced();
   if (view === "about") loadAbout();
   if (view === "settings") { loadSettings(); checkAppUpdate(false); }
 }
@@ -193,6 +194,7 @@ function renderModules(s) {
   const on = s.service === "running";
   setMod("rt", on ? "ok" : "warn", on ? `Actif · ${s.watch_paths.length || 4} dossiers surveillés` : "Désactivée : les nouveaux fichiers ne sont pas analysés");
   setMod("rw", on ? "ok" : "warn", on ? "Actif · surveillance des écritures de fichiers" : "Inactif (fonctionne avec la protection en temps réel)");
+  setMod("adv", on ? "ok" : "warn", on ? "Active · coffre de documents, garde anti-exploit, score de risque" : "Inactive (fonctionne avec la protection en temps réel)");
   setMod("rules", s.rules ? "ok" : "warn", s.rules ? `${s.rules.toLocaleString("fr-FR")} règles · version ${s.rules_version}` : "Chargement des règles…");
   if (homeOsint) {
     const n = homeOsint.lists.reduce((a, l) => a + l.entries, 0);
@@ -722,6 +724,7 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
   view.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
   view.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + t.dataset.pane));
   if (view.id === "view-privacy") { privacyPane(t.dataset.pane); return; }
+  if (view.id === "view-advanced") { advPane(t.dataset.pane); return; }
   if (t.dataset.pane === "conns") loadConnections();
   if (t.dataset.pane === "audit") loadAudit();
   if (t.dataset.pane === "scope") loadNetwork();
@@ -1587,6 +1590,9 @@ function behaviorWho(e) {
   return "activité dans " + ((e.actor && e.actor.path) || "?");
 }
 function renderEvent(e) {
+  if (e.event === "exploit_behavior" || e.event === "risky_file" || e.event === "files_restored") {
+    return `<li><div class="when">${fmtDate(e.time)}</div><div class="what">${advEventHtml(e)}</div></li>`;
+  }
   if (e.event === "self_protection") {
     const t = e.kind === "recovered" ? '<span class="tag">Protection relancée</span>' : '<span class="tag warn">Autoprotection partielle</span>';
     return `
@@ -2405,3 +2411,320 @@ T.event.listen("app-update-progress", (ev) => {
 });
 setTimeout(() => checkAppUpdate(true), 20000);
 setInterval(() => checkAppUpdate(true), 6 * 3600 * 1000);
+
+
+/* ---------- protection avancée ---------- */
+let adv = null, advBusy = false, advPaneName = "aover", vaultTimer = null, advSetLoaded = false;
+const ADV_SEV = { critique: "#dc2626", haute: "#f97316", moyenne: "#eab308" };
+const ADV_SEV_LABEL = { critique: "critique", haute: "haute", moyenne: "moyenne" };
+const advStopped = (e) => (e.actions || []).some((a) => /arrêté/.test(a) && !/non arrêté/.test(a));
+function advEventHtml(e) {
+  if (e.event === "exploit_behavior") {
+    const tag = advStopped(e) ? '<span class="tag">Attaque bloquée</span>' : e.severity === "moyenne" ? '<span class="tag warn">À vérifier</span>' : '<span class="tag">Lancement suspect</span>';
+    return `${tag} <strong>${esc(e.title)}</strong> <span class="sev-tag" style="background:${ADV_SEV[e.severity] || "var(--muted)"}">${esc(ADV_SEV_LABEL[e.severity] || e.severity)}</span> <span class="muted small-text">${esc(e.mitre)}</span>
+      <div class="chain"><span>${esc(baseName(e.parent_image) || "?")}</span><b>→</b><span>${esc(baseName(e.image))}</span></div>
+      <p class="small-text">${esc(e.explanation)}</p>
+      ${e.cmdline ? `<div class="mono">${esc(e.cmdline.slice(0, 300))}</div>` : ""}
+      ${(e.actions || []).length ? `<div class="actions">${e.actions.map(esc).join(" · ")}</div>` : ""}`;
+  }
+  if (e.event === "risky_file") {
+    return `<span class="tag ${e.score >= 75 ? "" : "warn"}">Programme à risque ${e.score}/100</span> <strong>${esc(baseName(e.path))}</strong>${e.quarantine_id ? ' <span class="tag ok">En quarantaine</span>' : ""}
+      <ul class="reasons">${(e.reasons || []).slice(0, 4).map((r) => `<li>${esc(r)}</li>`).join("")}</ul><div class="mono">${esc(e.path)}</div>`;
+  }
+  if (e.event === "files_restored") {
+    return `<span class="tag ok">Fichiers récupérés</span> <strong>${plural(e.restored || 0, "fichier remis", "fichiers remis")} en état</strong>${e.image ? ` <span class="muted">après l'arrêt de ${esc(baseName(e.image))}</span>` : ""}
+      ${e.set_aside ? `<p class="small-text">${plural(e.set_aside, "copie chiffrée ou note de rançon mise", "copies chiffrées ou notes de rançon mises")} de côté dans le coffre.</p>` : ""}
+      ${e.failed ? `<p class="small-text">${plural(e.failed, "échec", "échecs")} : ${esc((e.errors || []).slice(0, 2).join(" ; "))}</p>` : ""}
+      ${(e.samples || []).length ? `<div class="mono">${esc(e.samples.slice(0, 3).join(" · "))}</div>` : ""}`;
+  }
+  if (e.event === "behavior") {
+    return `<span class="tag ${e.level === "block" ? "" : "warn"}">${e.level === "block" ? "Rançongiciel bloqué" : "Comportement suspect"}</span> <strong>${esc(behaviorWho(e))}</strong> <span class="muted">score ${e.score}</span>
+      <ul class="reasons">${(e.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>${(e.actions || []).length ? `<div class="actions">${e.actions.map(esc).join(" · ")}</div>` : ""}`;
+  }
+  if (e.event === "vault_ready") {
+    return `<span class="tag info">Coffre prêt</span> <strong>${plural(e.files || 0, "document sauvegardé", "documents sauvegardés")}</strong> <span class="muted">${fmtBytes(e.bytes || 0)} en ${Math.round(e.seconds || 0)} s</span>`;
+  }
+  return esc(e.event);
+}
+
+function advPane(p) {
+  advPaneName = p;
+  if (p === "avault") loadVault();
+  if (p === "aexploit") renderExploit();
+  if (p === "arisk") renderRiskRecent();
+  if (p === "aset") renderAdvSettings(true);
+}
+
+async function loadAdvanced() {
+  if (advBusy) return;
+  advBusy = true;
+  try {
+    adv = await invoke("advanced_overview", {}, 20000);
+    renderAdvanced();
+    advPane(advPaneName);
+  } catch (e) {
+    showMsg($("#adv-msg"), "Lecture impossible : " + errText(e), true);
+  } finally {
+    advBusy = false;
+  }
+}
+
+function drawAdvRings(states) {
+  const svg = $("#adv-rings");
+  const C = { ok: "var(--ok)", warn: "var(--warn)", bad: "var(--bad)", idle: "var(--muted)" };
+  const names = ["sig", "risk", "exploit", "ransom", "vault"];
+  let h = "";
+  names.forEach((n, i) => {
+    const r = 140 - i * 24;
+    const st = states[n] || "idle";
+    h += `<circle cx="150" cy="150" r="${r}" fill="none" stroke="${C[st]}" stroke-opacity="${st === "ok" ? 0.85 : 0.35}" stroke-width="9" stroke-dasharray="${st === "ok" ? "none" : "6 8"}" class="adv-ring" style="animation-delay:${i * 0.12}s"><title>${n}</title></circle>`;
+  });
+  h += `<g transform="translate(150 150)"><path d="M0-34l28 10v20c0 18-12 28-28 32-16-4-28-14-28-32v-20z" fill="color-mix(in srgb, var(--accent) 25%, transparent)" stroke="var(--accent)" stroke-width="2.5"/><path d="M-10 0l7 7 14-15" fill="none" stroke="var(--ok)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+  svg.innerHTML = h;
+}
+
+function renderAdvanced() {
+  if (!adv) return;
+  const on = adv.service === "running";
+  const s = adv.settings || {};
+  const v = adv.vault || {};
+  const now = adv.now || Date.now() / 1000;
+  const month = (adv.events || []).filter((e) => now - e.time < 30 * 86400);
+  const exploits = month.filter((e) => e.event === "exploit_behavior");
+  const blocks = month.filter((e) => e.event === "behavior" && e.level === "block");
+  const restored = month.filter((e) => e.event === "files_restored").reduce((a, e) => a + (e.restored || 0), 0);
+  const risky = month.filter((e) => e.event === "risky_file");
+  showMsg($("#adv-msg"), on ? "" : "La protection en temps réel est désactivée : ces protections ne fonctionnent qu'avec elle. Activez-la depuis l'accueil.", false);
+
+  // 1. Anti-rançongiciel
+  const ransomOn = on && adv.behavior;
+  countUp($("#as-ransom"), blocks.length);
+  setVerdict("#av-ransom", !ransomOn ? "warn" : blocks.length ? "bad" : "ok", !ransomOn ? "Inactif" : blocks.length ? "Attaque bloquée" : "Actif");
+  $("#as-ransom-sub").textContent = `${plural(blocks.length, "attaque bloquée", "attaques bloquées")} · ${plural(restored, "fichier récupéré", "fichiers récupérés")} (30 j)`;
+  $("#ak-ransom").dataset.v = blocks.length ? "bad" : "";
+
+  // 2. Coffre
+  const vaultOn = on && s.vault && s.vault.enabled;
+  $("#as-vault").textContent = (v.files || 0).toLocaleString("fr-FR");
+  const fill = v.max_bytes ? Math.min(1, (v.bytes || 0) / v.max_bytes) : 0;
+  const g = $("#ag-vault");
+  g.style.width = Math.max(2, fill * 100) + "%";
+  g.dataset.v = fill > 0.9 ? "warn" : "";
+  $("#as-vault-sub").textContent = `${fmtBytes(v.bytes || 0)} sur ${fmtBytes(v.max_bytes || 0)} · dernière copie ${v.last_backup ? ago(v.last_backup) : "jamais"}`;
+  setVerdict("#av-vault", !vaultOn ? "warn" : v.files ? "ok" : "idle", !vaultOn ? "Inactif" : v.files ? "Sauvegardé" : "En préparation");
+  const exts = v.by_ext || [];
+  const tot = exts.reduce((a, x) => a + x[1], 0) || 1;
+  $("#ax-ext").innerHTML = exts.map((x, i) => `<i style="width:${(100 * x[1]) / tot}%;background:${SHARE_COLORS[i % SHARE_COLORS.length]}" title=".${esc(x[0])} : ${x[1]}"></i>`).join("");
+  $("#ax-ext-l").innerHTML = exts.slice(0, 4).map((x, i) => `<li><i style="background:${SHARE_COLORS[i % SHARE_COLORS.length]}"></i>.${esc(x[0] || "?")}<b>${x[1]}</b></li>`).join("");
+  $("#at-vault").textContent = v.files ? v.files.toLocaleString("fr-FR") : "";
+
+  // 3. Anti-exploit
+  const exOn = on && s.exploit_guard;
+  const sev = { critique: 0, haute: 0, moyenne: 0 };
+  exploits.forEach((e) => { sev[e.severity] = (sev[e.severity] || 0) + 1; });
+  const stopped = exploits.filter(advStopped).length;
+  countUp($("#as-exploit"), exploits.length);
+  setVerdict("#av-exploit", !exOn ? "warn" : sev.critique ? "bad" : exploits.length ? "warn" : "ok", !exOn ? "Inactive" : sev.critique ? "Attaque arrêtée" : exploits.length ? "À vérifier" : "Rien à signaler");
+  const total = exploits.length;
+  $("#ax-exploit").innerHTML = total
+    ? ["critique", "haute", "moyenne"].filter((k) => sev[k]).map((k) => `<i style="width:${(100 * sev[k]) / total}%;background:${ADV_SEV[k]}" title="${sev[k]} ${k}"></i>`).join("")
+    : `<i style="width:100%;background:var(--ok);opacity:.6"></i>`;
+  $("#as-exploit-sub").textContent = `${plural(stopped, "lancement arrêté", "lancements arrêtés")} · arrêt auto : ${s.exploit_block ? (s.exploit_block_high ? "critique + haute" : "critique") : "désactivé"}`;
+  $("#at-exploit").textContent = total || "";
+  $("#ak-exploit").dataset.v = sev.critique ? "bad" : "";
+
+  // 4. Risque
+  countUp($("#as-risk"), risky.length);
+  const riskOn = on && s.risk_scoring;
+  setVerdict("#av-risk", !riskOn ? "warn" : risky.length ? "warn" : "ok", !riskOn ? "Inactif" : risky.length ? "À vérifier" : "Aucun");
+  $("#as-risk-sub").textContent = `alerte à partir de ${s.risk_alert_score || 60}/100 · ${s.risk_quarantine_score ? "quarantaine à " + s.risk_quarantine_score : "pas de quarantaine automatique"}`;
+
+  // Couches + badge du menu
+  const states = { sig: on ? "ok" : "warn", risk: riskOn ? "ok" : "warn", exploit: exOn ? "ok" : "warn", ransom: ransomOn ? "ok" : "warn", vault: vaultOn ? (v.files ? "ok" : "idle") : "warn" };
+  drawAdvRings(states);
+  const LBL = {
+    sig: on ? "Menaces connues : actif" : "Inactif",
+    risk: riskOn ? `Actif · ${plural(risky.length, "programme signalé", "programmes signalés")}` : "Désactivé",
+    exploit: exOn ? `Actif · ${plural(total, "alerte", "alertes")} (30 j)` : "Désactivée",
+    ransom: ransomOn ? `Actif · fichiers-pièges${adv.kill_ransomware ? " + arrêt automatique" : ""}` : "Inactif",
+    vault: vaultOn ? `${(v.files || 0).toLocaleString("fr-FR")} documents · ${fmtBytes(v.bytes || 0)}` : "Désactivé",
+  };
+  Object.entries(states).forEach(([k, st]) => {
+    const li = document.querySelector(`#adv-mods li[data-mod="${k}"]`);
+    if (li) { li.dataset.state = st; li.querySelector("span").textContent = LBL[k]; }
+  });
+  const alerts = sev.critique + blocks.length;
+  $("#nav-adv").hidden = !alerts;
+  $("#nav-adv").textContent = alerts || "";
+
+  const list = month.filter((e) => e.event !== "vault_ready" || true).slice(0, 40);
+  $("#adv-events").innerHTML = list.map((e) => `<li><div class="when">${fmtDate(e.time)}</div><div class="what">${advEventHtml(e)}</div></li>`).join("");
+  $("#adv-events-empty").hidden = list.length > 0;
+}
+
+/* Coffre */
+async function loadVault() {
+  try {
+    const items = await invoke("vault_list", { filter: $("#vault-filter").value.trim(), limit: 300 }, 20000);
+    const tb = $("#vault-table tbody");
+    tb.innerHTML = items.map((h, i) => {
+      const last = h.versions[h.versions.length - 1] || {};
+      const opts = h.versions.map((ver, j) => `<option value="${j + 1}">${fmtDate(ver.saved)} · ${fmtBytes(ver.size)}</option>`).reverse().join("");
+      return `<tr data-i="${i}"><td><strong>${esc(baseName(h.path))}</strong></td><td class="path">${esc(dirName(h.path))}</td>
+        <td><span class="ver-dots">${h.versions.map(() => "<i></i>").join("")}</span> ${h.versions.length}</td>
+        <td class="date">${fmtDate(last.saved)}</td><td>${fmtBytes(last.size || 0)}</td>
+        <td class="actions"><select class="ver-sel">${opts}</select><button class="btn small" data-act="restore">Restaurer</button><button class="btn small ghost" data-act="copy">Copie à côté</button></td></tr>`;
+    }).join("");
+    tb.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
+      const tr = b.closest("tr");
+      const h = items[+tr.dataset.i];
+      const version = +tr.querySelector(".ver-sel").value;
+      let to = null;
+      if (b.dataset.act === "copy") {
+        const p = String(h.path);
+        const dot = p.lastIndexOf(".");
+        to = dot > p.lastIndexOf("\\") ? `${p.slice(0, dot)} (restauré)${p.slice(dot)}` : p + " (restauré)";
+      } else if (b.dataset.confirm !== "1") {
+        b.dataset.confirm = "1";
+        b.textContent = "Remplacer le fichier actuel ?";
+        setTimeout(() => { b.dataset.confirm = ""; b.textContent = "Restaurer"; }, 4000);
+        return;
+      }
+      b.disabled = true;
+      try {
+        await invoke("vault_restore", { path: h.path, version, to }, 0);
+        showMsg($("#vault-msg"), to ? `Copie créée : ${to}` : `Restauré : ${h.path}`, false);
+      } catch (e) {
+        showMsg($("#vault-msg"), errText(e), true);
+      } finally {
+        b.disabled = false;
+        b.textContent = b.dataset.act === "copy" ? "Copie à côté" : "Restaurer";
+        b.dataset.confirm = "";
+      }
+    }));
+    $("#vault-table").hidden = items.length === 0;
+    $("#vault-empty").hidden = items.length > 0;
+    const v = (adv && adv.vault) || {};
+    $("#vault-info").textContent = v.files ? `${plural(v.files, "fichier", "fichiers")} · ${plural(v.versions || 0, "version", "versions")} · ${fmtBytes(v.bytes || 0)}` : "";
+    const folders = (adv && adv.folders) || [];
+    $("#vault-folders").textContent = folders.length ? "Dossiers protégés : " + folders.join(" · ") : "";
+  } catch (e) {
+    showMsg($("#vault-msg"), "Lecture du coffre impossible : " + errText(e), true);
+  }
+}
+$("#vault-filter").addEventListener("input", () => { clearTimeout(vaultTimer); vaultTimer = setTimeout(loadVault, 300); });
+
+/* Anti-exploit */
+const EXPLOIT_RULES = [
+  ["critique", "Document piégé", "Word, Excel, Outlook ou un lecteur PDF qui lance PowerShell, cmd, mshta, certutil…"],
+  ["critique", "Suppression des sauvegardes", "vssadmin, wmic, wbadmin ou bcdedit utilisés pour empêcher la récupération (préparation d'un rançongiciel)."],
+  ["critique", "Désactivation de l'antivirus", "Tentative de couper AMSI ou d'ajouter des exclusions à Microsoft Defender."],
+  ["critique", "Faux programme Windows", "svchost.exe, lsass.exe… lancés hors du dossier de Windows."],
+  ["critique", "Vol de mots de passe", "Copie de la mémoire de lsass (comsvcs MiniDump, procdump)."],
+  ["haute", "PowerShell qui télécharge et exécute", "« download cradle », surtout en mode caché ou encodé."],
+  ["haute", "Outils Windows détournés", "certutil, mshta, regsvr32, rundll32, bitsadmin, msiexec utilisés pour télécharger ou exécuter du code distant."],
+  ["haute", "Page Web ou script qui lance un outil système", "Navigateur ou pièce jointe .js/.vbs qui démarre PowerShell, mshta…"],
+  ["haute", "Démarrage automatique suspect", "Tâche planifiée créée pour un programme placé dans Temp ou Téléchargements."],
+  ["moyenne", "Commande PowerShell encodée", "Illisible pour un humain : à vérifier."],
+];
+function renderExploit() {
+  const ev = ((adv && adv.events) || []).filter((e) => e.event === "exploit_behavior");
+  $("#exp-table tbody").innerHTML = ev.map((e) => `<tr class="${e.severity === "critique" ? "risk" : ""}"><td class="date">${fmtDate(e.time)}</td>
+    <td><span class="sev-tag" style="background:${ADV_SEV[e.severity]}">${esc(e.severity)}</span></td>
+    <td><strong>${esc(e.title)}</strong><div class="details">${esc(e.explanation)}</div>${e.cmdline ? `<div class="mono details">${esc(e.cmdline.slice(0, 200))}</div>` : ""}</td>
+    <td><div class="chain"><span>${esc(baseName(e.parent_image) || "?")}</span><b>→</b><span>${esc(baseName(e.image))}</span></div><span class="muted small-text">${esc(e.mitre)}</span></td>
+    <td>${advStopped(e) ? '<span class="tag ok">Arrêté</span>' : '<span class="tag warn">Alerte</span>'}<div class="details">${esc((e.actions || []).join(" · "))}</div></td></tr>`).join("");
+  $("#exp-table").hidden = ev.length === 0;
+  $("#exp-empty").hidden = ev.length > 0;
+  $("#exp-rules").innerHTML = EXPLOIT_RULES.map(([s, t, d]) => `<li><span class="sev-tag" style="background:${ADV_SEV[s]}">${s}</span><div><strong>${esc(t)}</strong><span>${esc(d)}</span></div></li>`).join("");
+}
+$("#btn-exp-test").addEventListener("click", async () => {
+  const cmd = $("#exp-cmd").value.trim();
+  if (!cmd) return;
+  const first = (cmd.match(/^\s*"([^"]+)"|^\s*(\S+)/) || [])[1] || (cmd.match(/^\s*(\S+)/) || [])[1] || "";
+  let exe = first.toLowerCase();
+  if (!/\.exe$/.test(exe)) exe += ".exe";
+  const image = exe.includes("\\") ? exe : "C:\\Windows\\System32\\" + exe;
+  try {
+    const r = await invoke("exploit_check", { image, parent: $("#exp-parent").value, cmdline: cmd });
+    $("#exp-result").innerHTML = r.length
+      ? r.map((f) => `<li><span class="sev-tag" style="background:${ADV_SEV[f.severity]}">${esc(f.severity)}</span> <strong>${esc(f.title)}</strong><p class="small-text">${esc(f.explanation)}</p></li>`).join("")
+      : `<li><span class="tag ok">Rien de suspect</span> <span class="muted">Aucune règle ne correspond. Restez prudent : ne lancez jamais une commande qu'un inconnu vous demande de coller.</span></li>`;
+  } catch (e) {
+    $("#exp-result").innerHTML = `<li class="muted">${esc(errText(e))}</li>`;
+  }
+});
+
+/* Score de risque */
+const RISK_TEXT = { faible: "Risque faible", moyen: "Risque moyen", eleve: "Risque élevé" };
+const RISK_GRADE = { faible: "A", moyen: "C", eleve: "E" };
+function renderRisk(path, r) {
+  const out = $("#risk-out");
+  if (!r) {
+    out.innerHTML = `<div class="empty-state"><p>« ${esc(baseName(path))} » n'est pas un programme Windows (.exe, .dll) lisible.</p></div>`;
+    return;
+  }
+  const grade = RISK_GRADE[r.level] || "C";
+  out.innerHTML = `<div class="risk-head">${gradeRing(r.score, grade, RISK_TEXT[r.level]).replace(`<b>${grade}</b>`, `<b>${r.score}</b>`).replace(`${r.score}/100<br>`, "sur 100<br>")}
+      <div><strong class="risk-name">${esc(baseName(path))}</strong><div class="mono">${esc(dirName(path))}</div>
+      <p class="small-text">${r.signed ? `<span class="tag ok">Signé</span> ${esc(r.signer || "")}` : '<span class="tag warn">Non signé</span>'} · ${r.sections} sections · ${r.imports} fonctions importées</p>
+      <p class="mono small-text">SHA-256 ${esc(r.sha256)}</p></div></div>
+    <ul class="risk-reasons">${r.reasons.map((x) => `<li class="${x.points < 0 ? "good" : x.points >= 20 ? "bad" : ""}"><b>${x.points > 0 ? "+" : ""}${x.points}</b><span>${esc(x.text)}</span></li>`).join("")}</ul>`;
+  animateRings(out);
+}
+$("#btn-risk-pick").addEventListener("click", async () => {
+  const f = await T.dialog.open({ directory: false, multiple: false, title: "Programme à examiner", filters: [{ name: "Programmes", extensions: ["exe", "dll", "scr", "com", "cpl", "sys"] }, { name: "Tous les fichiers", extensions: ["*"] }] });
+  if (!f) return;
+  const path = typeof f === "string" ? f : f.path;
+  $("#risk-out").innerHTML = '<div class="empty-state"><div class="spinner"></div><p>Examen en cours…</p></div>';
+  try {
+    renderRisk(path, await invoke("risk_analyze", { path }, 60000));
+  } catch (e) {
+    $("#risk-out").innerHTML = `<div class="empty-state"><p>${esc(errText(e))}</p></div>`;
+  }
+});
+function renderRiskRecent() {
+  const ev = ((adv && adv.events) || []).filter((e) => e.event === "risky_file").slice(0, 20);
+  $("#risk-recent").innerHTML = ev.map((e) => `<li><span class="tag ${e.score >= 75 ? "" : "warn"}">${e.score}/100</span> <strong>${esc(baseName(e.path))}</strong> <span class="muted small-text">${fmtDate(e.time)}</span><div class="mono">${esc(dirName(e.path))}</div></li>`).join("");
+  $("#risk-recent-empty").hidden = ev.length > 0;
+}
+
+/* Réglages */
+function renderAdvSettings(force) {
+  if (!adv || (advSetLoaded && !force)) return;
+  const s = adv.settings || {};
+  $("#as-exploit-on").checked = !!s.exploit_guard;
+  $("#as-exploit-block").value = !s.exploit_block ? "off" : s.exploit_block_high ? "haute" : "critique";
+  $("#as-risk-on").checked = !!s.risk_scoring;
+  const pick = (sel, val) => { const o = [...sel.options].map((x) => +x.value); sel.value = String(o.reduce((a, b) => Math.abs(b - val) < Math.abs(a - val) ? b : a, o[0])); };
+  pick($("#as-risk-alert"), s.risk_alert_score || 60);
+  pick($("#as-risk-q"), s.risk_quarantine_score || 0);
+  $("#as-vault-on").checked = !!(s.vault && s.vault.enabled);
+  $("#as-restore-on").checked = !!(s.vault && s.vault.auto_restore);
+  pick($("#as-vault-gb"), Math.round(((s.vault && s.vault.max_total_mb) || 5120) / 1024));
+  advSetLoaded = true;
+}
+$("#btn-adv-save").addEventListener("click", async () => {
+  const b = $("#btn-adv-save");
+  b.disabled = true;
+  try {
+    await invoke("advanced_save", {
+      exploitGuard: $("#as-exploit-on").checked,
+      exploitBlock: $("#as-exploit-block").value,
+      risk: $("#as-risk-on").checked,
+      riskAlert: +$("#as-risk-alert").value,
+      riskQuarantine: +$("#as-risk-q").value,
+      vault: $("#as-vault-on").checked,
+      vaultGb: +$("#as-vault-gb").value,
+      autoRestore: $("#as-restore-on").checked,
+    }, 0);
+    showMsg($("#adv-set-msg"), "Enregistré. Appliqué au prochain démarrage de la protection.", false);
+    advSetLoaded = false;
+    loadAdvanced();
+  } catch (e) {
+    showMsg($("#adv-set-msg"), errText(e), true);
+  } finally {
+    b.disabled = false;
+  }
+});
+setInterval(() => { if ($("#view-advanced").classList.contains("active") && advPaneName !== "aset") loadAdvanced(); }, 10000);

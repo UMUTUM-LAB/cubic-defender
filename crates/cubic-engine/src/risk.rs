@@ -1,0 +1,373 @@
+//! Score de risque d'un exécutable Windows (PE), sans signature connue.
+//!
+//! Les règles YARA reconnaissent les menaces *connues*. Ce module donne en
+//! plus une estimation pour un programme inconnu, à partir d'indices
+//! statiques que l'on retrouve souvent dans les logiciels malveillants :
+//! code compressé ou chiffré (« packer »), fonctions d'injection dans
+//! d'autres processus, capture du clavier, absence de signature numérique,
+//! nom trompeur (`facture.pdf.exe`)...
+//!
+//! C'est un modèle additif à poids fixes (chaque indice ajoute des points,
+//! une signature valide en retire), pas un modèle entraîné : il est
+//! explicable (chaque point a une raison lisible) et ne bloque rien à lui
+//! seul. Score sur 100 : < 30 faible, 30-59 moyen, ≥ 60 élevé.
+//!
+//! L'analyse du format PE utilise le module `pe` de YARA-X.
+
+use serde::Serialize;
+use std::path::Path;
+use yara_x::mods::{invoke, PE};
+
+pub const HIGH: u32 = 60;
+pub const MEDIUM: u32 = 30;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Reason {
+    /// Points ajoutés (négatif : indice rassurant).
+    pub points: i32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RiskReport {
+    /// 0 à 100.
+    pub score: u32,
+    /// `faible`, `moyen` ou `eleve`.
+    pub level: &'static str,
+    pub reasons: Vec<Reason>,
+    pub signed: bool,
+    /// Éditeur (sujet du certificat) si signé.
+    pub signer: Option<String>,
+    pub sections: usize,
+    pub imports: usize,
+    pub sha256: String,
+}
+
+pub fn level_of(score: u32) -> &'static str {
+    if score >= HIGH {
+        "eleve"
+    } else if score >= MEDIUM {
+        "moyen"
+    } else {
+        "faible"
+    }
+}
+
+/// Entropie de Shannon (0 à 8 bits par octet).
+pub fn entropy(data: &[u8]) -> f64 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let mut counts = [0u64; 256];
+    for &b in data {
+        counts[b as usize] += 1;
+    }
+    let n = data.len() as f64;
+    counts.iter().filter(|&&c| c > 0).map(|&c| {
+        let p = c as f64 / n;
+        -p * p.log2()
+    }).sum()
+}
+
+/// Le contenu commence-t-il comme un exécutable Windows ?
+pub fn looks_like_pe(head: &[u8]) -> bool {
+    head.len() >= 2 && &head[..2] == b"MZ"
+}
+
+/// Analyse un fichier. `None` si ce n'est pas un exécutable PE lisible.
+pub fn assess_file(path: &Path) -> Option<RiskReport> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > 200 * 1024 * 1024 {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let location = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    assess_bytes(&name, &location, &data)
+}
+
+const PACKER_SECTIONS: &[&str] = &[
+    "upx0", "upx1", "upx2", ".aspack", ".adata", ".petite", ".nsp0", ".nsp1", "mpress1", ".mpress1", ".mpress2",
+    ".themida", ".winlice", ".vmp0", ".vmp1", ".enigma1", ".enigma2", ".packed", ".perplex", ".yp", "pec2", ".mew",
+    "fsg!", ".kkrunchy", ".boom",
+];
+
+const DOC_EXTS: &[&str] = &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "gif", "txt", "mp3", "mp4", "avi", "zip", "rar", "rtf", "odt"];
+const EXE_EXTS: &[&str] = &["exe", "scr", "com", "pif", "bat", "cmd", "dll", "cpl", "msi"];
+
+fn has_any(funcs: &[String], names: &[&str]) -> bool {
+    names.iter().any(|n| funcs.iter().any(|f| f.eq_ignore_ascii_case(n)))
+}
+
+/// Points liés au nom du fichier : double extension, caractère d'inversion
+/// d'écriture (U+202E), extension rare d'exécutable.
+pub fn name_reasons(name: &str) -> Vec<Reason> {
+    let mut out = Vec::new();
+    if name.contains('\u{202E}') {
+        out.push(Reason { points: 40, text: "nom piégé : caractère qui inverse le sens d'affichage (l'extension réelle est cachée)".into() });
+    }
+    let lower = name.to_lowercase();
+    let parts: Vec<&str> = lower.split('.').collect();
+    if parts.len() >= 3 {
+        let last = parts[parts.len() - 1];
+        let prev = parts[parts.len() - 2];
+        if EXE_EXTS.contains(&last) && DOC_EXTS.contains(&prev) {
+            out.push(Reason { points: 30, text: format!("double extension trompeuse (.{prev}.{last}) : se fait passer pour un document") });
+        }
+    }
+    if lower.ends_with(".scr") || lower.ends_with(".pif") {
+        out.push(Reason { points: 10, text: "extension d'exécutable rarement légitime (.scr / .pif)".into() });
+    }
+    if lower.contains("   ") || lower.contains("\u{3000}") {
+        out.push(Reason { points: 10, text: "nom avec de nombreux espaces (cache l'extension)".into() });
+    }
+    out
+}
+
+/// Analyse des octets d'un fichier nommé `name`, situé dans `location`.
+pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskReport> {
+    if !looks_like_pe(data) {
+        return None;
+    }
+    let pe = invoke::<PE>(data)?;
+    if !pe.is_pe() {
+        return None;
+    }
+    let mut reasons: Vec<Reason> = Vec::new();
+    let mut add = |points: i32, text: String| reasons.push(Reason { points, text });
+
+    // Signature numérique.
+    let verified = pe.signatures.iter().find(|s| s.verified());
+    let signer = verified.and_then(|s| s.subject.clone()).map(|s| short_subject(&s));
+    let signed = verified.is_some();
+    if signed {
+        add(-30, format!("signé numériquement{}", signer.as_ref().map(|s| format!(" par {s}")).unwrap_or_default()));
+    } else if !pe.signatures.is_empty() {
+        add(20, "signature numérique présente mais invalide".into());
+    } else {
+        add(15, "aucune signature numérique (éditeur inconnu)".into());
+    }
+
+    // Sections.
+    let entry = pe.entry_point_raw();
+    let n_sections = pe.sections.len();
+    let mut packed_entropy = false;
+    let mut packer_name: Option<String> = None;
+    let mut wx = false;
+    let mut entry_section: Option<usize> = None;
+    for (i, s) in pe.sections.iter().enumerate() {
+        let sname = String::from_utf8_lossy(s.name()).trim_end_matches('\0').to_lowercase();
+        if packer_name.is_none() && PACKER_SECTIONS.contains(&sname.as_str()) {
+            packer_name = Some(sname.clone());
+        }
+        let ch = s.characteristics();
+        let exec = ch & 0x2000_0000 != 0 || ch & 0x20 != 0;
+        let write = ch & 0x8000_0000 != 0;
+        if exec && write {
+            wx = true;
+        }
+        let (off, size) = (s.raw_data_offset() as usize, s.raw_data_size() as usize);
+        if size >= 4096 && off < data.len() {
+            let end = (off + size).min(data.len());
+            if exec && entropy(&data[off..end]) > 7.2 {
+                packed_entropy = true;
+            }
+        }
+        if size > 0 && entry >= s.raw_data_offset() && (entry as usize) < off + size {
+            entry_section = Some(i);
+        }
+    }
+    if let Some(p) = &packer_name {
+        add(20, format!("compressé par un « packer » connu (section {p}) : code caché à l'analyse"));
+    } else if packed_entropy {
+        add(20, "code très compressé ou chiffré (entropie élevée) : contenu caché à l'analyse".into());
+    }
+    if wx {
+        add(10, "section à la fois modifiable et exécutable (code qui se réécrit)".into());
+    }
+    match entry_section {
+        Some(i) if n_sections > 1 && i == n_sections - 1 => add(10, "point d'entrée dans la dernière section (typique des programmes modifiés)".into()),
+        None if n_sections > 0 => add(10, "point d'entrée hors des sections (structure anormale)".into()),
+        _ => {}
+    }
+
+    // Fonctions importées.
+    let funcs: Vec<String> = pe
+        .import_details
+        .iter()
+        .chain(pe.delayed_import_details.iter())
+        .flat_map(|imp| imp.functions.iter().filter_map(|f| f.name.clone()))
+        .collect();
+    let n_imports = funcs.len();
+    let dynload = has_any(&funcs, &["LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW"]) && has_any(&funcs, &["GetProcAddress"]);
+    let is_dotnet = pe.import_details.iter().any(|i| i.library_name().eq_ignore_ascii_case("mscoree.dll"));
+    if !is_dotnet && n_imports < 8 && (dynload || n_imports == 0) {
+        add(15, "presque aucune fonction importée : les vraies fonctions sont chargées en cachette".into());
+    }
+    let inject_alloc = has_any(&funcs, &["VirtualAllocEx", "NtAllocateVirtualMemory"]);
+    let inject_write = has_any(&funcs, &["WriteProcessMemory", "NtWriteVirtualMemory"]);
+    let inject_run = has_any(&funcs, &["CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx", "QueueUserAPC", "SetThreadContext", "RtlCreateUserThread"]);
+    if inject_alloc && inject_write && inject_run {
+        add(25, "peut injecter du code dans d'autres programmes (VirtualAllocEx + WriteProcessMemory + thread distant)".into());
+    } else if inject_write && inject_run {
+        add(15, "peut écrire dans la mémoire d'autres programmes".into());
+    }
+    if has_any(&funcs, &["SetWindowsHookExA", "SetWindowsHookExW"]) && has_any(&funcs, &["GetAsyncKeyState", "GetKeyState", "GetKeyboardState"]) {
+        add(15, "peut espionner le clavier (crochet clavier + lecture des touches)".into());
+    } else if has_any(&funcs, &["GetAsyncKeyState"]) && has_any(&funcs, &["GetForegroundWindow"]) && !has_any(&funcs, &["CreateWindowExW", "CreateWindowExA"]) {
+        add(10, "lit les touches du clavier sans fenêtre propre".into());
+    }
+    let crypto = has_any(&funcs, &["CryptEncrypt", "BCryptEncrypt", "CryptGenKey", "CryptImportKey"]);
+    let walk = has_any(&funcs, &["FindFirstFileW", "FindFirstFileA", "FindFirstFileExW"]) && has_any(&funcs, &["FindNextFileW", "FindNextFileA"]);
+    if crypto && walk && has_any(&funcs, &["MoveFileW", "MoveFileExW", "MoveFileA", "SetFileInformationByHandle", "DeleteFileW"]) {
+        add(15, "parcourt les dossiers, chiffre et renomme des fichiers (comportement de rançongiciel possible)".into());
+    }
+    if has_any(&funcs, &["URLDownloadToFileA", "URLDownloadToFileW"]) {
+        add(10, "télécharge et enregistre des fichiers depuis Internet (URLDownloadToFile)".into());
+    }
+    if has_any(&funcs, &["IsDebuggerPresent", "CheckRemoteDebuggerPresent"]) && has_any(&funcs, &["NtQueryInformationProcess", "OutputDebugStringA"]) {
+        add(5, "cherche à détecter les outils d'analyse (anti-débogage)".into());
+    }
+    if has_any(&funcs, &["AdjustTokenPrivileges"]) && has_any(&funcs, &["OpenProcessToken"]) && has_any(&funcs, &["LookupPrivilegeValueA", "LookupPrivilegeValueW"]) && !signed {
+        add(5, "demande des privilèges élevés (débogage, arrêt du système...)".into());
+    }
+
+    // Métadonnées.
+    if pe.number_of_version_infos() == 0 && pe.version_info.is_empty() {
+        add(5, "aucune information de version (nom du produit, éditeur)".into());
+    }
+    let ts = pe.timestamp() as u64;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if ts > now + 86400 * 2 && ts < 0xF000_0000 && now > 0 {
+        add(5, "date de compilation dans le futur (falsifiée)".into());
+    }
+    if let Some(ov) = pe.overlay.as_ref() {
+        if !signed && ov.size() > 0 && (ov.size() as f64) > data.len() as f64 * 0.6 && data.len() > 512 * 1024 {
+            add(5, "données cachées ajoutées en fin de fichier (plus de 60 % du fichier)".into());
+        }
+    }
+
+    for r in name_reasons(name) {
+        add(r.points, r.text);
+    }
+    let loc = location.to_lowercase();
+    if !signed && (loc.contains("\\appdata\\local\\temp") || loc.ends_with("\\temp") || loc.contains("\\appdata\\roaming") && loc.matches('\\').count() <= 5) {
+        add(5, "placé dans un dossier temporaire ou caché de l'utilisateur".into());
+    }
+
+    let total: i32 = reasons.iter().map(|r| r.points).sum();
+    let score = total.clamp(0, 100) as u32;
+    reasons.sort_by(|a, b| b.points.cmp(&a.points));
+    Some(RiskReport {
+        score,
+        level: level_of(score),
+        reasons,
+        signed,
+        signer,
+        sections: n_sections,
+        imports: n_imports,
+        sha256: crate::sha256_hex(data),
+    })
+}
+
+/// « CN=Microsoft Corporation, O=... » -> « Microsoft Corporation ».
+fn short_subject(s: &str) -> String {
+    for part in s.split(['/', ',']) {
+        let p = part.trim();
+        if let Some(cn) = p.strip_prefix("CN=") {
+            return cn.to_string();
+        }
+    }
+    for part in s.split(['/', ',']) {
+        if let Some(o) = part.trim().strip_prefix("O=") {
+            return o.to_string();
+        }
+    }
+    s.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Petit PE 32 bits construit à la main : 1 section .text exécutable,
+    /// pas d'import, pas de signature.
+    pub fn tiny_pe(section_name: &[u8; 8], body: &[u8]) -> Vec<u8> {
+        let mut f = vec![0u8; 0x400];
+        f[0] = b'M';
+        f[1] = b'Z';
+        f[0x3c] = 0x80;
+        let pe = 0x80;
+        f[pe..pe + 4].copy_from_slice(b"PE\0\0");
+        let coff = pe + 4;
+        f[coff..coff + 2].copy_from_slice(&0x14cu16.to_le_bytes()); // i386
+        f[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes()); // 1 section
+        f[coff + 16..coff + 18].copy_from_slice(&0xe0u16.to_le_bytes()); // taille en-tête optionnel
+        f[coff + 18..coff + 20].copy_from_slice(&0x0102u16.to_le_bytes());
+        let opt = coff + 20;
+        f[opt..opt + 2].copy_from_slice(&0x10bu16.to_le_bytes());
+        f[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // entry
+        f[opt + 28..opt + 32].copy_from_slice(&0x400000u32.to_le_bytes());
+        f[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+        f[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());
+        f[opt + 40..opt + 42].copy_from_slice(&5u16.to_le_bytes());
+        f[opt + 48..opt + 50].copy_from_slice(&5u16.to_le_bytes());
+        let size_raw = body.len().div_ceil(0x200) * 0x200;
+        f[opt + 56..opt + 60].copy_from_slice(&((0x1000 + size_raw.max(0x1000)) as u32).to_le_bytes());
+        f[opt + 60..opt + 64].copy_from_slice(&0x400u32.to_le_bytes());
+        f[opt + 68..opt + 70].copy_from_slice(&2u16.to_le_bytes());
+        f[opt + 92..opt + 96].copy_from_slice(&16u32.to_le_bytes());
+        let sec = opt + 0xe0;
+        f[sec..sec + 8].copy_from_slice(section_name);
+        f[sec + 8..sec + 12].copy_from_slice(&(size_raw as u32).to_le_bytes());
+        f[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        f[sec + 16..sec + 20].copy_from_slice(&(size_raw as u32).to_le_bytes());
+        f[sec + 20..sec + 24].copy_from_slice(&0x400u32.to_le_bytes());
+        f[sec + 36..sec + 40].copy_from_slice(&0xE000_0020u32.to_le_bytes()); // code + RWX
+        let mut b = body.to_vec();
+        b.resize(size_raw, 0);
+        f.extend(b);
+        f
+    }
+
+    #[test]
+    fn not_pe_is_none() {
+        assert!(assess_bytes("a.txt", "C:\\x", b"hello").is_none());
+    }
+
+    #[test]
+    fn packed_unsigned_tricky_name_scores_high() {
+        // Contenu pseudo-aléatoire = code chiffré.
+        let mut x: u32 = 12345;
+        let body: Vec<u8> = (0..16384).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+        let pe = tiny_pe(b"UPX1\0\0\0\0", &body);
+        let r = assess_bytes("facture.pdf.exe", "C:\\Users\\a\\AppData\\Local\\Temp", &pe).expect("PE reconnu");
+        assert!(r.score >= HIGH, "{r:?}");
+        assert_eq!(r.level, "eleve");
+        assert!(!r.signed);
+        assert!(r.reasons.iter().any(|x| x.text.contains("double extension")));
+        assert!(r.reasons.iter().any(|x| x.text.contains("packer")));
+    }
+
+    #[test]
+    fn plain_small_program_is_lower() {
+        let body = vec![0x90u8; 8192];
+        let pe = tiny_pe(b".text\0\0\0", &body);
+        let r = assess_bytes("outil.exe", "C:\\Program Files\\Outil", &pe).unwrap();
+        assert!(r.score < HIGH, "{r:?}");
+    }
+
+    #[test]
+    fn names() {
+        assert!(name_reasons("photo\u{202E}gpj.exe").iter().any(|r| r.points >= 40));
+        assert!(name_reasons("CV.docx.scr").iter().map(|r| r.points).sum::<i32>() >= 40);
+        assert!(name_reasons("setup.exe").is_empty());
+    }
+
+    #[test]
+    fn entropy_bounds() {
+        assert_eq!(entropy(&[0u8; 100]), 0.0);
+        let all: Vec<u8> = (0..=255).collect();
+        assert!((entropy(&all) - 8.0).abs() < 1e-9);
+    }
+}
