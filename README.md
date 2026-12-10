@@ -209,6 +209,42 @@ fuite probable (`exfiltration_suspected` : plus de 50 Mo envoyés en 10 minutes,
 moins 3 fois plus que reçu). La vue « Confidentialité » de l'interface montre tout cela
 en direct.
 
+## Intelligence réseau (0.15)
+
+L'interface observe toutes les 5 secondes les connexions de l'ordinateur et relit le cache DNS de
+Windows toutes les 30 secondes (sans droits administrateur, sans capture de paquets). Pendant la
+première heure, CUBIC DEFENDER **apprend le comportement normal** de chaque programme (pays,
+ports, écoutes) ; ensuite il signale les écarts. Les menaces évidentes sont signalées dès le début :
+
+- adresse présente dans une liste de blocage (centres de commande de botnets) ;
+- port réputé dangereux (Metasploit 4444, IRC de botnets, Tor, minage, SMB ou Telnet vers Internet…) ;
+- **balise** : connexions répétées vers le même serveur à intervalle régulier ;
+- **balayage** : un programme contacte 20 machines du réseau local (ou 15 adresses sur un même port) en une minute ;
+- programme non signé lancé depuis Téléchargements, Temp, AppData\Roaming… qui va sur Internet ;
+- DNS : noms générés par algorithme (DGA), tunnel DNS, DNS dynamique ;
+- après l'apprentissage : nouveau pays, nouveau port, nouvelle écoute d'un programme connu.
+
+Chaque anomalie est **expliquée en français simple** (ce qui se passe, pourquoi c'est suspect,
+explications sans danger possibles, que faire) et reliée à la technique MITRE ATT&CK
+correspondante. La **riposte** est toujours simulée d'abord (effets, commandes exactes du pare-feu,
+comment annuler) puis appliquée avec l'accord de l'utilisateur (UAC) : bloquer un programme, bloquer
+une adresse, couper Internet en gardant le réseau local, ou isoler complètement l'ordinateur. Chaque
+riposte est inscrite au journal d'audit réseau.
+
+```
+cubic-defender intel watch --secs 120          # observe 2 minutes et affiche les anomalies
+cubic-defender intel status                    # niveau de menace, anomalies à examiner
+cubic-defender intel explain <id>              # explication complète
+cubic-defender intel set <id> allow            # « c'est normal » : ne plus signaler
+cubic-defender intel dns                       # noms du cache DNS et leurs indices
+cubic-defender intel respond isolate internet  # SIMULATION (rien n'est modifié)
+cubic-defender intel respond block-ip 203.0.113.7 --apply   # exécute (administrateur)
+cubic-defender intel respond release --apply   # fin de l'isolement
+cubic-defender intel active                    # ripostes en place
+```
+
+État appris : `%LOCALAPPDATA%\CubicDefender\intel\intel-state.json`. Rien n'est envoyé en ligne.
+
 ## Protection en temps réel (service)
 
 Dans une console **administrateur** :
@@ -259,6 +295,7 @@ cubic-defender scan -v C:\dossier-de-test
 | `crates/cubic-net` | Analyse réseau : périmètre, audit, découverte, scan de ports, vérifications de sécurité, historique, appareils connus, traceroute, rapport, capture |
 | `crates/cubic-osint` | OSINT : pays et opérateur des IP, listes de blocage, carte des menaces |
 | `crates/cubic-privacy` | Confidentialité : trafic par programme, démarrage, caméra et micro, signatures, pare-feu |
+| `crates/cubic-intel` | Intelligence réseau : comportement appris, anomalies expliquées, riposte simulée puis appliquée |
 | `crates/cubic-ui` | Exécutable `cubic-defender-ui.exe` (interface Tauri, pages dans `ui/`) |
 | `tools/logo.svg` | Logo (monogramme « C ») ; `node tools/render_logo.js` puis `python3 tools/make_ico.py` régénèrent les icônes |
 | `.github/workflows` | Compilation et tests automatiques sous Windows |

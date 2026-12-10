@@ -81,6 +81,11 @@ enum Command {
         #[command(subcommand)]
         action: NetAction,
     },
+    /// Intelligence réseau : anomalies apprises, explications, riposte simulée puis appliquée
+    Intel {
+        #[command(subcommand)]
+        action: IntelAction,
+    },
     /// Renseignement en sources ouvertes : pays et opérateur des IP, listes de blocage, carte des menaces
     Osint {
         #[command(subcommand)]
@@ -130,6 +135,49 @@ enum PrivacyAction {
     /// Signature numérique de fichiers
     Signature {
         files: Vec<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum IntelAction {
+    /// Observe les connexions et le cache DNS pendant N secondes, signale les anomalies
+    Watch {
+        #[arg(long, default_value_t = 60)]
+        secs: u64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Niveau de menace, programmes et anomalies (état enregistré)
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explication complète d'une anomalie
+    Explain { id: String },
+    /// Marque une anomalie : open, ack (vue) ou allow (c'est normal)
+    Set { id: String, status: String },
+    /// Recommence l'apprentissage du comportement normal
+    Reset,
+    /// Analyse les noms du cache DNS de Windows
+    Dns {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Riposte : block-program <exe>, unblock-program <exe>, block-ip <ip>, unblock-ip <ip>,
+    /// isolate internet|total, release. Simulation sans --apply.
+    Respond {
+        verb: String,
+        arg: Option<String>,
+        /// Exécute vraiment (administrateur)
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ripostes en place (isolement, adresses et programmes bloqués)
+    Active {
         #[arg(long)]
         json: bool,
     },
@@ -518,6 +566,7 @@ fn run() -> Result<ExitCode> {
 
         Command::Net { action } => run_net(action),
         Command::Osint { action } => run_osint(action),
+        Command::Intel { action } => run_intel(action),
         Command::Privacy { action } => run_privacy(action),
         Command::Firewall { action } => run_firewall(action),
 
@@ -636,6 +685,167 @@ fn run_privacy(action: PrivacyAction) -> Result<ExitCode> {
                 for c in &r {
                     println!("{}  :  {}", c.path, c.signature.label());
                 }
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_finding(f: &cubic_intel::Finding, full: bool) {
+    let sev = f.severity.label().to_uppercase();
+    println!("[{sev}] {}  (id {})", f.title, f.id);
+    if full {
+        let e = &f.explanation;
+        println!("  Ce qui se passe : {}", e.what);
+        println!("  Pourquoi c'est suspect : {}", e.why);
+        println!("  Explications sans danger : {}", e.benign);
+        for (i, t) in e.todo.iter().enumerate() {
+            println!("  {}. {t}", i + 1);
+        }
+        if let Some(a) = &f.attack {
+            println!("  MITRE ATT&CK {} : {}", a.id, a.name);
+        }
+        println!("  Vu {} fois, confiance {} %.", f.count, f.confidence);
+    }
+}
+
+fn run_intel(action: IntelAction) -> Result<ExitCode> {
+    use cubic_intel::{respond, Engine};
+    let dir = cubic_intel::default_dir();
+    let now = cubic_net::now_secs;
+    match action {
+        IntelAction::Watch { secs, json } => {
+            let osint = cubic_osint::Osint::load(&cubic_osint::default_dir());
+            let ctx = cubic_intel::LiveContext { osint: &osint };
+            let mut engine = Engine::load(&dir, now());
+            let mut col = cubic_intel::collect::Collector::default();
+            let end = now() + secs;
+            if !json {
+                println!("Observation pendant {secs} s (Ctrl+C pour arrêter)…");
+                if engine.learning(now()) {
+                    println!("Apprentissage du comportement normal : encore {} min.", engine.state.learning_until.saturating_sub(now()) / 60);
+                }
+            }
+            let mut all = Vec::new();
+            loop {
+                let obs = col.sample(now());
+                for f in engine.observe(&obs, &ctx) {
+                    if !json {
+                        print_finding(&f, false);
+                    }
+                    all.push(f);
+                }
+                let _ = engine.save(&dir);
+                if now() >= end {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(cubic_intel::SAMPLE_SECS));
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+            } else if all.is_empty() {
+                println!("Aucune nouvelle anomalie.");
+            }
+        }
+        IntelAction::Status { json } => {
+            let o = Engine::load(&dir, now()).overview(now());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&o)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!("{} (score {}/100), {} anomalie(s) à examiner", o.level_label, o.score, o.open);
+            if o.learning {
+                println!("Apprentissage en cours : encore {} min.", o.learning_left / 60);
+            }
+            println!("{} observations, {} connexions analysées, {} noms de domaine.", o.stats.samples, o.stats.connections, o.stats.dns_names);
+            for f in o.findings.iter().filter(|f| f.status == cubic_intel::Status::Open).take(30) {
+                print_finding(f, false);
+            }
+        }
+        IntelAction::Explain { id } => {
+            let e = Engine::load(&dir, now());
+            let f = e.state.findings.iter().find(|f| f.id == id).ok_or_else(|| anyhow::anyhow!("anomalie inconnue : {id}"))?;
+            print_finding(f, true);
+        }
+        IntelAction::Set { id, status } => {
+            let st = match status.as_str() {
+                "open" => cubic_intel::Status::Open,
+                "ack" => cubic_intel::Status::Acknowledged,
+                "allow" => cubic_intel::Status::Allowed,
+                x => anyhow::bail!("état inconnu : {x} (open, ack, allow)"),
+            };
+            let mut e = Engine::load(&dir, now());
+            if !e.set_status(&id, st) {
+                anyhow::bail!("anomalie inconnue : {id}");
+            }
+            e.save(&dir)?;
+            println!("Enregistré.");
+        }
+        IntelAction::Reset => {
+            let mut e = Engine::load(&dir, now());
+            e.reset(now());
+            e.save(&dir)?;
+            println!("Apprentissage recommencé ({} min).", cubic_intel::LEARNING_SECS / 60);
+        }
+        IntelAction::Dns { json } => {
+            let v: Vec<cubic_intel::domains::DomainInfo> = cubic_intel::collect::dns_cache_names().iter().map(|n| cubic_intel::domains::analyze(n)).collect();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            for d in &v {
+                let mut tags = Vec::new();
+                if d.dga >= 65 {
+                    tags.push(format!("nom aléatoire {}%", d.dga));
+                }
+                if d.dyndns {
+                    tags.push("DNS dynamique".into());
+                }
+                if d.long_label {
+                    tags.push("libellé très long".into());
+                }
+                println!("{:<60} {}", d.name, tags.join(", "));
+            }
+            println!("{} nom(s) dans le cache DNS.", v.len());
+        }
+        IntelAction::Respond { verb, arg, apply, json } => {
+            let action = respond::Action::parse(&verb, arg.as_deref()).map_err(anyhow::Error::msg)?;
+            let plan = respond::plan(&action).map_err(anyhow::Error::msg)?;
+            if !apply {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&plan)?);
+                    return Ok(ExitCode::SUCCESS);
+                }
+                println!("SIMULATION : {}", plan.title);
+                for e in &plan.effects {
+                    println!("  - {e}");
+                }
+                if let Some(w) = &plan.warning {
+                    println!("  Attention : {w}");
+                }
+                println!("  Commandes qui seront exécutées :");
+                for c in plan.command_lines() {
+                    println!("    {c}");
+                }
+                println!("  Pour annuler : {}", plan.undo);
+                println!("Rien n'a été modifié. Ajoutez --apply (administrateur) pour exécuter.");
+                return Ok(ExitCode::SUCCESS);
+            }
+            let msg = respond::apply(&action, &cubic_net::ops::Paths::default().audit).map_err(anyhow::Error::msg)?;
+            println!("{msg}");
+        }
+        IntelAction::Active { json } => {
+            let a = respond::active();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&a)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!("Isolement : {}", a.isolation.as_deref().unwrap_or("aucun"));
+            for ip in &a.blocked_ips {
+                println!("Adresse bloquée : {ip}");
+            }
+            for p in &a.blocked_programs {
+                println!("Programme bloqué : {p}");
             }
         }
     }

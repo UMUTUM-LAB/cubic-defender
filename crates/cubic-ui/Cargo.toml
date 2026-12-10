@@ -19,6 +19,7 @@ cubic-monitor = { path = "../cubic-monitor" }
 cubic-net = { path = "../cubic-net" }
 cubic-osint = { path = "../cubic-osint" }
 cubic-privacy = { path = "../cubic-privacy" }
+cubic-intel = { path = "../cubic-intel" }
 cubic-update = { path = "../cubic-update" }
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CUBIC DEFENDER</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="intel.css">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -20,6 +21,7 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M8 12.5l3 3 5-6"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.5"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6.4-6.4"/><circle cx="12" cy="12" r="1.2"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3z"/></symbol>
@@ -39,6 +41,7 @@
       <button class="nav" data-view="quarantine" title="Quarantaine"><svg><use href="#i-box"/></svg><span class="nav-label">Quarantaine</span><span class="badge" id="nav-q" hidden></span></button>
       <button class="nav" data-view="network" title="Réseau"><svg><use href="#i-net"/></svg><span class="nav-label">Réseau</span><span class="badge" id="nav-net" hidden></span></button>
       <button class="nav" data-view="map" title="Carte des menaces"><svg><use href="#i-globe"/></svg><span class="nav-label">Carte</span><span class="badge" id="nav-map" hidden></span></button>
+      <button class="nav" data-view="intel" title="Intelligence réseau"><svg><use href="#i-radar"/></svg><span class="nav-label">Intelligence</span><span class="badge" id="nav-intel" hidden></span></button>
       <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
       <button class="nav nav-settings" data-view="settings" title="Réglages"><svg><use href="#i-gear"/></svg><span class="nav-label">Réglages</span></button>
@@ -156,6 +159,7 @@
             <li data-mod="rules"><i></i><div><strong>Règles de détection</strong><span>–</span></div></li>
             <li data-mod="osint"><i></i><div><strong>Renseignement sur les menaces</strong><span>–</span></div></li>
             <li data-mod="net"><i></i><div><strong>Surveillance réseau</strong><span>–</span></div></li>
+            <li data-mod="intel"><i></i><div><strong>Intelligence réseau</strong><span>–</span></div></li>
           </ul>
           <details class="watch"><summary>Dossiers surveillés</summary><ul class="paths" id="watch-list"><li class="muted">–</li></ul></details>
         </div>
@@ -552,6 +556,111 @@
     </section>
 
     <!-- CONFIDENTIALITÉ -->
+    <!-- INTELLIGENCE RÉSEAU -->
+    <section class="view" id="view-intel">
+      <h1 class="title">Intelligence réseau</h1>
+      <p class="muted">CUBIC DEFENDER apprend comment vos programmes communiquent d'habitude, puis vous prévient dès que l'un d'eux change de comportement, avec une explication simple et une riposte à simuler avant de l'appliquer. Tout est calculé sur cet ordinateur : rien n'est envoyé en ligne.</p>
+      <p class="msg" id="in-msg" hidden></p>
+      <div class="intel-top">
+        <div class="card in-gauge" id="in-gauge" data-level="calme">
+          <svg viewBox="0 0 200 200" class="in-ring">
+            <circle class="track" cx="100" cy="100" r="80"/>
+            <circle class="val" id="in-ring-val" cx="100" cy="100" r="80"/>
+            <g class="sweep"><path d="M100 100 L100 20 A80 80 0 0 1 156.6 43.4 Z"/></g>
+          </svg>
+          <div class="in-gauge-txt"><b id="in-score">–</b><span>/100</span></div>
+          <strong class="in-level" id="in-level">Lecture…</strong>
+          <div class="in-learn" id="in-learn" hidden><span id="in-learn-txt">Apprentissage</span><div class="in-learn-bar"><i id="in-learn-bar"></i></div></div>
+          <p class="meaning" id="in-level-txt">&nbsp;</p>
+        </div>
+        <div class="kpis in-kpis">
+          <div class="kpi" id="ik-open" data-tone="bad">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-alert"/></svg></span><span class="k">Anomalies à examiner</span><span class="verdict" id="iv-open" data-v="idle">…</span></div>
+            <span class="v" id="is-open">–</span>
+            <div class="sev-bar" id="ix-sev"></div>
+            <ul class="share-legend" id="ix-sev-l"></ul>
+          </div>
+          <div class="kpi" id="ik-progs" data-tone="accent">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-net"/></svg></span><span class="k">Programmes suivis</span><span class="verdict" id="iv-progs" data-v="idle">…</span></div>
+            <span class="v" id="is-progs">–</span>
+            <div class="mini-bars" id="ix-progs"></div>
+          </div>
+          <div class="kpi" id="ik-dns" data-tone="accent2">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-globe"/></svg></span><span class="k">Noms de domaine analysés</span><span class="verdict" id="iv-dns" data-v="idle">…</span></div>
+            <span class="v" id="is-dns">–</span>
+            <p class="meaning" id="ix-dns">Noms générés au hasard, tunnels DNS, DNS dynamique.</p>
+          </div>
+          <div class="kpi" id="ik-resp" data-tone="warn">
+            <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-wall"/></svg></span><span class="k">Riposte</span><span class="verdict" id="iv-resp" data-v="idle">…</span></div>
+            <span class="v small-v" id="is-resp">–</span>
+            <p class="meaning" id="ix-resp">Blocages et isolement en place.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-pane="ialerts">Anomalies <span class="tab-count" id="it-alerts"></span></button>
+        <button class="tab" data-pane="iprogs">Programmes</button>
+        <button class="tab" data-pane="idns">Domaines</button>
+        <button class="tab" data-pane="iresp">Riposte et isolement</button>
+      </div>
+
+      <div class="pane active" id="pane-ialerts">
+        <div class="in-filter">
+          <button class="chip-btn active" data-f="open">À examiner</button>
+          <button class="chip-btn" data-f="all">Toutes</button>
+          <span class="muted small-text"><span class="live-dot"></span> analyse toutes les 5 secondes</span>
+        </div>
+        <ul class="in-list" id="in-list"></ul>
+        <div class="empty-state card" id="in-empty"><svg><use href="#i-shield"/></svg><p id="in-empty-txt">Aucune anomalie. CUBIC DEFENDER continue d'observer vos connexions.</p></div>
+      </div>
+
+      <div class="pane" id="pane-iprogs">
+        <div class="table-wrap"><table class="table sticky" id="ip-table">
+          <thead><tr><th>Programme</th><th>Risque</th><th>Pays contactés</th><th>Ports habituels</th><th>Connexions</th><th>Connu depuis</th><th>État</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <div class="empty-state card" id="ip-empty"><svg><use href="#i-net"/></svg><p>Les programmes apparaissent ici dès qu'ils communiquent sur le réseau.</p></div>
+      </div>
+
+      <div class="pane" id="pane-idns">
+        <p class="muted">Noms relevés dans le cache DNS de Windows. Les plus suspects sont en tête.</p>
+        <div class="table-wrap"><table class="table sticky" id="id-table">
+          <thead><tr><th>Nom</th><th>Indices</th><th>Adresses</th><th>Vu</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <div class="empty-state card" id="id-empty"><svg><use href="#i-globe"/></svg><p>Le cache DNS est relu toutes les 30 secondes.</p></div>
+      </div>
+
+      <div class="pane" id="pane-iresp">
+        <div class="in-resp">
+          <div class="card in-iso" id="in-iso" data-iso="none">
+            <div class="card-head"><h2>Isolement de l'ordinateur</h2><span class="verdict" id="in-iso-chip" data-v="ok">Connecté</span></div>
+            <p class="muted" id="in-iso-txt">En cas d'infection, coupez le réseau le temps de nettoyer : un logiciel malveillant ne peut plus recevoir d'ordres ni envoyer vos données. Chaque action est d'abord simulée.</p>
+            <div class="in-iso-btns">
+              <button class="choice" id="in-iso-net"><strong>Couper Internet</strong><span>Garde le réseau local (box, imprimante, NAS).</span></button>
+              <button class="choice" id="in-iso-total"><strong>Isolement total</strong><span>Plus aucune communication réseau.</span></button>
+              <button class="choice" id="in-iso-off" hidden><strong>Fin de l'isolement</strong><span>Rétablit le réseau.</span></button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Adresses bloquées</h2></div>
+            <ul class="in-blocked" id="in-ips"></ul>
+            <div class="form-row"><input id="in-ip" placeholder="Adresse IP à bloquer (ex. 203.0.113.7)"><button class="btn" id="in-ip-btn">Simuler le blocage</button></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Programmes bloqués</h2><button class="link" id="in-to-fw">Gérer dans Confidentialité</button></div>
+            <ul class="in-blocked" id="in-progs"></ul>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Apprentissage</h2></div>
+            <p class="muted" id="in-learn-info">–</p>
+            <button class="btn ghost" id="in-reset">Recommencer l'apprentissage</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="view" id="view-privacy">
       <h1 class="title">Confidentialité</h1>
       <p class="muted">Ce que vos programmes envoient sur Internet, ce qui se lance au démarrage, qui a utilisé la caméra et le micro. Seuls des compteurs sont relevés : le contenu de vos échanges n'est jamais lu.</p>
@@ -830,7 +939,20 @@
     </div>
 </main>
 
+  <div class="in-modal" id="in-modal" hidden>
+    <div class="in-modal-box card" role="dialog" aria-modal="true" aria-labelledby="in-m-title">
+      <span class="sim-tag">SIMULATION · rien n'a été modifié</span>
+      <h2 id="in-m-title">–</h2>
+      <ul class="in-m-effects" id="in-m-effects"></ul>
+      <p class="msg" id="in-m-warn" hidden></p>
+      <details class="in-m-cmds"><summary>Commandes exactes du pare-feu Windows</summary><pre class="mono" id="in-m-cmds"></pre></details>
+      <p class="muted small-text" id="in-m-undo"></p>
+      <p class="msg" id="in-m-res" hidden></p>
+      <div class="in-m-btns"><button class="btn ghost" id="in-m-close">Fermer sans rien changer</button><button class="btn primary" id="in-m-apply">Appliquer (administrateur)</button></div>
+    </div>
+  </div>
   <script src="world.js"></script>
   <script src="app.js"></script>
+  <script src="intel.js"></script>
 </body>
 </html>
