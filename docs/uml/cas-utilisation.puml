@@ -1,0 +1,85 @@
+@startuml cas-utilisation
+!define NOM "Nguba"
+left to right direction
+skinparam packageStyle rectangle
+actor Utilisateur as U
+actor "Administrateur\n(accord UAC)" as A
+actor "Service Windows\n(SYSTEM)" as S
+actor "Dépôt de mises à jour" as M
+actor "Sources OSINT\n(NVD, abuse.ch)" as O
+A -|> U
+rectangle "Nguba" {
+  package "Protection antivirus" {
+    usecase "Activer / désactiver la protection" as UC1
+    usecase "Lancer une analyse rapide / complète" as UC2
+    usecase "Analyser dossiers, fichiers, clé USB" as UC3
+    usecase "Planifier les analyses automatiques" as UC4
+    usecase "Restaurer / supprimer de la quarantaine" as UC5
+    usecase "Consulter le journal" as UC6
+  }
+  package "Réseau (périmètre autorisé)" {
+    usecase "Déclarer le périmètre autorisé" as N1
+    usecase "Découvrir les appareils" as N2
+    usecase "Scanner ports et services" as N3
+    usecase "Capturer le trafic (pktmon)" as N4
+    usecase "Rapport d'audit" as N5
+    usecase "Carte des menaces" as N6
+  }
+  package "Intelligence réseau" {
+    usecase "Consulter les anomalies expliquées" as I1
+    usecase "Marquer « c'est normal »" as I2
+    usecase "Simuler une riposte" as I3
+    usecase "Appliquer la riposte / isoler" as I4
+  }
+  package "Confidentialité" {
+    usecase "Trafic par programme" as P1
+    usecase "Programmes au démarrage" as P2
+    usecase "Accès caméra et micro" as P3
+    usecase "Bloquer au pare-feu" as P4
+  }
+  package "Protection avancée" {
+    usecase "Restaurer une version du coffre" as V1
+    usecase "Tester une commande" as V2
+    usecase "Score de risque d'un programme" as V3
+  }
+  package "Réglages" {
+    usecase "Mettre à jour les signatures" as R1
+    usecase "Mettre à jour l'application" as R2
+    usecase "Thème et notifications" as R3
+  }
+}
+U --> UC2
+U --> UC3
+U --> UC6
+U --> N1
+U --> N2
+U --> N3
+U --> N5
+U --> N6
+U --> I1
+U --> I2
+U --> I3
+U --> P1
+U --> P2
+U --> P3
+U --> V2
+U --> V3
+U --> R1
+U --> R3
+A --> UC1
+A --> UC4
+A --> UC5
+A --> N4
+A --> I4
+A --> P4
+A --> V1
+A --> R2
+UC2 <-- S
+UC3 <-- S
+R1 <-- S
+R1 <-- M
+R2 <-- M
+N5 <-- O
+N6 <-- O
+note right of N3 : Toute action réseau active\nest vérifiée contre le périmètre\net inscrite au journal d'audit.
+@enduml

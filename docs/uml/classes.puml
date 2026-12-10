@@ -1,0 +1,64 @@
+@startuml classes
+title Nguba : types principaux
+package nguba_engine {
+  class Engine {
+    - rules : yara_x::Rules
+    - rules_version : u64
+    + new() / load_cached()
+    + from_bundle(RuleBundle)
+    + scan_file(path) : FileReport
+    + scan_targets(...)
+  }
+  class FileReport { + path ; + detections ; + is_infected() }
+  class Detection { + rule ; + namespace ; + tags }
+  class Quarantine { + add() ; + list() ; + restore(id) ; + delete(id) }
+  class QuarantineEntry { + id ; + original_path ; + sha256 ; + threat }
+  class RuleBundle <<signé Ed25519>> { + version : u64 ; + files }
+  Engine ..> FileReport
+  FileReport *-- "0..*" Detection
+  Quarantine --> "0..*" QuarantineEntry
+  Engine ..> RuleBundle
+}
+package nguba_monitor {
+  class Monitor { + start(engine, options, on_event) ; + stop() }
+  class MonitorOptions { + paths ; + canaries ; + vault ; + attributor ; + responder }
+  enum MonitorEvent { Threat ; Behavior ; FilesRestored ; VaultReady ; ExploitBehavior ; RiskyFile }
+  class Vault { + backup(path) ; + restore_to(sha, dest) ; + set_aside(path) }
+  Monitor *-- MonitorOptions
+  Monitor ..> MonitorEvent
+  MonitorOptions --> "0..1" Vault
+}
+package nguba_behavior {
+  class Analyzer { + observe(FileActivity) : Option<Verdict> ; + add_canary() }
+  class Verdict { + actor ; + score ; + level ; + reasons }
+  Analyzer ..> Verdict
+}
+Monitor ..> Analyzer
+package nguba_net {
+  class Scope { + contains(ip) ; + resolve(spec) }
+  class AuditEntry { + user ; + action ; + target ; + allowed ; + result }
+  class ops <<module>> { - check() ; + discover() ; + port_scan() ; + capture() }
+  class ScanReport { + hosts ; + findings ; + grade }
+  ops ..> Scope : vérifie
+  ops ..> AuditEntry : inscrit
+  ops ..> ScanReport
+}
+package nguba_update {
+  class AppRelease { + version ; + files ; verify_staged() ; install_files() }
+  class AppFile { + name ; + url ; + sha256 }
+  AppRelease *-- "1..*" AppFile
+}
+package nguba_intel {
+  class "intel::Engine" as IE { + observe() ; + set_status() ; + reset() }
+  class Profile { + ports ; + pays ; + opérateurs ; + écoutes }
+  class Finding { + kind ; + severity ; + status ; + suggested }
+  class Explanation { + quoi ; + pourquoi ; + que_faire ; + attack }
+  class "respond::Plan" as Plan <<dry-run>> { + effects ; + command_lines() ; + undo }
+  enum Action { BlockProgram ; BlockIp ; Isolate ; Release }
+  IE *-- Profile
+  IE *-- "0..*" Finding
+  Finding ..> Explanation
+  Finding ..> Plan
+  Plan --> Action
+}
+@enduml

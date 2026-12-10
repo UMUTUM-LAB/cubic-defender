@@ -1,0 +1,27 @@
+@startuml sequence-analyse-quarantaine
+title Nguba : analyse et quarantaine
+actor Utilisateur as U
+participant "Interface" as UI
+participant "Engine\n(nguba-engine)" as ENG
+database "Fichiers" as FS
+database "Quarantaine" as Q
+participant "nguba.exe\n(admin)" as CLI
+U -> UI : Analyse rapide / complète / personnalisée
+UI -> ENG : scan_targets(cibles, fils, annulation)
+ENG -> ENG : liste des cibles
+ENG -> FS : lecture de chaque fichier
+FS --> ENG : contenu
+ENG -> ENG : règles YARA-X
+ENG --> UI : progression
+alt menace détectée
+  ENG --> UI : FileReport { detections }
+  UI -> Q : Quarantine::add (si quarantaine auto)
+  Q --> UI : QuarantineEntry (id)
+else fichier sain
+  ENG --> UI : FileReport (sain)
+end
+U -> UI : Restaurer depuis la quarantaine
+UI -> CLI : UAC : quarantine restore <id>
+CLI -> Q : restore(id)
+CLI --> UI : code 0 + message
+@enduml
