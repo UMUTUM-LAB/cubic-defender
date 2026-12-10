@@ -1,0 +1,25 @@
+@startuml sequence-scan-reseau-perimetre
+title Nguba : scan réseau avec contrôle du périmètre
+actor Utilisateur as U
+participant "Interface ou CLI" as UI
+participant "nguba_net::ops" as OPS
+database "Scope (net-scope.json)" as S
+database "Audit (net-audit.jsonl)" as A
+participant "Hôtes du périmètre" as H
+U -> UI : scanner 192.168.1.0/24 (standard)
+UI -> OPS : port_scan(paths, spec, req)
+OPS -> S : resolve(spec)
+alt tout est dans le périmètre
+  S --> OPS : IP (≤ 4096)
+  OPS -> A : record(autorisé)
+  OPS -> H : TCP, UDP, empreintes
+  H --> OPS : ports, bannières
+  OPS -> OPS : vérifications, note A-E
+  OPS -> A : record(résultat)
+  OPS --> UI : ScanReport
+else hors périmètre
+  S --> OPS : erreur
+  OPS -> A : record(refus)
+  OPS --> UI : refus (code 3)
+end
+@enduml

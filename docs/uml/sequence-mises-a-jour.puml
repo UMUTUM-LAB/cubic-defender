@@ -1,0 +1,29 @@
+@startuml sequence-mises-a-jour
+title Nguba : mises à jour signées
+participant "Service (6 h)" as SVC
+participant "Dépôt de mises à jour" as GH
+participant "nguba-update" as UPD
+database "ProgramData\\rules" as DATA
+participant "Interface (Réglages)" as UI
+participant "service.exe app-update (admin)" as ADM
+== A. Règles ==
+SVC -> GH : GET rules-bundle.json + .sig
+GH --> SVC : paquet + signature
+SVC -> UPD : install_if_newer()
+UPD -> UPD : vérifie Ed25519
+alt signature valide et plus récent
+  UPD -> DATA : écrit le paquet
+  SVC -> SVC : recharge le moteur
+else invalide ou pas plus récent
+  UPD --> SVC : refus
+end
+== B. Application ==
+UI -> GH : GET app-latest.json + .sig
+UI -> UI : vérifie signature et version
+UI -> GH : télécharge app/<version>/*.exe
+UI -> UI : SHA-256 → dossier préparé
+UI -> ADM : UAC : app-update --staged --install-dir
+ADM -> ADM : revérifie signature + SHA-256
+ADM -> ADM : arrête le service, remplace, relance
+ADM --> UI : version installée
+@enduml

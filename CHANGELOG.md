@@ -1,0 +1,97 @@
+# Journal des modifications
+
+Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
+Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
+
+## 0.17.0 — 10/12/2026 — Nouveau nom : Nguba
+
+- CUBIC DEFENDER devient **Nguba** (« bouclier » en douala).
+- Programmes : `nguba.exe`, `nguba-ui.exe`, `nguba-service.exe` ; service Windows `Nguba` ; dossiers `%ProgramData%\Nguba`, `%LOCALAPPDATA%\Nguba`, `C:\Program Files\NGUBA` (les anciens dossiers sont repris automatiquement).
+- Documentation complète : mode d'emploi, guide d'installation, architecture, dossier UML, rapport de tests et de pentest, politique de confidentialité, présentation.
+- Les dépôts GitHub gardent pour l'instant leur nom (`cubic-defender`, `cubic-defender-updates`).
+
+## 0.16.0 — 10/12/2026 — Protection avancée
+
+- Coffre de documents : copie de chaque version des documents (Documents, Bureau, Images, Musique, Vidéos ; 5 versions, 50 Mo par fichier, 5 Go au total), accessible seulement à SYSTEM et aux administrateurs.
+- Récupération automatique après un rançongiciel arrêté ; restauration manuelle de n'importe quelle version (onglet Coffre, `protect vault-restore`, `protect vault-rollback`).
+- Garde anti-exploit (ETW) : document piégé, suppression des sauvegardes, PowerShell caché, outils Windows détournés, vol de mots de passe, persistance, désactivation de l'antivirus ; onglet « Tester une commande ».
+- Score de risque (0 à 100, expliqué) des nouveaux programmes ; bouton « Analyser un programme ».
+- Vue « Protection avancée » (5 onglets) et voyant sur l'accueil.
+
+## 0.15.0 — 10/12/2026 — Intelligence réseau
+
+- Apprentissage du comportement normal de chaque programme (1 h), puis détection : adresse malveillante, port dangereux, balise, balayage du réseau, programme non signé dans un dossier temporaire, domaines générés, tunnel DNS, DNS dynamique, nouveau pays, port ou écoute.
+- Explication de chaque anomalie en français (quoi, pourquoi, explications sans danger, que faire) avec la référence MITRE ATT&CK.
+- Riposte simulée puis appliquée : blocage d'un programme ou d'une adresse, coupure d'Internet, isolement total, fin de l'isolement.
+
+## 0.14.0 — 09/12/2026 — Finition vers la 1.0
+
+- Nouveau logo, assistant de premier lancement, écran Réglages.
+- Notifications Windows, icône près de l'horloge, démarrage avec Windows.
+- Autoprotection du service (DACL, relance automatique, alerte d'arrêt anormal) ; service copié dans `Program Files`.
+- Mise à jour de l'application signée et vérifiée.
+
+## 0.13.1 — 09/12/2026
+
+- Écran « À propos », mention du créateur dans les programmes, le README, NOTICE et les rapports.
+
+## 0.13.0 — 09/12/2026 — Analyse réseau avancée
+
+- Profils de scan (rapide, standard, complet, discret), vérifications de sécurité notées de A à E avec correction, historique et comparaison, appareils connus et alerte de nouvel appareil, traceroute, rapport d'audit HTML.
+
+## 0.12.0 — 09/12/2026 — Confidentialité
+
+- Trafic par programme, alertes « premier accès à Internet » et « fuite de données possible », programmes au démarrage (désactivation), historique caméra et micro, programmes non signés, blocage au pare-feu.
+
+## 0.11.0 — 08/12/2026 — Antivirus complet
+
+- Analyses rapide, complète et personnalisée en parallèle ; analyse planifiée avec rattrapage ; analyse automatique des clés USB et disques branchés.
+- Mise en page stable (blocs de taille fixe), carte des menaces visuelle, recherche automatique des CVE après un scan.
+
+## 0.10.0 — 08/12/2026
+
+- Capture en direct, rafraîchissement automatique partout, recherche des CVE (NVD + catalogue KEV de la CISA).
+
+## 0.9.1 — 08/12/2026
+
+- Corrections : service pointant vers un dossier supprimé, programmes sans nom, en-têtes de tableaux fixes.
+
+## 0.9.0 — 06/12/2026
+
+- Tableau de bord de sécurité animé, niveau de sécurité sur 100.
+
+## 0.8.0 — 06/12/2026
+
+- Carte mondiale des menaces : géolocalisation hors ligne (DB-IP), opérateurs, listes de blocage.
+
+## 0.7.0 — 05/12/2026
+
+- Capture de paquets avec `pktmon` et analyse du trafic.
+
+## 0.6.0 — 05/12/2026
+
+- Services et versions, scan UDP, système d'exploitation probable.
+
+## 0.5.0 — 05/12/2026
+
+- Analyse réseau sur périmètre autorisé, journal d'audit.
+
+## 0.4.1 — 04/12/2026
+
+- Interface jamais figée au lancement, service en priorité basse.
+
+## 0.4.0 — 04/12/2026
+
+- Anti-rançongiciel : analyse comportementale, attribution ETW, arrêt du processus.
+
+## 0.3.0 — 04/12/2026
+
+- 1 240 règles ReversingLabs, mises à jour signées (Ed25519), installateur Windows, interface adaptée à la taille de l'écran.
+
+## 0.2.0 — 04/12/2026
+
+- Interface graphique (Tauri) avec trois thèmes : Cobalt, Graphite et violet, Clair.
+
+## 0.1.0 — 04/12/2026
+
+- Premier scanner en ligne de commande : moteur YARA-X, règle EICAR, quarantaine ; service de protection en temps réel.

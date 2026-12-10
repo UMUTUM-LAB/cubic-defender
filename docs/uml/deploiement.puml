@@ -1,0 +1,29 @@
+@startuml deploiement
+title Nguba : déploiement
+node "PC Windows 10/11 x64" {
+  node "Session utilisateur (droits standard)" {
+    artifact "nguba-ui.exe" as UI
+    folder "%LOCALAPPDATA%\\Nguba" as LOC
+  }
+  node "Compte SYSTEM" {
+    artifact "nguba-service.exe\n(C:\\Program Files\\NGUBA)" as SVC
+    folder "%ProgramData%\\Nguba\n(config, journal, règles,\nQuarantine, Vault)" as PD
+  }
+  node "Élévation à la demande (UAC)" {
+    artifact "nguba.exe (admin)" as CLI
+    artifact "nguba-service.exe enable|configure|app-update" as CFG
+  }
+}
+cloud "raw.githubusercontent.com\nUMUTUM-LAB/cubic-defender-updates" as GH
+cloud "NVD / CISA KEV / abuse.ch" as OS
+node "Réseau local (périmètre déclaré)" as LAN
+UI ..> CLI : runas
+UI ..> CFG : runas
+UI --> LOC
+SVC --> PD
+UI --> PD : lecture
+SVC --> GH : HTTPS / 6 h
+UI --> GH : HTTPS
+UI --> OS : HTTPS
+CLI --> LAN : scan / capture
+@enduml
