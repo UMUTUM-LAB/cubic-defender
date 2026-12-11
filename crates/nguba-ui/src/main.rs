@@ -1045,7 +1045,7 @@ async fn net_capture(seconds: u64) -> Result<serde_json::Value, String> {
     let _ = fs::remove_file(&stop);
     let live = capture_live_file();
     let _ = fs::remove_file(&live);
-    let q = |x: &std::path::Path| format!("\"{}\"", x.display());
+    let q = |x: &std::path::Path| x.display().to_string();
     let args = vec![
         "net".to_string(),
         "capture".into(),
@@ -1120,13 +1120,16 @@ fn lower_thread_priority() {}
 // logiciels non signés, pare-feu.
 // ---------------------------------------------------------------------------
 
-/// Argument passé à une commande administrateur (via cmd.exe) : entre
-/// guillemets, sans caractère qui pourrait être interprété.
-fn admin_arg(s: &str) -> Result<String, String> {
-    if s.is_empty() || s.contains(['"', '%', '\n', '\r', '^']) {
+/// Valeur passée à une commande administrateur. La mise entre guillemets est
+/// faite par `elevate::run_tool` (règles de Windows, sans cmd.exe) : ici on
+/// refuse seulement ce qui pourrait changer le sens de la commande, à savoir
+/// les caractères de contrôle et une valeur qui commence par `-` (elle serait
+/// lue comme une option, par exemple `--apply`).
+pub(crate) fn admin_arg(s: &str) -> Result<String, String> {
+    if s.is_empty() || s.starts_with('-') || s.chars().any(|c| c.is_control()) {
         return Err("valeur refusée (caractère spécial)".into());
     }
-    Ok(format!("\"{s}\""))
+    Ok(s.to_string())
 }
 
 async fn run_admin(tool: &'static str, args: Vec<String>) -> Result<String, String> {

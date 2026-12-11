@@ -1,0 +1,24 @@
+@startuml sequence-rancongiciel-restauration
+title Nguba : rançongiciel arrêté puis fichiers restaurés
+participant "Rançongiciel" as MAL
+participant "ETW" as ETW
+participant "Monitor" as MON
+participant "Analyzer" as BEH
+database "Coffre (Vault)" as V
+participant "Interface" as UI
+note over MON, V : Avant l'attaque : chaque document modifié est copié dans le coffre
+MAL -> MON : réécrit et renomme des documents
+ETW -> MON : attribution pid + image
+MON -> BEH : observe(FileActivity)
+BEH -> BEH : score (entropie, renommages, pièges)
+BEH --> MON : Verdict { Block }
+MON -> MAL : arrêt du processus
+alt processus arrêté
+  MON -> V : version_before(fichier, début)
+  V -> MON : restore_to(sha, chemin)
+  MON -> V : set_aside(copie chiffrée)
+  MON -> UI : FilesRestored
+else arrêt impossible
+  MON -> UI : alerte, pas de restauration auto
+end
+@enduml

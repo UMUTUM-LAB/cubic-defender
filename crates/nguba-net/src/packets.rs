@@ -214,6 +214,10 @@ pub fn dns_query_name(p: &[u8]) -> Option<String> {
         let s = p.get(i + 1..i + 1 + l as usize)?;
         labels.push(String::from_utf8_lossy(s).to_ascii_lowercase());
         i += 1 + l as usize;
+        // Un nom DNS valide fait au plus 253 caractères : au-delà, paquet piégé.
+        if labels.iter().map(|x| x.len() + 1).sum::<usize>() > 254 {
+            return None;
+        }
     }
     (!labels.is_empty()).then(|| labels.join("."))
 }
@@ -766,6 +770,118 @@ pub(crate) mod tests {
         // Trames tronquées : pas de panique.
         for n in 0..f.len() {
             let _ = decode(1, &f[..n]);
+        }
+    }
+}
+
+/// Tests d'intrusion : fichiers de capture piégés (appareil hostile A4).
+/// Mutation déterministe d'une capture valide : l'analyse ne doit jamais
+/// paniquer ni boucler, quel que soit le contenu.
+#[cfg(test)]
+mod fuzz {
+    use super::tests::{eth_ipv4_tcp, eth_ipv4_udp, pcapng};
+    use super::*;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    fn seed() -> Vec<u8> {
+        let mut dns = vec![0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        for l in ["www", "exemple", "cm"] {
+            dns.push(l.len() as u8);
+            dns.extend(l.as_bytes());
+        }
+        dns.extend([0, 0, 1, 0, 1]);
+        let mut tls = vec![0x16, 3, 1, 0, 60, 1, 0, 0, 56, 3, 3];
+        tls.extend([9u8; 32]);
+        tls.extend([0, 0, 2, 0x13, 1, 1, 0, 0, 13, 0, 0, 0, 9, 0, 7, 0, 0, 4, b'a', b'.', b'c', b'm']);
+        pcapng(&[
+            eth_ipv4_udp([192, 168, 1, 2], [8, 8, 8, 8], 5353, 53, &dns),
+            eth_ipv4_tcp([192, 168, 1, 2], [1, 2, 3, 4], 50000, 443, 0x18, &tls),
+            eth_ipv4_tcp([192, 168, 1, 2], [1, 2, 3, 4], 50001, 80, 0x18, b"GET / HTTP/1.1\r\nHost: exemple.cm\r\n\r\n"),
+        ])
+    }
+
+    fn mutate(r: &mut Rng, base: &[u8]) -> Vec<u8> {
+        let mut d = base.to_vec();
+        for _ in 0..1 + r.below(8) {
+            if d.is_empty() {
+                break;
+            }
+            let i = r.below(d.len());
+            match r.below(6) {
+                0 => d[i] ^= 1 << r.below(8),
+                1 => d[i] = 0xff,
+                2 => d[i] = 0,
+                3 => d.truncate(i),
+                4 => {
+                    // Champ de longueur sur 32 bits mis à une valeur extrême.
+                    let v: u32 = [0, 1, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000, 12][r.below(6)];
+                    let end = (i + 4).min(d.len());
+                    let n = end - i;
+                    d[i..end].copy_from_slice(&v.to_le_bytes()[..n]);
+                }
+                _ => {
+                    let j = r.below(d.len());
+                    let chunk: Vec<u8> = d[j..(j + 16).min(d.len())].to_vec();
+                    let at = r.below(d.len());
+                    d.splice(at..at, chunk);
+                }
+            }
+        }
+        d
+    }
+
+    #[test]
+    fn mutated_captures_never_crash() {
+        let base = seed();
+        assert!(analyze_file(&base).is_ok());
+        let mut r = Rng(0x5eed_1234_abcd_ef01);
+        for _ in 0..30_000 {
+            let d = mutate(&mut r, &base);
+            let _ = analyze_file(&d);
+            let _ = read_frames(&d, |_| {});
+        }
+    }
+
+    #[test]
+    fn random_bytes_and_packets_never_crash() {
+        let mut r = Rng(42);
+        for _ in 0..30_000 {
+            let n = r.below(300);
+            let d: Vec<u8> = (0..n).map(|_| r.next() as u8).collect();
+            let _ = analyze_file(&d);
+            for lt in [0u16, 1, 101, 113, 228, 0xffff] {
+                let _ = decode(lt, &d);
+                let _ = describe(lt, &d);
+            }
+            let _ = dns_query_name(&d);
+            let _ = tls_sni(&d);
+            let _ = http_host(&d);
+        }
+    }
+
+    #[test]
+    fn dns_compression_loop_terminates() {
+        // Nom DNS qui pointe sur lui-même (boucle de compression).
+        let mut p = vec![0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        p.extend([0xc0, 12, 0, 1, 0, 1]);
+        let _ = dns_query_name(&p);
+        let huge: Vec<u8> = std::iter::repeat_n([63u8].into_iter().chain([b'a'; 63]), 200).flatten().collect();
+        let mut q = vec![0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        q.extend(huge);
+        if let Some(n) = dns_query_name(&q) {
+            assert!(n.len() <= 300, "nom de {} caractères accepté", n.len());
         }
     }
 }

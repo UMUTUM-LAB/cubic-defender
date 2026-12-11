@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/nguba-engine", "crates/nguba-cli", "crates/nguba-monitor", "crates/nguba-service", "crates/nguba-ui", "crates/nguba-update", "crates/nguba-behavior", "crates/nguba-testtools", "crates/nguba-net", "crates/nguba-osint", "crates/nguba-privacy", "crates/nguba-intel"]
 
 [workspace.package]
-version = "0.18.0"
+version = "0.19.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["METSIEM Éric Gabriel"]

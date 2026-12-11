@@ -109,42 +109,71 @@ pub fn write_manifest(a: &Available, dir: &Path) -> Result<(), String> {
     std::fs::write(dir.join(MANIFEST_SIG), &a.sig).map_err(|e| e.to_string())
 }
 
-/// Vérifie à nouveau un dossier préparé avant de l'installer en administrateur :
-/// signature du manifeste puis empreinte de chaque programme (le dossier est
-/// modifiable par l'utilisateur, on ne lui fait donc pas confiance).
-pub fn verify_staged(dir: &Path, public_key_hex: &str) -> Result<AppRelease, String> {
-    let manifest = std::fs::read(dir.join(MANIFEST)).map_err(|e| e.to_string())?;
-    let sig = std::fs::read_to_string(dir.join(MANIFEST_SIG)).map_err(|e| e.to_string())?;
+/// Version préparée et vérifiée : les octets gardés en mémoire sont
+/// exactement ceux dont l'empreinte a été contrôlée.
+#[derive(Debug, Clone)]
+pub struct Verified {
+    pub release: AppRelease,
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+impl Verified {
+    pub fn bytes(&self, name: &str) -> Option<&[u8]> {
+        self.files.iter().find(|(n, _)| n == name).map(|(_, b)| b.as_slice())
+    }
+}
+
+/// Vérifie à nouveau un dossier préparé avant de l'installer en administrateur.
+///
+/// Le dossier est modifiable par l'utilisateur, on ne lui fait donc pas
+/// confiance : signature du manifeste, version strictement plus récente que
+/// `current` (pas de retour à une ancienne version signée, constat CD-05),
+/// puis chaque programme est lu **une seule fois** en mémoire et son empreinte
+/// est contrôlée sur ces octets. L'installation écrit ces mêmes octets : un
+/// fichier remplacé après la vérification n'est jamais relu (constat CD-01).
+pub fn verify_staged(dir: &Path, public_key_hex: &str, current: &str) -> Result<Verified, String> {
+    let read = |n: &str| nguba_engine::safefs::read_verified(&dir.join(n)).map_err(|e| format!("{n} : {e}"));
+    let manifest = read(MANIFEST)?;
+    let sig = String::from_utf8(read(MANIFEST_SIG)?).map_err(|_| "signature illisible".to_string())?;
     let r = parse_manifest(&manifest, &sig, public_key_hex)?;
+    if !newer(&r.version, current) {
+        return Err(format!(
+            "version {} refusée : elle n'est pas plus récente que la version installée ({current})",
+            r.version
+        ));
+    }
+    let mut files = Vec::new();
     for f in &r.files {
         if !ALLOWED.contains(&f.name.as_str()) {
             return Err(format!("{} : fichier non autorisé", f.name));
         }
-        let bytes = std::fs::read(dir.join(&f.name)).map_err(|e| format!("{} : {e}", f.name))?;
+        let bytes = read(&f.name)?;
         if sha256_hex(&bytes) != f.sha256.to_lowercase() {
             return Err(format!("{} : fichier modifié depuis le téléchargement", f.name));
         }
+        files.push((f.name.clone(), bytes));
     }
-    Ok(r)
+    Ok(Verified { release: r, files })
 }
 
-/// Installe les programmes préparés dans `install_dir`. Un programme en cours
-/// d'exécution (l'interface) est d'abord renommé en `.old` : Windows le permet.
-pub fn install_files(staged: &Path, r: &AppRelease, install_dir: &Path) -> Result<Vec<String>, String> {
+/// Installe les programmes vérifiés dans `install_dir`, à partir des octets
+/// en mémoire. Un programme en cours d'exécution (l'interface) est d'abord
+/// renommé en `.old` : Windows le permet.
+pub fn install_files(v: &Verified, install_dir: &Path) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
-    for f in &r.files {
-        let src = staged.join(&f.name);
-        let dst = install_dir.join(&f.name);
-        let old = install_dir.join(format!("{}.old", f.name));
+    for (name, bytes) in &v.files {
+        let dst = install_dir.join(name);
+        let old = install_dir.join(format!("{name}.old"));
+        nguba_engine::safefs::check_no_links(&dst).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&old);
-        if dst.exists() {
+        if std::fs::symlink_metadata(&dst).is_ok() {
             std::fs::rename(&dst, &old).map_err(|e| format!("{} : {e}", dst.display()))?;
         }
-        if let Err(e) = std::fs::copy(&src, &dst) {
+        if let Err(e) = nguba_engine::safefs::write_verified(&dst, bytes, false) {
             let _ = std::fs::rename(&old, &dst); // retour arrière
             return Err(format!("{} : {e}", dst.display()));
         }
-        done.push(f.name.clone());
+        done.push(name.clone());
     }
     Ok(done)
 }
@@ -188,21 +217,127 @@ mod tests {
         assert!(store_verified(&r.files[0], b"MZ autre chose", &staged).is_err(), "contenu différent refusé");
         store_verified(&r.files[0], exe, &staged).unwrap();
         write_manifest(&Available { release: r.clone(), manifest: m.clone(), sig: sig.clone() }, &staged).unwrap();
-        verify_staged(&staged, &pubhex).unwrap();
+        let v = verify_staged(&staged, &pubhex, "0.13.1").unwrap();
 
         let inst = d.path().join("inst");
         std::fs::create_dir_all(&inst).unwrap();
         std::fs::write(inst.join("nguba.exe"), b"ancien").unwrap();
-        install_files(&staged, &r, &inst).unwrap();
+        install_files(&v, &inst).unwrap();
         assert_eq!(std::fs::read(inst.join("nguba.exe")).unwrap(), exe);
         assert_eq!(std::fs::read(inst.join("nguba.exe.old")).unwrap(), b"ancien");
 
         std::fs::write(staged.join("nguba.exe"), b"piege").unwrap();
-        assert!(verify_staged(&staged, &pubhex).is_err(), "fichier modifié après téléchargement refusé");
+        assert!(verify_staged(&staged, &pubhex, "0.13.1").is_err(), "fichier modifié après téléchargement refusé");
         std::fs::write(staged.join(MANIFEST), b"{}").unwrap();
-        assert!(verify_staged(&staged, &pubhex).is_err(), "manifeste remplacé refusé");
+        assert!(verify_staged(&staged, &pubhex, "0.13.1").is_err(), "manifeste remplacé refusé");
         let evil = AppRelease { files: vec![AppFile { name: "..\\evil.dll".into(), ..r.files[0].clone() }], ..r.clone() };
         let em = serde_json::to_vec(&evil).unwrap();
         assert!(parse_manifest(&em, &hex::encode(key.sign(&em).to_bytes()), &pubhex).is_err());
+    }
+
+    fn signed_stage(dir: &Path, version: &str, exe: &[u8]) -> String {
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let mut r = release(exe);
+        r.version = version.into();
+        let m = serde_json::to_vec(&r).unwrap();
+        let sig = hex::encode(key.sign(&m).to_bytes());
+        store_verified(&r.files[0], exe, dir).unwrap();
+        write_manifest(&Available { release: r, manifest: m, sig }, dir).unwrap();
+        hex::encode(key.verifying_key().to_bytes())
+    }
+
+    /// Attaque CD-01 : le programme vérifié est remplacé juste après la
+    /// vérification. Avant la correction, `install_files` relisait le disque
+    /// et installait le fichier piégé (exécuté ensuite en SYSTEM).
+    #[test]
+    fn swap_after_verification_installs_the_verified_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let staged = d.path().join("staged");
+        let pubhex = signed_stage(&staged, "0.20.0", b"MZ programme signe");
+        let v = verify_staged(&staged, &pubhex, "0.17.0").unwrap();
+        std::fs::write(staged.join("nguba.exe"), b"MZ PIEGE").unwrap();
+        let inst = d.path().join("inst");
+        std::fs::create_dir_all(&inst).unwrap();
+        install_files(&v, &inst).unwrap();
+        assert_eq!(std::fs::read(inst.join("nguba.exe")).unwrap(), b"MZ programme signe");
+    }
+
+    /// Même attaque, mais avec un programme concurrent qui échange le fichier
+    /// en boucle pendant la vérification et l'installation : le résultat est
+    /// soit un refus, soit le programme signé, jamais le piège.
+    #[test]
+    fn racing_swapper_never_gets_its_file_installed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let d = tempfile::tempdir().unwrap();
+        let staged = d.path().join("staged");
+        let good = b"MZ programme signe".to_vec();
+        let pubhex = signed_stage(&staged, "0.20.0", &good);
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = stop.clone();
+        let target = staged.join("nguba.exe");
+        let swapper = std::thread::spawn(move || {
+            let mut i = 0u64;
+            while !s2.load(Ordering::Relaxed) {
+                let content: &[u8] = if i.is_multiple_of(2) { b"MZ PIEGE" } else { b"MZ programme signe" };
+                let tmp = target.with_extension(format!("t{i}"));
+                let _ = std::fs::write(&tmp, content);
+                let _ = std::fs::rename(&tmp, &target);
+                i += 1;
+            }
+        });
+        let inst = d.path().join("inst");
+        std::fs::create_dir_all(&inst).unwrap();
+        let (mut ok, mut refused) = (0, 0);
+        for _ in 0..300 {
+            match verify_staged(&staged, &pubhex, "0.17.0") {
+                Ok(v) => {
+                    install_files(&v, &inst).unwrap();
+                    assert_eq!(std::fs::read(inst.join("nguba.exe")).unwrap(), good, "le piège a été installé");
+                    ok += 1;
+                }
+                Err(_) => refused += 1,
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        assert!(ok + refused == 300);
+    }
+
+    /// Attaque CD-05 : rejouer un ancien manifeste authentique (signé) pour
+    /// faire réinstaller une version vulnérable, ou réinstaller la même.
+    #[test]
+    fn downgrade_and_replay_are_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let staged = d.path().join("staged");
+        let pubhex = signed_stage(&staged, "0.14.0", b"MZ ancienne version");
+        let e = verify_staged(&staged, &pubhex, "0.17.0").unwrap_err();
+        assert!(e.contains("pas plus récente"), "{e}");
+        assert!(verify_staged(&staged, &pubhex, "0.14.0").is_err(), "même version rejouée");
+        assert!(verify_staged(&staged, &pubhex, "0.13.9").is_ok());
+    }
+
+    /// Manifeste signé avec une autre clé (attaquant réseau ou dépôt compromis
+    /// sans la clé) : refusé.
+    #[test]
+    fn manifest_signed_by_another_key_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let staged = d.path().join("staged");
+        let _ = signed_stage(&staged, "9.0.0", b"MZ x");
+        let other = hex::encode(SigningKey::from_bytes(&[9u8; 32]).verifying_key().to_bytes());
+        assert!(verify_staged(&staged, &other, "0.17.0").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staged_file_replaced_by_link_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let staged = d.path().join("staged");
+        let pubhex = signed_stage(&staged, "0.20.0", b"MZ programme signe");
+        let elsewhere = d.path().join("copie.exe");
+        std::fs::write(&elsewhere, b"MZ programme signe").unwrap();
+        std::fs::remove_file(staged.join("nguba.exe")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, staged.join("nguba.exe")).unwrap();
+        assert!(verify_staged(&staged, &pubhex, "0.17.0").is_err());
     }
 }

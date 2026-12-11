@@ -6,9 +6,11 @@
 //!   plus être exécutés, et permet de les restaurer.
 
 pub mod bundle;
+pub mod elevout;
 pub mod legacy;
 pub mod quarantine;
 pub mod risk;
+pub mod safefs;
 pub mod sources;
 pub mod targets;
 
@@ -18,6 +20,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
+
+/// Durée maximale d'analyse d'un contenu par les règles.
+pub const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 use walkdir::WalkDir;
 
 /// Taille maximale analysée par défaut (100 Mo). Les fichiers plus gros sont ignorés.
@@ -143,6 +148,8 @@ impl Engine {
     /// ex. `nguba/eicar`) + les fichiers de `extra_dir`.
     pub fn from_bundle(b: &bundle::RuleBundle, extra_dir: Option<&Path>) -> Result<Self, EngineError> {
         let mut compiler = yara_x::Compiler::new();
+        // Pas d'`include` : une règle ne doit jamais faire lire un autre fichier.
+        compiler.enable_includes(false);
         for f in &b.files {
             let ns = f.path.rsplit_once('.').map(|(a, _)| a).unwrap_or(&f.path);
             compiler.new_namespace(ns);
@@ -214,6 +221,9 @@ impl Engine {
     /// Analyse un contenu en mémoire et renvoie les règles qui l'ont reconnu.
     pub fn scan_bytes(&self, data: &[u8]) -> Result<Vec<Detection>, EngineError> {
         let mut scanner = yara_x::Scanner::new(&self.rules);
+        // Un fichier piégé pour faire tourner une règle très longtemps ne doit
+        // pas geler l'analyse en temps réel (le service serait aveuglé).
+        scanner.set_timeout(SCAN_TIMEOUT);
         let results = scanner
             .scan(data)
             .map_err(|e| EngineError::Scan(e.to_string()))?;

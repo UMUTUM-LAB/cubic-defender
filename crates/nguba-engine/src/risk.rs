@@ -287,7 +287,7 @@ fn short_subject(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Petit PE 32 bits construit à la main : 1 section .text exécutable,
@@ -369,5 +369,41 @@ mod tests {
         assert_eq!(entropy(&[0u8; 100]), 0.0);
         let all: Vec<u8> = (0..=255).collect();
         assert!((entropy(&all) - 8.0).abs() < 1e-9);
+    }
+}
+
+/// Tests d'intrusion : exécutables mal formés exprès (en-têtes PE piégés)
+/// analysés par le score de risque, qui tourne dans le service SYSTEM.
+#[cfg(test)]
+mod fuzz {
+    use super::*;
+
+    #[test]
+    fn malformed_pe_never_crash() {
+        let base = tests::tiny_pe(b".text\0\0\0", b"\x90\x90\xc3");
+        assert!(looks_like_pe(&base));
+        let mut x: u64 = 0x0123_4567_89ab_cdef;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..3_000 {
+            let mut d = base.clone();
+            for _ in 0..1 + next() % 6 {
+                let i = (next() as usize) % d.len();
+                d[i] = match next() % 3 {
+                    0 => 0xff,
+                    1 => 0,
+                    _ => next() as u8,
+                };
+            }
+            if next() % 5 == 0 {
+                let cut = (next() as usize) % d.len();
+                d.truncate(cut.max(2));
+            }
+            let _ = assess_bytes("programme.exe", r"C:\Users\x\Downloads", &d);
+        }
     }
 }

@@ -1,0 +1,60 @@
+@startuml composants
+title Nguba : composants
+package "Programmes livrés" {
+  [nguba-ui.exe] as UI <<Tauri 2 + WebView2>>
+  [nguba.exe] as CLI <<ligne de commande>>
+  [nguba-service.exe] as SVC <<service SYSTEM>>
+}
+package "Crates Rust" {
+  [nguba-engine] as ENG
+  [nguba-monitor] as MON
+  [nguba-behavior] as BEH
+  [nguba-update] as UPD
+  [nguba-net] as NET
+  [nguba-osint] as OSI
+  [nguba-privacy] as PRI
+  [nguba-intel] as ITL
+}
+cloud "Externe" {
+  [Dépôt de mises à jour\n(raw.githubusercontent.com)] as GH
+  [NVD / CISA KEV / abuse.ch] as OS
+}
+node "Windows" {
+  [ETW] as ETW
+  [SCM / UAC] as SCM
+  [pktmon / netsh / IP Helper] as NETAPI
+}
+UI --> CLI : UAC (runas)
+UI --> SVC : UAC (enable, configure, app-update)
+UI ..> ENG
+UI ..> MON
+UI ..> NET
+UI ..> OSI
+UI ..> PRI
+UI ..> ITL
+UI ..> UPD
+CLI ..> ENG
+CLI ..> NET
+CLI ..> OSI
+CLI ..> PRI
+CLI ..> ITL
+CLI ..> UPD
+SVC ..> MON
+SVC ..> BEH
+SVC ..> UPD
+SVC ..> PRI
+SVC ..> ENG
+MON ..> ENG
+MON ..> BEH
+MON ..> PRI
+ITL ..> NET
+ITL ..> OSI
+ITL ..> PRI
+OSI ..> NET
+UPD ..> ENG
+UPD --> GH : HTTPS
+OSI --> OS : HTTPS
+SVC --> ETW
+SVC --> SCM
+NET --> NETAPI
+@enduml

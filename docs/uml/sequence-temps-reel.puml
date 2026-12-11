@@ -1,0 +1,21 @@
+@startuml sequence-temps-reel
+title Nguba : protection en temps réel
+participant "Programme" as P
+participant "Monitor\n(service SYSTEM)" as MON
+participant "Engine" as ENG
+database "Quarantaine" as Q
+database "events.jsonl" as LOG
+participant "Interface" as UI
+P -> MON : crée / modifie un fichier
+MON -> MON : attente de stabilisation
+MON -> ENG : scan_file(chemin)
+ENG --> MON : FileReport
+alt menace
+  MON -> Q : add(fichier)
+  MON -> LOG : Threat { path, rule, quarantine_id }
+  UI -> LOG : lecture toutes les 4 s
+  UI -> UI : notification Windows
+else sain
+  MON -> MON : ignoré jusqu'à la prochaine modification
+end
+@enduml

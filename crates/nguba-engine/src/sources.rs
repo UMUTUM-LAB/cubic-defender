@@ -286,7 +286,11 @@ pub struct SourceState {
 pub const MIN_SCORE: u32 = 75;
 
 fn compiler_for(imports: &[String]) -> (yara_x::Compiler<'static>, String) {
-    (yara_x::Compiler::new(), imports.join("\n") + "\n")
+    let mut c = yara_x::Compiler::new();
+    // Base téléchargée sans signature NGUBA : jamais d'`include` (lecture d'un
+    // autre fichier par le service SYSTEM).
+    c.enable_includes(false);
+    (c, imports.join("\n") + "\n")
 }
 
 /// Filtre un paquet : licence, score, compilation, puis essai sur `clean_samples`

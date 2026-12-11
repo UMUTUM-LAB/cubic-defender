@@ -59,15 +59,21 @@ impl Quarantine {
 
     /// Met un fichier en quarantaine : copie brouillée + infos, puis suppression
     /// de l'original. Si la suppression échoue, la copie est annulée.
+    ///
+    /// Le fichier est lu et supprimé par le même handle, après vérification
+    /// qu'aucun lien ni jonction n'a été glissé dans son chemin (le service
+    /// SYSTEM ne doit jamais supprimer un fichier système à la place).
     pub fn add(&self, path: &Path, detections: &[Detection]) -> io::Result<QuarantineEntry> {
-        let mut data = fs::read(path)?;
+        // Lecture et suppression par le même handle vérifié.
+        let mut data = crate::safefs::take_verified(path)?;
         let sha256 = sha256_hex(&data);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
         let id = format!("{}-{now}{nanos:09}", &sha256[..16]);
         let entry = QuarantineEntry {
             id: id.clone(),
-            original_path: fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+            // Pas de canonicalize : il suivrait les liens.
+            original_path: if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) },
             sha256,
             size: data.len() as u64,
             rules: detections.iter().map(|d| format!("{}:{}", d.namespace, d.rule)).collect(),
@@ -76,11 +82,14 @@ impl Quarantine {
         xor(&mut data);
         let bin = self.dir.join(format!("{id}.bin"));
         let meta = self.dir.join(format!("{id}.json"));
-        fs::write(&bin, &data)?;
-        fs::write(&meta, serde_json::to_vec_pretty(&entry).map_err(io::Error::other)?)?;
-        if let Err(e) = fs::remove_file(path) {
+        let stored = fs::write(&bin, &data)
+            .and_then(|_| fs::write(&meta, serde_json::to_vec_pretty(&entry).map_err(io::Error::other)?));
+        if let Err(e) = stored {
+            // Impossible de garder la copie : on remet le fichier en place.
             let _ = fs::remove_file(&bin);
             let _ = fs::remove_file(&meta);
+            xor(&mut data);
+            let _ = crate::safefs::write_verified(path, &data, false);
             return Err(e);
         }
         Ok(entry)
@@ -112,6 +121,15 @@ impl Quarantine {
         let entry: QuarantineEntry =
             serde_json::from_slice(&fs::read(&meta)?).map_err(io::Error::other)?;
         let target = dest.map(Path::to_path_buf).unwrap_or(entry.original_path.clone());
+        // Le dossier de quarantaine accepte des dépôts d'utilisateurs : un faux
+        // élément pourrait viser un dossier système. Sans destination choisie
+        // explicitement, on refuse de restaurer dans un dossier protégé.
+        if dest.is_none() && is_protected_location(&target) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} est dans un dossier protégé : choisissez une autre destination", target.display()),
+            ));
+        }
         if target.exists() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -123,10 +141,7 @@ impl Quarantine {
         if sha256_hex(&data) != entry.sha256 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "contenu altéré dans la quarantaine"));
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&target, &data)?;
+        crate::safefs::write_verified(&target, &data, false)?;
         fs::remove_file(&bin)?;
         fs::remove_file(&meta)?;
         Ok(target)
@@ -140,6 +155,34 @@ impl Quarantine {
         fs::remove_file(self.dir.join(format!("{id}.bin")))?;
         fs::remove_file(self.dir.join(format!("{id}.json")))
     }
+}
+
+/// Dossiers où une restauration automatique est refusée (Windows, programmes,
+/// données communes). Sous Linux (tests) : variable `NGUBA_PROTECTED_DIRS`.
+pub fn is_protected_location(p: &Path) -> bool {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        for v in ["SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "CommonProgramFiles"] {
+            if let Some(x) = std::env::var_os(v) {
+                roots.push(PathBuf::from(x));
+            }
+        }
+        roots.push(PathBuf::from(r"C:\Windows"));
+        roots.push(PathBuf::from(r"C:\Program Files"));
+    }
+    if let Some(x) = std::env::var_os("NGUBA_PROTECTED_DIRS") {
+        roots.extend(std::env::split_paths(&x));
+    }
+    let k = crate::safefs::normalize(p);
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    // Un chemin relatif ou avec « .. » est refusé d'office.
+    if !p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return true;
+    }
+    roots.iter().any(|r| {
+        let rk = crate::safefs::normalize(r);
+        !rk.is_empty() && (k == rk || (k.starts_with(&rk) && k[rk.len()..].starts_with(sep)))
+    })
 }
 
 #[cfg(test)]
@@ -181,6 +224,52 @@ mod tests {
         assert!(q.restore(&entry.id, None).is_err());
         assert!(q.restore("../etc", None).is_err());
         q.delete(&entry.id).unwrap();
+        assert!(q.list().unwrap().is_empty());
+    }
+
+    /// Attaque : un utilisateur dépose un faux élément dont l'emplacement
+    /// d'origine est un dossier système, puis attend qu'un administrateur
+    /// clique « Restaurer » (fenêtre UAC).
+    #[test]
+    fn forged_entry_cannot_restore_into_protected_dir() {
+        let work = tempfile::tempdir().unwrap();
+        let system = work.path().join("Windows");
+        fs::create_dir(&system).unwrap();
+        std::env::set_var("NGUBA_PROTECTED_DIRS", &system);
+        let q = Quarantine::open(work.path().join("q")).unwrap();
+        let mut payload = b"MZ dll piegee".to_vec();
+        let entry = QuarantineEntry {
+            id: "faux-1".into(),
+            original_path: system.join("version.dll"),
+            sha256: sha256_hex(&payload),
+            size: payload.len() as u64,
+            rules: vec![],
+            quarantined_at: 1,
+        };
+        xor(&mut payload);
+        fs::write(q.dir().join("faux-1.bin"), &payload).unwrap();
+        fs::write(q.dir().join("faux-1.json"), serde_json::to_vec(&entry).unwrap()).unwrap();
+        let err = q.restore("faux-1", None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!system.join("version.dll").exists());
+        // Chemin relatif ou avec « .. » : refusé aussi.
+        assert!(is_protected_location(Path::new("relatif.dll")));
+        assert!(is_protected_location(&work.path().join("a").join("..").join("Windows").join("x.dll")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quarantine_through_swapped_folder_is_refused() {
+        let work = tempfile::tempdir().unwrap();
+        let system = work.path().join("system");
+        fs::create_dir(&system).unwrap();
+        fs::write(system.join("important.dll"), b"systeme").unwrap();
+        let docs = work.path().join("docs");
+        fs::create_dir(&docs).unwrap();
+        std::os::unix::fs::symlink(&system, docs.join("dl")).unwrap();
+        let q = Quarantine::open(work.path().join("q")).unwrap();
+        assert!(q.add(&docs.join("dl").join("important.dll"), &[]).is_err());
+        assert_eq!(fs::read(system.join("important.dll")).unwrap(), b"systeme");
         assert!(q.list().unwrap().is_empty());
     }
 }

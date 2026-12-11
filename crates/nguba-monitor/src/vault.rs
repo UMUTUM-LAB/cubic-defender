@@ -276,7 +276,9 @@ impl Vault {
                 return Ok(None);
             }
         }
-        let data = fs::read(path).map_err(|e| e.to_string())?;
+        // Lecture sans suivre de lien : un lien vers un fichier système ne doit
+        // pas faire entrer son contenu dans le coffre (lu en SYSTEM).
+        let data = nguba_engine::safefs::read_verified(path).map_err(|e| e.to_string())?;
         // Contenu incohérent avec l'extension : probablement chiffré. On garde l'ancienne version.
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if nguba_behavior::magic_matches(&ext, &data[..data.len().min(64)]) == Some(false) {
@@ -395,25 +397,9 @@ impl Vault {
         if nguba_engine::sha256_hex(&data) != sha {
             return Err("copie du coffre altérée".into());
         }
-        if let Some(d) = dest.parent() {
-            fs::create_dir_all(d).map_err(|e| e.to_string())?;
-        }
-        let tmp = dest.with_file_name(format!(
-            ".{}.nguba-restore",
-            dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-        ));
-        fs::write(&tmp, &data).map_err(|e| e.to_string())?;
-        // Un fichier en lecture seule (posé par le rançongiciel) empêcherait le remplacement.
-        if let Ok(m) = fs::metadata(dest) {
-            let mut p = m.permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            p.set_readonly(false);
-            let _ = fs::set_permissions(dest, p);
-        }
-        fs::rename(&tmp, dest).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            e.to_string()
-        })
+        // Écriture sans suivre de lien ni de jonction (le service est SYSTEM et
+        // `dest` est dans un dossier de l'utilisateur) : voir safefs.
+        nguba_engine::safefs::write_verified(dest, &data, true).map_err(|e| e.to_string())
     }
 
     /// Met de côté un fichier laissé par l'attaque (copie chiffrée, note de
@@ -428,7 +414,13 @@ impl Vault {
             dest = dir.join(format!("{i}-{name}"));
             i += 1;
         }
-        fs::rename(path, &dest).or_else(|_| fs::copy(path, &dest).map(|_| ()).and_then(|_| fs::remove_file(path))).map_err(|e| e.to_string())?;
+        // Lecture et suppression par le même handle vérifié, puis écriture
+        // dans le coffre (dossier réservé à SYSTEM).
+        let data = nguba_engine::safefs::take_verified(path).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::write(&dest, &data) {
+            let _ = nguba_engine::safefs::write_verified(path, &data, false);
+            return Err(e.to_string());
+        }
         Ok(dest)
     }
 }
@@ -510,7 +502,7 @@ pub fn undo_attack(vault: &Vault, touched: &[Touched], since: u64) -> RestoreRep
         match vault.version_before(p, since) {
             Some(v) => {
                 // Déjà intact ? (fichier seulement lu ou réécrit à l'identique)
-                let same = fs::read(p).ok().is_some_and(|d| nguba_engine::sha256_hex(&d) == v.sha256);
+                let same = nguba_engine::safefs::read_verified(p).ok().is_some_and(|d| nguba_engine::sha256_hex(&d) == v.sha256);
                 if same {
                     continue;
                 }
@@ -665,5 +657,40 @@ mod tests {
         assert_eq!(rep.restored.len(), 2);
         assert_eq!(rep.set_aside.len(), 2);
         assert!(rep.failed.is_empty(), "{rep:?}");
+    }
+
+    /// Attaque CD-02 : un programme de l'utilisateur imite un rançongiciel
+    /// dans Documents\Projet, puis remplace ce dossier par une jonction vers
+    /// un dossier système. La restauration (en SYSTEM) ne doit ni écrire dans
+    /// ce dossier, ni y déplacer ou supprimer de fichier.
+    #[cfg(unix)]
+    #[test]
+    fn restore_and_set_aside_refuse_swapped_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let docs = d.path().join("Documents");
+        let projet = docs.join("Projet");
+        fs::create_dir_all(&projet).unwrap();
+        let system = d.path().join("System32");
+        fs::create_dir(&system).unwrap();
+        fs::write(system.join("rapport.txt"), "fichier systeme").unwrap();
+        fs::write(system.join("README_DECRYPT.txt"), "fichier systeme 2").unwrap();
+        let mut v = Vault::open(&d.path().join("data"), cfg()).unwrap();
+        let a = projet.join("rapport.txt");
+        fs::write(&a, "contenu choisi par l'attaquant").unwrap();
+        v.backup(&a).unwrap();
+        let since = now() + 1;
+        // Le dossier est échangé contre un lien vers le dossier « système ».
+        fs::rename(&projet, docs.join("Projet-ancien")).unwrap();
+        std::os::unix::fs::symlink(&system, &projet).unwrap();
+        let note = projet.join("README_DECRYPT.txt");
+        let touched = vec![Touched { op: FileOp::Write, path: a.clone() }, Touched { op: FileOp::Create, path: note.clone() }];
+        let rep = undo_attack(&v, &touched, since);
+        assert!(rep.restored.is_empty(), "{rep:?}");
+        assert!(rep.set_aside.is_empty(), "{rep:?}");
+        assert_eq!(fs::read_to_string(system.join("rapport.txt")).unwrap(), "fichier systeme");
+        assert_eq!(fs::read_to_string(system.join("README_DECRYPT.txt")).unwrap(), "fichier systeme 2");
+        assert_eq!(fs::read_dir(&system).unwrap().count(), 2, "aucun fichier ajouté");
+        // Sauvegarde à travers le lien : refusée aussi (pas de lecture en SYSTEM).
+        assert!(v.backup(&projet.join("rapport.txt")).is_err());
     }
 }

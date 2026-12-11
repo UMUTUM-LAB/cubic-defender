@@ -152,7 +152,7 @@ pub fn lower_priority() {
 pub fn lower_priority() {}
 
 fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(nguba_engine::elevout::args());
     if let Err(e) = run(cli) {
         eprintln!("Erreur : {e:#}");
         std::process::exit(2);
