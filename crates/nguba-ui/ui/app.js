@@ -59,6 +59,7 @@ function show(view) {
   if (view === "privacy") loadPrivacy();
   if (view === "advanced") loadAdvanced();
   if (view === "about") loadAbout();
+  if (view === "bases" && window.loadBases) window.loadBases();
   if (view === "settings") { loadSettings(); checkAppUpdate(false); }
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
@@ -161,6 +162,7 @@ $("#btn-update").addEventListener("click", async () => {
   b.textContent = "Mettre à jour";
   refreshStatus();
 });
+$("#btn-bases").addEventListener("click", () => show("bases"));
 $("#btn-quick-home").addEventListener("click", () => { show("scan"); startQuick(); });
 
 /* Compteur animé : la valeur monte jusqu'au chiffre réel. */
@@ -725,6 +727,7 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
   view.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + t.dataset.pane));
   if (view.id === "view-privacy") { privacyPane(t.dataset.pane); return; }
   if (view.id === "view-advanced") { advPane(t.dataset.pane); return; }
+  if (view.id === "view-journal") { if (t.dataset.pane === "jsys" && window.loadSysEvents) window.loadSysEvents(); return; }
   if (t.dataset.pane === "conns") loadConnections();
   if (t.dataset.pane === "audit") loadAudit();
   if (t.dataset.pane === "scope") loadNetwork();
@@ -1589,18 +1592,55 @@ function behaviorWho(e) {
   }
   return "activité dans " + ((e.actor && e.actor.path) || "?");
 }
+// Événements de l'autoprotection. Depuis la 0.18, chaque arrêt non signalé de
+// la protection est expliqué d'après le journal de Windows (kind, title, severity, cause).
+const STOP_KIND = {
+  pc_restart: ["Ordinateur redémarré", "info"],
+  planned: ["Relance prévue", "info"],
+  pc_unexpected: ["Arrêt inattendu du PC", "warn"],
+  service_crashed: ["Plantage de la protection", "warn"],
+  service_killed: ["Arrêt forcé de la protection", "bad"],
+  recovered: ["Protection relancée", "warn"],
+  harden_failed: ["Autoprotection partielle", "warn"],
+};
+function causeHtml(c) {
+  if (!c) return "";
+  const rows = (c.details || []).filter((d) => d[1]).map((d) => `<li><span class="muted">${esc(d[0])} :</span> ${esc(d[1])}</li>`).join("");
+  return `<div class="cause"><span class="muted small-text">Journal de Windows, ${fmtDate(c.time)} · événement ${c.id} (${esc(c.provider)})</span>${rows ? `<ul class="reasons">${rows}</ul>` : ""}</div>`;
+}
+function selfProtectionHtml(e) {
+  const [label, tone] = STOP_KIND[e.kind] || ["Autoprotection", "warn"];
+  const cls = tone === "info" ? "tag ok" : tone === "bad" ? "tag" : "tag warn";
+  const old = e.kind === "recovered";
+  return `
+    <li data-sp-time="${e.time}">
+      <div class="when">${fmtDate(e.time)}</div>
+      <div class="what">
+        <span class="${cls}">${esc(label)}</span> ${e.title ? `<strong>${esc(e.title)}</strong>` : ""}
+        <div>${esc(e.detail)}</div>
+        ${causeHtml(e.cause)}
+        ${old ? `<div class="explain-old"><button class="link" data-explain-old="${e.time}">Expliquer avec le journal de Windows</button><span class="muted small-text"> (alerte d'une version précédente, qui ne savait pas encore distinguer un redémarrage d'un arrêt forcé)</span></div>` : ""}
+      </div>
+    </li>`;
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-explain-old]");
+  if (!b) return;
+  const box = b.parentElement;
+  box.innerHTML = '<span class="muted small-text">Lecture du journal de Windows…</span>';
+  try {
+    const d = await invoke("explain_old_stop", { time: Number(b.dataset.explainOld) }, 30000);
+    const tone = d.severity === "grave" ? "bad" : d.severity === "info" ? "info" : "warn";
+    box.innerHTML = `<div class="explained ${tone}"><strong>${esc(d.title)}</strong><div>${esc(d.detail)}</div>${causeHtml(d.cause)}</div>`;
+  } catch (e) {
+    box.innerHTML = `<span class="msg error">Journal de Windows illisible : ${esc(errText(e))}</span>`;
+  }
+});
 function renderEvent(e) {
   if (e.event === "exploit_behavior" || e.event === "risky_file" || e.event === "files_restored") {
     return `<li><div class="when">${fmtDate(e.time)}</div><div class="what">${advEventHtml(e)}</div></li>`;
   }
-  if (e.event === "self_protection") {
-    const t = e.kind === "recovered" ? '<span class="tag">Protection relancée</span>' : '<span class="tag warn">Autoprotection partielle</span>';
-    return `
-    <li>
-      <div class="when">${fmtDate(e.time)}</div>
-      <div class="what">${t} <span>${esc(e.detail)}</span></div>
-    </li>`;
-  }
+  if (e.event === "self_protection") return selfProtectionHtml(e);
   if (e.event === "behavior") {
     const lvl = e.level === "block" ? '<span class="tag">Rançongiciel bloqué</span>' : '<span class="tag warn">Comportement suspect</span>';
     return `
@@ -1619,6 +1659,7 @@ function renderEvent(e) {
       <div class="when">${fmtDate(e.time)}</div>
       <div class="what">
         <span class="tag">${esc((e.detections || []).map((d) => d.rule).join(", "))}</span>
+        ${(e.detections || []).some((d) => d.author) ? `<span class="muted small-text">règle de ${esc([...new Set((e.detections || []).map((d) => d.author).filter(Boolean))].join(", "))}</span>` : ""}
         ${e.quarantine_id ? '<span class="tag ok">En quarantaine</span>' : ""}
         <div class="mono">${esc(e.path)}</div>
       </div>
@@ -1642,14 +1683,16 @@ async function refreshAlert() {
     const items = await invoke("recent_events", { limit: 50 });
     const now = Date.now() / 1000;
     const b = items.find((e) => e.event === "behavior" && now - e.time < 86400);
-    const tp = items.find((e) => e.event === "self_protection" && e.kind === "recovered" && now - e.time < 86400);
+    const tp = items.find((e) => e.event === "self_protection" && ["recovered", "service_killed", "service_crashed", "pc_unexpected"].includes(e.kind) && now - e.time < 86400);
     const on = serviceState === "running";
     setMod("self", !on ? "warn" : tp ? "bad" : "ok", !on ? "Inactive (fonctionne avec la protection en temps réel)"
-      : tp ? `Arrêt forcé détecté le ${fmtDate(tp.time)} : protection relancée` : "Active · service verrouillé, relancé automatiquement");
+      : tp ? `${tp.title || "Arrêt anormal"} le ${fmtDate(tp.time)} : protection relancée` : "Active · service verrouillé, relancé automatiquement");
     $("#behavior-alert").hidden = !b && !tp;
     if (!b && tp) {
-      $("#ba-title").textContent = "Tentative d'arrêt de la protection";
-      $("#ba-text").textContent = `${fmtDate(tp.time)}. La protection en temps réel a été arrêtée anormalement puis relancée automatiquement. Si cela se répète, lancez une analyse complète.`;
+      $("#ba-title").textContent = tp.title || "Arrêt anormal de la protection";
+      $("#ba-text").textContent = tp.kind === "recovered"
+        ? `${fmtDate(tp.time)}. La protection s'est arrêtée sans prévenir puis a été relancée. Ouvrez le journal pour savoir, d'après Windows, si c'était un redémarrage, une mise à jour ou un arrêt forcé.`
+        : `${fmtDate(tp.time)}. ${tp.detail || ""}`;
     }
     if (b) {
       $("#ba-title").textContent = b.level === "block" ? "Rançongiciel bloqué" : "Comportement suspect détecté";

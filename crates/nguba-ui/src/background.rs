@@ -71,8 +71,11 @@ pub fn toast_for(ev: &Value, s: &UiSettings) -> Option<(String, String)> {
                 Some(("Comportement suspect".into(), format!("{who} modifie beaucoup de fichiers. Ouvrez le journal pour vérifier.")))
             }
         }
-        "self_protection" if st("kind") == "recovered" => {
-            Some(("Tentative d'arrêt de la protection".into(), "La protection a été arrêtée anormalement puis relancée automatiquement.".into()))
+        // Un simple redémarrage de l'ordinateur (prévu) ne mérite pas de notification.
+        "self_protection" if matches!(st("kind"), "recovered" | "service_killed" | "service_crashed" | "pc_unexpected") => {
+            let title = ev.get("title").and_then(Value::as_str).unwrap_or("Tentative d'arrêt de la protection").to_string();
+            let body = ev.get("detail").and_then(Value::as_str).unwrap_or("La protection a été arrêtée anormalement puis relancée automatiquement.");
+            Some((title, body.chars().take(220).collect()))
         }
         "exfiltration_suspected" if st("severity") != "info" => {
             let sent = ev.get("sent").and_then(Value::as_u64).unwrap_or(0);
@@ -222,6 +225,10 @@ mod tests {
         assert!(toast_for(&json!({"event":"self_protection","kind":"recovered"}), &s).is_some());
         let off = UiSettings { notifications: false, ..Default::default() };
         assert!(toast_for(&json!({"event":"self_protection","kind":"recovered"}), &off).is_none());
+        // Redémarrage prévu de l'ordinateur : pas de notification ; écran bleu : notification expliquée.
+        assert!(toast_for(&json!({"event":"self_protection","kind":"pc_restart","title":"Redémarrage par Windows Update"}), &s).is_none());
+        let (t, _) = toast_for(&json!({"event":"self_protection","kind":"pc_unexpected","title":"Écran bleu (code 0xEF)","detail":"x"}), &s).unwrap();
+        assert_eq!(t, "Écran bleu (code 0xEF)");
     }
 
     #[test]

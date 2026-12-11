@@ -23,6 +23,8 @@ pub struct Config {
     pub update_url: Option<String>,
     /// Intervalle entre deux recherches de mises à jour (heures, 0 = jamais).
     pub update_interval_hours: u64,
+    /// Bases de signatures communautaires (YARA Forge, filtrée par licence).
+    pub community_rules: bool,
     /// Analyse comportementale (anti-rançongiciel).
     pub behavior: bool,
     /// Fichiers-pièges cachés dans les dossiers surveillés.
@@ -139,6 +141,7 @@ impl Default for Config {
             extra_rules_dir: None,
             update_url: None,
             update_interval_hours: 6,
+            community_rules: true,
             behavior: true,
             canaries: true,
             kill_ransomware: true,

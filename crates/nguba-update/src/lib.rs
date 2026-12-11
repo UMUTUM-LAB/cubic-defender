@@ -2,6 +2,7 @@
 //! vérifie qu'il compile, puis l'installe dans `%ProgramData%\Nguba\rules`.
 
 pub mod app;
+pub mod sources;
 
 use nguba_engine::bundle::{self, RuleBundle, RuleFile, BUNDLE_FILE, SIG_FILE};
 use std::io::Read;

@@ -1,0 +1,60 @@
+/* Vue « Bases de signatures » et onglet « Arrêts et redémarrages ». Blocs de taille fixe. */
+.section-title { font-size: 15px; margin: 26px 0 12px; color: var(--text); }
+.bases-top { display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
+.bases-total { display: flex; flex-direction: column; gap: 6px; justify-content: center; min-height: 150px; }
+.bases-total .k, .bases-update .k { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+.bases-total b { font-size: 40px; line-height: 1.1; background: linear-gradient(90deg, var(--accent), var(--accent-2, var(--accent))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.bases-update p { margin: 8px 0 12px; }
+.bases-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.bases-grid { display: grid; grid-template-columns: repeat(auto-fill, 420px); gap: 16px; }
+.base-card { display: flex; flex-direction: column; gap: 8px; min-height: 230px; position: relative; overflow: hidden; }
+.base-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--ok); }
+.base-card[data-tone="warn"]::before { background: var(--warn); }
+.base-card[data-tone="bad"]::before { background: var(--bad); }
+.base-card.base-note { min-height: 0; justify-content: center; }
+.base-card.base-note::before { background: var(--line); }
+.base-head { display: flex; align-items: center; gap: 10px; }
+.base-head strong { font-size: 15px; }
+.base-head .verdict { margin-left: auto; }
+.base-rows { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+.base-rows dt { color: var(--muted); }
+.base-rows dd { margin: 0; overflow-wrap: anywhere; }
+.lic-bars { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.lic { display: grid; grid-template-columns: 110px 1fr 54px; align-items: center; gap: 8px; font-size: 12px; }
+.lic span { color: var(--muted); }
+.lic i { height: 6px; border-radius: 3px; background: var(--panel-2); position: relative; overflow: hidden; }
+.lic i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); background: linear-gradient(90deg, var(--accent), var(--accent-2, var(--accent))); border-radius: 3px; }
+.lic b { text-align: right; font-weight: 600; }
+.repos summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+.repos .table { margin-top: 6px; font-size: 12px; }
+.chk { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.bases-excluded { margin-top: 22px; }
+.bases-excluded summary { cursor: pointer; }
+.bases-excluded .table { margin-top: 12px; }
+.bases-paths { margin-top: 16px; }
+.bases-paths .mono { word-break: break-all; }
+@media (max-width: 1100px) { .bases-top { grid-template-columns: 1fr; } .bases-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 420px)); } }
+
+/* Journal : arrêts et redémarrages */
+.sys-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.sys-head p { max-width: 760px; margin: 0; }
+.sys-filter { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.sys-filter select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; }
+.sys-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0; }
+.sys-k { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-height: 88px; box-sizing: border-box; }
+.sys-k b { font-size: 26px; color: var(--ok); }
+.sys-k[data-tone="warn"] b { color: var(--warn); }
+.sys-k[data-tone="bad"] b { color: var(--bad); }
+.sys-k span { font-size: 12px; color: var(--muted); }
+.sys-ev .sys-ic { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--panel-2); margin-right: 4px; font-size: 13px; }
+.sys-ev[data-sev="grave"] { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.sys-ev[data-sev="attention"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.sys-ev strong { margin-left: 4px; }
+@media (max-width: 1000px) { .sys-summary { grid-template-columns: repeat(2, 1fr); } }
+
+/* Explication des arrêts de la protection dans les alertes */
+.cause { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); }
+.explain-old { margin-top: 6px; }
+.explained { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); border-left: 3px solid var(--warn); }
+.explained.info { border-left-color: var(--ok); }
+.explained.bad { border-left-color: var(--bad); }

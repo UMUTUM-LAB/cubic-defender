@@ -12,6 +12,7 @@
 
 pub mod config;
 pub mod vault;
+pub mod winevents;
 
 pub use nguba_privacy;
 
@@ -53,6 +54,8 @@ pub enum MonitorEvent {
         actions: Vec<String>,
     },
     RulesUpdated { time: u64, from: u64, to: u64 },
+    /// Base communautaire mise à jour (YARA Forge...).
+    SourcesUpdated { time: u64, source: String, tag: String, kept: usize, total: usize },
     /// Début d'une analyse automatique (`kind` : quick, full, usb).
     ScanStarted { time: u64, kind: String, reason: String, targets: Vec<PathBuf> },
     /// Fin d'une analyse automatique.
@@ -83,7 +86,21 @@ pub enum MonitorEvent {
     },
     /// Autoprotection : `recovered` (le service a été arrêté anormalement puis
     /// relancé par Windows) ou `harden_failed` (protection partielle).
-    SelfProtection { time: u64, kind: String, detail: String },
+    /// Depuis la 0.18, après un arrêt non signalé, `kind` dit ce qui s'est passé
+    /// d'après le journal de Windows : `pc_restart`, `pc_unexpected`,
+    /// `service_crashed` ou `service_killed` (voir [`winevents::diagnose`]).
+    SelfProtection {
+        time: u64,
+        kind: String,
+        detail: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// info, attention, grave
+        #[serde(skip_serializing_if = "Option::is_none")]
+        severity: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<winevents::SysEvent>,
+    },
     /// Garde anti-exploit : lancement de programme suspect.
     ExploitBehavior {
         time: u64,
@@ -470,6 +487,7 @@ impl Monitor {
                                                             rule: "Heuristique.ScoreDeRisque".into(),
                                                             namespace: "risk".into(),
                                                             description: Some(format!("score {} / 100", rr.score)),
+                                                            author: None,
                                                         };
                                                         q.add(&path, &[det]).ok().map(|e| e.id)
                                                     })

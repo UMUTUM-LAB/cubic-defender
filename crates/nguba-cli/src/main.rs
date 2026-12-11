@@ -68,6 +68,9 @@ enum Command {
         /// Adresse de mise à jour (par défaut : celle de config.json, sinon l'officielle)
         #[arg(long)]
         url: Option<String>,
+        /// Retélécharger les bases communautaires même si elles n'ont pas changé
+        #[arg(long)]
+        force: bool,
     },
     /// Affiche la version du logiciel et des règles
     Info,
@@ -607,13 +610,28 @@ fn run() -> Result<ExitCode> {
             })
         }
 
-        Command::Update { url } => {
+        Command::Update { url, force } => {
             let data = nguba_engine::data_dir();
             let url = url.or_else(|| config_update_url(&data)).unwrap_or_else(|| nguba_update::DEFAULT_UPDATE_URL.to_string());
             println!("Recherche de mises à jour sur {url}");
-            let outcome = nguba_update::check_and_install(&url, &data).map_err(anyhow::Error::msg)?;
-            println!("{outcome}");
-            Ok(ExitCode::SUCCESS)
+            let mut failed = false;
+            match nguba_update::check_and_install(&url, &data) {
+                Ok(outcome) => println!("{outcome}"),
+                Err(e) => {
+                    println!("Règles NGUBA : {e}");
+                    failed = true;
+                }
+            }
+            for r in nguba_update::sources::update_all(&data, config_community_rules(&data), force) {
+                match r {
+                    Ok(o) => println!("{o}"),
+                    Err(e) => {
+                        println!("{e}");
+                        failed = true;
+                    }
+                }
+            }
+            Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
 
         Command::Info => {
@@ -622,7 +640,14 @@ fn run() -> Result<ExitCode> {
             println!("NGUBA {}", env!("CARGO_PKG_VERSION"));
             println!("Règles : version {} ({} règles)", engine.rules_version(), engine.rule_count());
             println!("Règles intégrées : version {}", nguba_engine::bundle::RuleBundle::embedded().version);
+            for s in nguba_engine::sources::COMMUNITY {
+                match nguba_engine::sources::load_state(&data, s.id) {
+                    Some(st) => println!("Base {} : version {}, {} règles gardées sur {} (téléchargée le {})", s.name, st.tag, st.kept, st.rules_total, st.fetched_at),
+                    None => println!("Base {} : pas encore téléchargée (lancez `nguba update`)", s.name),
+                }
+            }
             println!("Données : {}", data.display());
+            println!("Règles téléchargées : {}", nguba_engine::bundle::rules_dir(&data).display());
             Ok(ExitCode::SUCCESS)
         }
 
@@ -1495,6 +1520,14 @@ fn print_analysis(a: &nguba_net::packets::Analysis) {
 }
 
 /// Lit `update_url` dans `config.json` sans dépendre du service.
+fn config_community_rules(data: &std::path::Path) -> bool {
+    std::fs::read(data.join("config.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("community_rules")?.as_bool())
+        .unwrap_or(true)
+}
+
 fn config_update_url(data: &std::path::Path) -> Option<String> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("config.json")).ok()?).ok()?;
     v.get("update_url")?.as_str().filter(|s| !s.is_empty()).map(str::to_string)

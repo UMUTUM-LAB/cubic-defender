@@ -9,6 +9,7 @@ pub mod bundle;
 pub mod legacy;
 pub mod quarantine;
 pub mod risk;
+pub mod sources;
 pub mod targets;
 
 use serde::Serialize;
@@ -45,6 +46,9 @@ pub struct Detection {
     pub namespace: String,
     /// Champ `description` de la règle s'il existe.
     pub description: Option<String>,
+    /// Auteur de la règle (affiché avec chaque détection : exigé par la licence DRL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 /// Résultat de l'analyse d'un fichier.
@@ -95,7 +99,7 @@ impl Engine {
     /// Charge les règles les plus récentes (intégrées ou mises à jour dans
     /// `data_dir`) + éventuellement un dossier de règles personnelles.
     pub fn load(data_dir: &Path, extra_dir: Option<&Path>) -> Result<Self, EngineError> {
-        Self::from_bundle(&bundle::best(data_dir), extra_dir)
+        Self::from_bundle(&bundle::effective(data_dir), extra_dir)
     }
 
     /// Comme [`Engine::load`], mais réutilise les règles déjà compilées
@@ -103,7 +107,7 @@ impl Engine {
     /// règles. La compilation (plusieurs secondes de CPU) n'a donc lieu
     /// qu'une fois par version des règles.
     pub fn load_cached(data_dir: &Path, cache_file: &Path) -> Result<Self, EngineError> {
-        let b = bundle::best(data_dir);
+        let b = bundle::effective(data_dir);
         let total: usize = b.files.iter().map(|f| f.path.len() + f.source.len()).sum();
         let key = format!(
             "NGUBA-RULES-CACHE {} {} {} {}\n",
@@ -220,6 +224,10 @@ impl Engine {
                 namespace: r.namespace().to_string(),
                 description: r.metadata().find_map(|(k, v)| match (k, v) {
                     ("description", yara_x::MetaValue::String(s)) => Some(s.to_string()),
+                    _ => None,
+                }),
+                author: r.metadata().find_map(|(k, v)| match (k, v) {
+                    ("author", yara_x::MetaValue::String(s)) => Some(s.to_string()),
                     _ => None,
                 }),
             })

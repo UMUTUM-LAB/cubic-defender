@@ -202,9 +202,37 @@ fn is_protected(pid: u32, image: Option<&Path>) -> bool {
     lower.starts_with(&windir) || lower.ends_with("\\explorer.exe")
 }
 
+/// Processus marqué « critique » par Windows : le tuer provoque un écran bleu
+/// (CRITICAL_PROCESS_DIED). Inconnu (accès refusé...) = considéré critique.
+pub(crate) fn is_windows_critical(pid: u32) -> bool {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBreakOnTermination};
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
+    if pid <= 4 {
+        return true;
+    }
+    // SAFETY: handle vérifié puis fermé ; tampon de 4 octets attendu par l'API.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid);
+        if h.is_null() {
+            return true;
+        }
+        let mut flag: u32 = 0;
+        let mut len = 0u32;
+        let st = NtQueryInformationProcess(h, ProcessBreakOnTermination, (&mut flag as *mut u32).cast(), 4, &mut len);
+        CloseHandle(h);
+        st < 0 || flag != 0
+    }
+}
+
 pub(crate) fn kill(pid: u32) -> Result<(), String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE, PROCESS_SYNCHRONIZE};
+    // Garde-fou absolu : jamais d'arrêt d'un processus vital de Windows, qui
+    // ferait planter tout l'ordinateur (écran bleu puis redémarrage).
+    if pid == std::process::id() || is_windows_critical(pid) {
+        return Err("processus vital de Windows : non arrêté (cela ferait planter l'ordinateur)".into());
+    }
     // SAFETY: handle vérifié puis fermé.
     unsafe {
         let h = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
@@ -241,6 +269,7 @@ pub fn responder(quarantine: Option<nguba_engine::quarantine::Quarantine>) -> Re
                 rule: "Comportement.Rançongiciel".into(),
                 namespace: "behavior".into(),
                 description: Some(v.reasons.join(" ; ")),
+                author: None,
             };
             // L'exécutable peut rester verrouillé un court instant après l'arrêt.
             let mut res = q.add(img, std::slice::from_ref(&det));

@@ -100,6 +100,14 @@ pub fn best(data_dir: &Path) -> RuleBundle {
     }
 }
 
+/// Règles réellement chargées : le paquet signé le plus récent + les bases
+/// communautaires installées (voir [`crate::sources`]).
+pub fn effective(data_dir: &Path) -> RuleBundle {
+    let mut b = best(data_dir);
+    b.files.extend(crate::sources::installed_files(data_dir));
+    b
+}
+
 /// Installe un paquet après vérification de la signature ET compilation
 /// d'essai. Remplacement atomique (fichier temporaire puis renommage).
 pub fn install(data_dir: &Path, bytes: &[u8], sig_hex: &str) -> io::Result<RuleBundle> {

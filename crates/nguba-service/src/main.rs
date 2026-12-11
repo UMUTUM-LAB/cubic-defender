@@ -115,6 +115,9 @@ enum Command {
         /// Restauration automatique après un rançongiciel : on ou off
         #[arg(long)]
         auto_restore: Option<String>,
+        /// Bases de signatures communautaires (YARA Forge) : on ou off
+        #[arg(long)]
+        community_rules: Option<String>,
     },
     /// Installe une nouvelle version téléchargée par l'interface (administrateur)
     AppUpdate {
@@ -186,7 +189,7 @@ fn run(cli: Cli) -> Result<()> {
             monitor.stop();
             Ok(())
         }
-        Command::Configure { schedule, frequency, day, time, usb, new_apps, exfil_mb, exploit_guard, exploit_block, risk, risk_alert, risk_quarantine, vault, vault_gb, auto_restore } => {
+        Command::Configure { schedule, frequency, day, time, usb, new_apps, exfil_mb, exploit_guard, exploit_block, risk, risk_alert, risk_quarantine, vault, vault_gb, auto_restore, community_rules } => {
             let mut cfg = Config::load_or_create(&cfg_path).with_context(|| format!("lecture de {}", cfg_path.display()))?;
             let s = &mut cfg.schedule;
             match schedule.as_deref() {
@@ -209,6 +212,17 @@ fn run(cli: Cli) -> Result<()> {
                 s.minute = m.trim().parse().context("minute invalide")?;
             }
             s.validate().map_err(anyhow::Error::msg)?;
+            if let Some(c) = community_rules {
+                cfg.community_rules = match c.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => anyhow::bail!("--community-rules attend on ou off"),
+                };
+                if !cfg.community_rules {
+                    // Retrait immédiat : les règles ne seront plus chargées.
+                    let _ = nguba_update::sources::update_all(&data_dir(), false, false);
+                }
+            }
             if let Some(u) = usb {
                 cfg.usb_autoscan = match u.as_str() {
                     "on" => true,
@@ -445,22 +459,42 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
                     return;
                 }
                 wait = Duration::from_secs(cfg.update_interval_hours * 3600);
+                let mut reload = false;
                 match nguba_update::check_and_install(&url, &data_dir()) {
                     Ok(nguba_update::Outcome::Installed { from, to }) => {
                         sink(MonitorEvent::RulesUpdated { time: nguba_monitor::now_secs(), from, to });
-                        // Redémarre la surveillance avec les nouvelles règles.
-                        let mut guard = monitor.lock().unwrap();
-                        match build_monitor(&cfg, sink.clone()) {
-                            Ok(new) => {
-                                if let Some(old) = guard.replace(new) {
-                                    old.stop();
-                                }
-                            }
-                            Err(e) => sink(MonitorEvent::UpdateFailed { time: nguba_monitor::now_secs(), error: e.to_string() }),
-                        }
+                        reload = true;
                     }
                     Ok(nguba_update::Outcome::UpToDate { .. }) => {}
                     Err(e) => sink(MonitorEvent::UpdateFailed { time: nguba_monitor::now_secs(), error: e }),
+                }
+                // Bases communautaires : une petite vérification, téléchargement
+                // seulement quand la source publie une nouvelle version.
+                for r in nguba_update::sources::update_all(&data_dir(), cfg.community_rules, false) {
+                    match r {
+                        Ok(nguba_update::sources::SourceOutcome::Installed { id, tag, kept, total }) => {
+                            sink(MonitorEvent::SourcesUpdated { time: nguba_monitor::now_secs(), source: id, tag, kept, total });
+                            reload = true;
+                        }
+                        Ok(nguba_update::sources::SourceOutcome::Disabled { .. }) => reload = true,
+                        Ok(_) => {}
+                        Err(e) => sink(MonitorEvent::UpdateFailed { time: nguba_monitor::now_secs(), error: e }),
+                    }
+                }
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                if reload {
+                    // Redémarre la surveillance avec les nouvelles règles.
+                    let mut guard = monitor.lock().unwrap();
+                    match build_monitor(&cfg, sink.clone()) {
+                        Ok(new) => {
+                            if let Some(old) = guard.replace(new) {
+                                old.stop();
+                            }
+                        }
+                        Err(e) => sink(MonitorEvent::UpdateFailed { time: nguba_monitor::now_secs(), error: e.to_string() }),
+                    }
                 }
             }
         }))
@@ -523,6 +557,7 @@ fn print_event(ev: &MonitorEvent) {
             }
         }
         MonitorEvent::RulesUpdated { from, to, .. } => println!("Règles mises à jour : {from} -> {to}"),
+        MonitorEvent::SourcesUpdated { source, tag, kept, total, .. } => println!("Base {source} mise à jour : version {tag}, {kept}/{total} règles"),
         MonitorEvent::ScanStarted { kind, reason, targets, .. } => println!("ANALYSE  {kind} ({reason}) : {} cible(s)", targets.len()),
         MonitorEvent::ScanFinished { kind, scanned, threats, seconds, .. } => {
             println!("ANALYSE  {kind} terminée : {scanned} fichier(s), {threats} menace(s) en {seconds:.0} s")

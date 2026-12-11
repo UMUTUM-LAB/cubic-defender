@@ -39,21 +39,61 @@ fn svc_status(state: ServiceState, exit: u32) -> ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
         controls_accepted: if state == ServiceState::Running {
-            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN
+            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN | ServiceControlAccept::PRESHUTDOWN
         } else {
             ServiceControlAccept::empty()
         },
         exit_code: ServiceExitCode::Win32(exit),
         checkpoint: 0,
-        wait_hint: Duration::from_secs(10),
+        wait_hint: Duration::from_secs(if state == ServiceState::StopPending { 20 } else { 10 }),
         process_id: None,
     }
 }
 
+/// Nos programmes, pour reconnaître leurs plantages dans le journal de Windows.
+const OUR_EXES: &[&str] = &["nguba-service.exe", "nguba.exe", "nguba-ui.exe"];
+
+/// Explique, d'après le journal de Windows, pourquoi la protection précédente
+/// ne s'est pas arrêtée proprement (redémarrage de l'ordinateur, coupure,
+/// écran bleu, plantage, ou arrêt forcé), puis l'inscrit au journal.
+fn report_previous_stop(prev: crate::selfprotect::PreviousRun, planned: Option<String>) {
+    use nguba_monitor::winevents;
+    if let Some(reason) = planned {
+        crate::log_event(&nguba_monitor::MonitorEvent::SelfProtection {
+            time: nguba_monitor::now_secs(),
+            kind: "planned".into(),
+            detail: format!("La protection a été arrêtée puis relancée volontairement ({reason}). Rien d'anormal."),
+            title: Some("Protection relancée après une mise à jour".into()),
+            severity: Some("info".into()),
+            cause: None,
+        });
+        return;
+    }
+    let boot = winevents::boot_time();
+    let days = ((nguba_monitor::now_secs().saturating_sub(prev.last_alive)) / 86_400 + 2).min(60);
+    let events = winevents::recent(days, SERVICE_NAME, OUR_EXES).unwrap_or_default();
+    let d = winevents::diagnose(prev.last_alive, boot, &events);
+    crate::log_event(&nguba_monitor::MonitorEvent::SelfProtection {
+        time: nguba_monitor::now_secs(),
+        kind: d.kind.into(),
+        detail: d.detail,
+        title: Some(d.title),
+        severity: Some(d.severity.into()),
+        cause: d.cause,
+    });
+}
+
 fn service_body() -> Result<()> {
+    let data = nguba_monitor::config::data_dir();
+    let _ = std::fs::create_dir_all(&data);
     let (tx, rx) = mpsc::channel();
+    let data2 = data.clone();
     let handle = service_control_handler::register(SERVICE_NAME, move |control| match control {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
+        ServiceControl::Stop | ServiceControl::Shutdown | ServiceControl::Preshutdown => {
+            // Arrêt demandé (par l'utilisateur, une mise à jour ou l'arrêt de
+            // Windows) : on le note tout de suite. Si Windows coupe le service avant
+            // la fin du rangement, ce ne sera pas pris pour un arrêt forcé.
+            crate::selfprotect::end(&data2);
             let _ = tx.send(());
             ServiceControlHandlerResult::NoError
         }
@@ -63,12 +103,10 @@ fn service_body() -> Result<()> {
     handle.set_service_status(svc_status(ServiceState::StartPending, 0))?;
 
     // Autoprotection : processus et dossier de données verrouillés, arrêt anormal détecté.
-    let data = nguba_monitor::config::data_dir();
-    let _ = std::fs::create_dir_all(&data);
+    let started = nguba_monitor::now_secs();
+    let previous = crate::selfprotect::begin(&data);
+    let planned = crate::selfprotect::take_planned_stop(&data);
     let mut notes = Vec::new();
-    if crate::selfprotect::begin(&data) {
-        notes.push(("recovered", "La protection a été arrêtée anormalement (programme qui l'a tuée, ou plantage) puis relancée automatiquement par Windows.".to_string()));
-    }
     let mut errs = crate::selfprotect::harden_data(&data);
     if let Err(e) = crate::selfprotect::harden_process() {
         errs.push(format!("processus : {e}"));
@@ -84,19 +122,34 @@ fn service_body() -> Result<()> {
     let monitor = match result {
         Ok(m) => m,
         Err(e) => {
+            crate::selfprotect::end(&data);
             handle.set_service_status(svc_status(ServiceState::Stopped, 1))?;
             return Err(e);
         }
     };
     handle.set_service_status(svc_status(ServiceState::Running, 0))?;
     for (kind, detail) in notes {
-        crate::log_event(&nguba_monitor::MonitorEvent::SelfProtection { time: nguba_monitor::now_secs(), kind: kind.into(), detail });
+        crate::log_event(&nguba_monitor::MonitorEvent::SelfProtection { time: nguba_monitor::now_secs(), kind: kind.into(), detail, title: None, severity: None, cause: None });
+    }
+    if let Some(prev) = previous {
+        // La lecture du journal de Windows peut prendre une seconde : hors du démarrage.
+        let _ = std::thread::Builder::new().name("previous-stop".into()).spawn(move || report_previous_stop(prev, planned));
     }
 
-    let _ = rx.recv(); // attend l'ordre d'arrêt
+    // Attend l'ordre d'arrêt, avec un signe de vie chaque minute.
+    while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_secs(60)) {
+        crate::selfprotect::heartbeat(&data, started);
+    }
     handle.set_service_status(svc_status(ServiceState::StopPending, 0))?;
-    monitor.stop();
     crate::selfprotect::end(&data);
+    // Le rangement (fin des analyses en cours, des téléchargements...) est borné :
+    // au-delà de 15 s, on rend la main à Windows, qui termine le processus.
+    let (done_tx, done_rx) = mpsc::channel();
+    let _ = std::thread::Builder::new().name("stop".into()).spawn(move || {
+        monitor.stop();
+        let _ = done_tx.send(());
+    });
+    let _ = done_rx.recv_timeout(Duration::from_secs(15));
     handle.set_service_status(svc_status(ServiceState::Stopped, 0))?;
     Ok(())
 }
@@ -150,6 +203,7 @@ fn service_exe() -> Result<PathBuf> {
         std::fs::create_dir_all(d).with_context(|| format!("création de {}", d.display()))?;
     }
     // Le service peut encore tourner depuis l'ancienne copie : on l'arrête d'abord.
+    crate::selfprotect::plan_stop(&nguba_monitor::config::data_dir(), "installation d'une nouvelle version du service");
     if let Ok(m) = manager(ServiceManagerAccess::CONNECT) {
         if let Ok(svc) = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS) {
             if svc.query_status().map(|s| s.current_state != ServiceState::Stopped).unwrap_or(false) {
@@ -332,6 +386,7 @@ pub fn app_update(staged: &std::path::Path, install_dir: &std::path::Path) -> Re
     let svc = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS).ok();
     let was_running = svc.as_ref().is_some_and(|s| s.query_status().map(|st| st.current_state == ServiceState::Running).unwrap_or(false));
     if let (Some(s), true) = (&svc, was_running) {
+        crate::selfprotect::plan_stop(&nguba_monitor::config::data_dir(), &format!("mise à jour de NGUBA vers la version {}", r.version));
         let _ = s.stop();
         wait_for(s, ServiceState::Stopped)?;
     }

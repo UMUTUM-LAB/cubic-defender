@@ -14,17 +14,74 @@ use std::path::{Path, PathBuf};
 /// démarrage, le service précédent n'a pas été arrêté proprement.
 const MARKER: &str = "service.running";
 
-/// Note le démarrage. Renvoie `true` si l'arrêt précédent était anormal.
-pub fn begin(data: &Path) -> bool {
-    let m = data.join(MARKER);
-    let dirty = m.exists();
-    let _ = std::fs::write(&m, std::process::id().to_string());
-    dirty
+/// Ce que le service précédent avait noté dans le fichier témoin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousRun {
+    pub pid: u32,
+    pub started: u64,
+    /// Dernier signe de vie (mis à jour chaque minute).
+    pub last_alive: u64,
 }
 
-/// Note un arrêt normal.
+fn now() -> u64 {
+    nguba_monitor::now_secs()
+}
+
+fn write_marker(m: &Path, started: u64) {
+    let body = format!("{{\"pid\":{},\"started\":{started},\"alive\":{}}}", std::process::id(), now());
+    let tmp = m.with_extension("tmp");
+    if std::fs::write(&tmp, body).is_ok() {
+        let _ = std::fs::rename(&tmp, m);
+    }
+}
+
+fn read_marker(m: &Path) -> Option<PreviousRun> {
+    let text = std::fs::read_to_string(m).ok()?;
+    let mtime = std::fs::metadata(m).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    if let Ok(v @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(&text) {
+        let g = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+        return Some(PreviousRun { pid: g("pid") as u32, started: g("started"), last_alive: g("alive").max(mtime) });
+    }
+    // Ancien format (0.14 à 0.17) : seulement le numéro de processus, écrit au démarrage.
+    Some(PreviousRun { pid: text.trim().parse().unwrap_or(0), started: mtime, last_alive: mtime })
+}
+
+/// Note le démarrage. Renvoie le service précédent s'il ne s'est pas arrêté proprement.
+pub fn begin(data: &Path) -> Option<PreviousRun> {
+    let m = data.join(MARKER);
+    let prev = if m.exists() { read_marker(&m) } else { None };
+    write_marker(&m, now());
+    prev
+}
+
+/// Signe de vie : à appeler régulièrement tant que la protection tourne.
+pub fn heartbeat(data: &Path, started: u64) {
+    let m = data.join(MARKER);
+    if m.exists() {
+        write_marker(&m, started);
+    }
+}
+
+/// Note un arrêt normal (ou demandé : arrêt du service, de Windows, mise à jour).
 pub fn end(data: &Path) {
     let _ = std::fs::remove_file(data.join(MARKER));
+}
+
+const PLANNED: &str = "stop.planned";
+
+/// Note qu'un arrêt de la protection va être demandé (mise à jour de NGUBA,
+/// réparation du service...) : s'il se passe mal, ce ne sera pas pris pour une attaque.
+pub fn plan_stop(data: &Path, reason: &str) {
+    let _ = std::fs::write(data.join(PLANNED), format!("{{\"time\":{},\"reason\":{}}}", now(), serde_json::Value::String(reason.into())));
+}
+
+/// Arrêt prévu dans les 15 dernières minutes : renvoie sa raison (et l'efface).
+pub fn take_planned_stop(data: &Path) -> Option<String> {
+    let p = data.join(PLANNED);
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+    let _ = std::fs::remove_file(&p);
+    let t = v.get("time")?.as_u64()?;
+    (now().saturating_sub(t) < 900).then(|| v.get("reason").and_then(|r| r.as_str()).unwrap_or("").to_string())
 }
 
 /// Emplacement sûr du programme du service : %ProgramFiles%\NGUBA.
@@ -168,10 +225,21 @@ mod tests {
     fn marker_detects_abnormal_stop() {
         let d = std::env::temp_dir().join(format!("nguba-sp-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        assert!(!begin(&d), "premier démarrage : rien d'anormal");
-        assert!(begin(&d), "le témoin est resté : arrêt anormal");
+        let _ = std::fs::remove_file(d.join(MARKER));
+        assert!(begin(&d).is_none(), "premier démarrage : rien d'anormal");
+        heartbeat(&d, 5);
+        let prev = begin(&d).expect("le témoin est resté : arrêt anormal");
+        assert_eq!(prev.pid, std::process::id());
+        assert_eq!(prev.started, 5);
+        assert!(prev.last_alive >= 5);
         end(&d);
-        assert!(!begin(&d));
+        assert!(begin(&d).is_none());
+        // Ancien format : un simple numéro de processus.
+        std::fs::write(d.join(MARKER), "1234").unwrap();
+        assert_eq!(begin(&d).unwrap().pid, 1234);
+        plan_stop(&d, "mise à jour vers 0.18.0");
+        assert_eq!(take_planned_stop(&d).as_deref(), Some("mise à jour vers 0.18.0"));
+        assert_eq!(take_planned_stop(&d), None);
         end(&d);
         let _ = std::fs::remove_dir_all(&d);
     }

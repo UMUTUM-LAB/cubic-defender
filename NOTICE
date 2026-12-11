@@ -8,6 +8,12 @@ NOTICE (licence Apache 2.0, section 4 d).
 Composants et données tiers :
 - YARA-X (VirusTotal), licence BSD-3-Clause.
 - Règles YARA de ReversingLabs, licence MIT (licences/ReversingLabs-YARA-rules-MIT.txt).
+- Règles communautaires YARA Forge (https://yarahq.github.io), téléchargées sur
+  l'ordinateur de l'utilisateur et filtrées par licence. Chaque règle garde son auteur,
+  sa référence et sa licence d'origine : Detection Rule License 1.1 (Florian Roth /
+  Nextron Systems, SEKOIA, Synacktiv...), BSD (ESET, Mandiant, Volexity, ditekSHen,
+  WithSecure), Apache 2.0 (Google GCTI, Trellix, BlackBerry, Cado Security), MIT,
+  CC BY 4.0 et CC BY-SA 4.0 (Malpedia). L'auteur est affiché avec chaque détection.
 - IP Geolocation by DB-IP (https://db-ip.com), licence CC BY 4.0.
 - Fond de carte Natural Earth (https://www.naturalearthdata.com), domaine public.
 - Ce produit utilise l'API du NVD mais n'est ni approuvé ni certifié par le NVD.

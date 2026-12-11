@@ -6,6 +6,7 @@
   <title>NGUBA</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="intel.css">
+  <link rel="stylesheet" href="bases.css">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -31,6 +32,8 @@
     <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="4"/><path d="M12 8v1.5M12 14.5V16M8 12h1.5M14.5 12H16M6 20v1.5M18 20v1.5"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L5 13.5h6L10 22l8-11.5h-6z"/></symbol>
     <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6.5c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V5.5"/><path d="M4.5 12v6.5c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V12"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></symbol>
     <symbol id="i-wall" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 10h18M3 14.5h18M9 5v5M15 10v4.5M9 14.5V19"/></symbol>
   </svg>
 
@@ -48,6 +51,7 @@
       <button class="nav" data-view="intel" title="Intelligence réseau"><svg><use href="#i-radar"/></svg><span class="nav-label">Intelligence</span><span class="badge" id="nav-intel" hidden></span></button>
       <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
       <button class="nav" data-view="advanced" title="Protection avancée"><svg><use href="#i-lock"/></svg><span class="nav-label">Protection avancée</span><span class="badge" id="nav-adv" hidden></span></button>
+      <button class="nav" data-view="bases" title="Bases de signatures et mises à jour"><svg><use href="#i-db"/></svg><span class="nav-label">Bases de signatures</span><span class="badge" id="nav-bases" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
       <button class="nav nav-settings" data-view="settings" title="Réglages"><svg><use href="#i-gear"/></svg><span class="nav-label">Réglages</span></button>
       <button class="nav nav-about" data-view="about" title="À propos de NGUBA"><svg><use href="#i-info"/></svg><span class="nav-label">À propos</span></button>
@@ -110,7 +114,7 @@
             <span class="v" id="st-rules">–</span>
             <p class="meaning" id="m-rules">Signatures de logiciels malveillants que l'antivirus sait reconnaître.</p>
             <div class="gauge" title="Fraîcheur des signatures"><span id="g-rules"></span></div>
-            <span class="sub"><span id="st-rules-v">–</span> · <button class="link" id="btn-update">Mettre à jour</button></span>
+            <span class="sub"><span id="st-rules-v">–</span> · <button class="link" id="btn-update">Mettre à jour</button> · <button class="link" id="btn-bases">Voir les bases</button></span>
           </div>
           <div class="kpi" id="k-threats" data-tone="bad">
             <div class="kpi-top"><span class="kpi-ic"><svg><use href="#i-alert"/></svg></span><span class="k">Menaces arrêtées</span><span class="verdict" data-v="idle">…</span></div>
@@ -932,9 +936,74 @@
     <!-- JOURNAL -->
     <section class="view" id="view-journal">
       <h1 class="title">Journal</h1>
-      <p class="muted">Menaces interceptées par la protection en temps réel : fichiers reconnus par les règles, et comportements suspects (rançongiciels).</p>
-      <div class="empty" id="j-empty" hidden><svg><use href="#i-log"/></svg><p>Aucune menace détectée pour l'instant.</p></div>
-      <ul class="timeline" id="j-list"></ul>
+      <p class="muted">Ce que la protection a vu et fait, et ce que Windows a enregistré sur les arrêts et redémarrages de l'ordinateur.</p>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-pane="jalerts">Alertes de la protection</button>
+        <button class="tab" data-pane="jsys">Arrêts et redémarrages <span class="tab-badge" id="jsys-badge" hidden></span></button>
+      </div>
+      <div class="pane active" id="pane-jalerts">
+        <p class="muted small-text">Menaces interceptées (fichiers reconnus par les règles, rançongiciels, lancements suspects) et événements de l'autoprotection.</p>
+        <div class="empty" id="j-empty" hidden><svg><use href="#i-log"/></svg><p>Aucune menace détectée pour l'instant.</p></div>
+        <ul class="timeline" id="j-list"></ul>
+      </div>
+      <div class="pane" id="pane-jsys">
+        <div class="sys-head">
+          <p class="muted small-text">Lu dans le journal d'événements de Windows : qui a demandé chaque arrêt ou redémarrage, coupures de courant, écrans bleus (avec leur explication), mises à jour Windows, et plantages de NGUBA. Rien n'est envoyé en ligne.</p>
+          <div class="sys-filter">
+            <select id="sys-days" aria-label="Période">
+              <option value="7">7 derniers jours</option>
+              <option value="30" selected>30 derniers jours</option>
+              <option value="90">90 derniers jours</option>
+            </select>
+            <label class="chk"><input type="checkbox" id="sys-all"> Afficher aussi les démarrages et arrêts normaux</label>
+          </div>
+        </div>
+        <div class="sys-summary" id="sys-summary"></div>
+        <p class="msg" id="sys-msg" hidden></p>
+        <ul class="timeline sys-list" id="sys-list"></ul>
+      </div>
+    </section>
+
+    <!-- BASES DE SIGNATURES -->
+    <section class="view" id="view-bases">
+      <h1 class="title">Bases de signatures</h1>
+      <p class="muted">Les bases que NGUBA utilise pour reconnaître les logiciels malveillants et les serveurs dangereux : d'où elles viennent, leur licence, leur version, quand elles ont été mises à jour, et où elles sont rangées sur cet ordinateur.</p>
+      <p class="msg" id="b-msg" hidden></p>
+      <div class="bases-top">
+        <div class="card bases-total">
+          <span class="k">Règles chargées</span>
+          <b id="b-total">–</b>
+          <span class="muted small-text" id="b-total-sub">–</span>
+        </div>
+        <div class="card bases-update">
+          <span class="k">Mises à jour automatiques</span>
+          <p id="b-auto">–</p>
+          <div class="bases-actions">
+            <button class="btn primary" id="b-update">Mettre à jour maintenant</button>
+            <button class="btn" id="b-open-rules">Ouvrir le dossier des règles</button>
+          </div>
+          <p class="muted small-text">Windows demande l'autorisation administrateur : les règles sont rangées dans un dossier protégé, que seuls Windows et les administrateurs peuvent modifier.</p>
+        </div>
+      </div>
+
+      <h2 class="section-title">Règles de détection des fichiers</h2>
+      <div class="bases-grid" id="b-rules"></div>
+
+      <h2 class="section-title">Listes de serveurs malveillants et données réseau</h2>
+      <div class="bases-grid" id="b-lists"></div>
+
+      <h2 class="section-title">Dernières mises à jour</h2>
+      <ul class="timeline" id="b-history"></ul>
+
+      <details class="card bases-excluded">
+        <summary><strong>Bases étudiées mais non intégrées</strong> <span class="muted">(licence incompatible avec un produit vendu)</span></summary>
+        <table class="table"><thead><tr><th>Base</th><th>Licence</th><th>Pourquoi</th></tr></thead><tbody id="b-excluded"></tbody></table>
+      </details>
+
+      <div class="card bases-paths">
+        <h2>Où sont les fichiers ?</h2>
+        <table class="table"><tbody id="b-paths"></tbody></table>
+      </div>
     </section>
   
     <!-- À PROPOS -->
@@ -989,6 +1058,7 @@
             <tbody>
               <tr><td><button class="link" data-link="yarax">YARA-X</button></td><td>moteur d'analyse (VirusTotal)</td><td>BSD-3-Clause</td></tr>
               <tr><td><button class="link" data-link="rl">Règles ReversingLabs</button></td><td>règles de détection</td><td>MIT</td></tr>
+              <tr><td><button class="link" data-link="yaraforge">YARA Forge</button></td><td>règles communautaires (Florian Roth, ESET, Mandiant, Volexity, Malpedia…) ; auteur affiché avec chaque détection</td><td>DRL 1.1, BSD, MIT, Apache 2.0, CC BY / BY-SA 4.0</td></tr>
               <tr><td><button class="link" data-link="tauri">Tauri</button></td><td>interface</td><td>MIT / Apache 2.0</td></tr>
               <tr><td><button class="link" data-link="dbip">DB-IP</button></td><td>IP Geolocation by DB-IP</td><td>CC BY 4.0</td></tr>
               <tr><td><button class="link" data-link="ne">Natural Earth</button></td><td>fond de carte</td><td>domaine public</td></tr>
@@ -1099,5 +1169,6 @@
   <script src="world.js"></script>
   <script src="app.js"></script>
   <script src="intel.js"></script>
+  <script src="bases.js"></script>
 </body>
 </html>

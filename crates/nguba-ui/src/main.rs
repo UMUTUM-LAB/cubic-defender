@@ -164,6 +164,44 @@ async fn recent_events(limit: usize) -> Result<Vec<serde_json::Value>, String> {
     background(move || read_threat_events().into_iter().take(limit).collect()).await
 }
 
+// ------------------------------------------- arrêts et redémarrages ----
+
+const OUR_EXES: &[&str] = &["nguba-service.exe", "nguba.exe", "nguba-ui.exe"];
+
+/// Arrêts, redémarrages, écrans bleus et mises à jour de Windows des `days` derniers jours.
+#[tauri::command]
+async fn system_events(days: u64) -> Result<Vec<nguba_monitor::winevents::SysEvent>, String> {
+    background(move || nguba_monitor::winevents::recent(days.clamp(1, 90), "Nguba", OUR_EXES)).await?
+}
+
+/// Explication, après coup, d'une ancienne alerte « protection relancée »
+/// (versions qui ne lisaient pas encore le journal de Windows).
+#[tauri::command]
+async fn explain_old_stop(time: u64) -> Result<serde_json::Value, String> {
+    background(move || {
+        use nguba_monitor::winevents;
+        let now = nguba_monitor::now_secs();
+        let days = (now.saturating_sub(time) / 86_400 + 2).min(90);
+        let evs = winevents::recent(days, "Nguba", OUR_EXES).unwrap_or_default();
+        let evs: Vec<_> = evs.into_iter().filter(|e| e.time + 7200 >= time && e.time <= time + 120).collect();
+        // Démarrage de Windows juste avant l'alerte : l'ordinateur avait redémarré.
+        let boot = evs.iter().filter(|e| e.kind == "boot" && e.time <= time + 5 && e.time + 900 >= time).map(|e| e.time).max();
+        let mut d = match boot {
+            Some(b) => winevents::diagnose(b.saturating_sub(60), b, &evs),
+            None => winevents::diagnose(time.saturating_sub(120), 0, &evs),
+        };
+        if d.kind == "service_killed" {
+            // Avant la 0.18, un arrêt pour mise à jour ou réparation trop lent
+            // laissait le témoin en place : c'est l'explication la plus probable.
+            d.severity = "attention";
+            d.title = "Arrêt de la protection sans redémarrage de Windows".into();
+            d.detail = "Windows n'a enregistré ni redémarrage, ni écran bleu, ni plantage à ce moment. Le plus probable : la protection a été arrêtée pour une mise à jour ou une réparation de l'application, et l'ancienne version l'a pris pour un arrêt forcé. Si vous n'avez rien installé à ce moment, lancez une analyse complète.".into();
+        }
+        serde_json::json!({ "kind": d.kind, "severity": d.severity, "title": d.title, "detail": d.detail, "cause": d.cause })
+    })
+    .await
+}
+
 /// Cibles d'une analyse : `quick` (dossiers sensibles, démarrage automatique,
 /// programmes en cours d'exécution) ou `full` (tous les disques fixes).
 #[tauri::command]
@@ -332,6 +370,121 @@ async fn update_rules(state: State<'_, AppState>) -> Result<String, String> {
     let out = tauri::async_runtime::spawn_blocking(|| elevate::run_tool("nguba.exe", &["update"]))
         .await
         .map_err(|e| e.to_string())??;
+    if let Ok(Ok(e)) = background(load_engine).await {
+        *state.engine.lock().unwrap() = Some(Arc::new(e));
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------- bases de signatures ----
+
+fn count_rules(src: &str) -> usize {
+    src.lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            t.starts_with("rule ") || (t.starts_with("global rule ") && !t.starts_with("private"))
+        })
+        .count()
+}
+
+fn mtime_secs(p: &std::path::Path) -> u64 {
+    fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Tout ce qu'il faut pour la page « Bases de signatures » : chaque base,
+/// sa licence, sa version, sa date, ses chiffres, et où elle est rangée.
+#[tauri::command]
+async fn signature_bases(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    let engine = state.engine();
+    let slot = state.osint.clone();
+    background(move || {
+        let data = data_dir();
+        let cfg = read_config();
+        let embedded = nguba_engine::bundle::RuleBundle::embedded();
+        let installed = nguba_engine::bundle::load_installed(&data);
+        let best = nguba_engine::bundle::best(&data);
+        let rules_dir = nguba_engine::bundle::rules_dir(&data);
+        let bundle_file = rules_dir.join(nguba_engine::bundle::BUNDLE_FILE);
+        let (mut own, mut rl) = (0usize, 0usize);
+        for f in &best.files {
+            let n = count_rules(&f.source);
+            if f.path.starts_with("third_party/reversinglabs") { rl += n } else { own += n }
+        }
+        let signed_updated = if installed.as_ref().is_some_and(|b| b.version == best.version) { mtime_secs(&bundle_file) } else { 0 };
+        let signed = json!({
+            "version": best.version,
+            "embedded_version": embedded.version,
+            "from_update": installed.as_ref().is_some_and(|b| b.version == best.version && b.version > embedded.version),
+            "installed_at": signed_updated,
+            "url": cfg.update_url.clone().filter(|u| !u.is_empty()).unwrap_or_else(|| nguba_update::DEFAULT_UPDATE_URL.to_string()),
+            "parts": [
+                { "id": "nguba", "name": "Règles NGUBA", "rules": own, "license": "Apache 2.0", "author": "METSIEM Éric Gabriel",
+                  "what": "Fichier de test EICAR et règles propres à NGUBA." },
+                { "id": "rl", "name": "ReversingLabs YARA Rules", "rules": rl, "license": "MIT", "author": "ReversingLabs",
+                  "what": "Rançongiciels, chevaux de Troie, voleurs de données, outils d'attaque : règles de l'éditeur ReversingLabs, très peu de fausses alertes." },
+            ],
+        });
+        let community: Vec<serde_json::Value> = nguba_engine::sources::COMMUNITY
+            .iter()
+            .map(|s| {
+                let st = nguba_engine::sources::load_state(&data, s.id);
+                json!({ "info": s, "state": st, "active": nguba_engine::sources::rules_path(&data, s.id).is_file(),
+                        "file": nguba_engine::sources::rules_path(&data, s.id).display().to_string() })
+            })
+            .collect();
+        let osint = osint_db(&slot).status().clone();
+        let history: Vec<serde_json::Value> = read_events(&["rules_updated", "sources_updated", "update_failed"], 12);
+        json!({
+            "engine": { "rules": engine.as_ref().map(|e| e.rule_count()), "version": engine.as_ref().map(|e| e.rules_version()) },
+            "community_enabled": cfg.community_rules,
+            "update_interval_hours": cfg.update_interval_hours,
+            "signed": signed,
+            "community": community,
+            "excluded": nguba_engine::sources::EXCLUDED,
+            "osint": osint,
+            "history": history,
+            "paths": {
+                "data": data.display().to_string(),
+                "rules": rules_dir.display().to_string(),
+                "sources": nguba_engine::sources::sources_dir(&data).display().to_string(),
+                "osint": nguba_osint::default_dir().display().to_string(),
+                "quarantine": quarantine_dir().display().to_string(),
+            },
+        })
+    })
+    .await
+}
+
+/// Ouvre un dossier des bases dans l'Explorateur (liste fermée).
+#[tauri::command]
+async fn open_bases_folder(which: String) -> Result<(), String> {
+    background(move || {
+        let data = data_dir();
+        let dir = match which.as_str() {
+            "rules" => nguba_engine::bundle::rules_dir(&data),
+            "sources" => nguba_engine::sources::sources_dir(&data),
+            "osint" => nguba_osint::default_dir(),
+            "data" => data,
+            _ => return Err("dossier refusé".to_string()),
+        };
+        let target = if dir.exists() { dir } else { data_dir() };
+        std::process::Command::new("explorer").arg(&target).spawn().map(|_| ()).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+/// Active ou retire les bases communautaires (en administrateur).
+#[tauri::command]
+async fn set_community_rules(state: State<'_, AppState>, enabled: bool) -> Result<String, String> {
+    let v = if enabled { "on" } else { "off" };
+    let mut out = tauri::async_runtime::spawn_blocking(move || elevate::run_tool("nguba-service.exe", &["configure", "--community-rules", v]))
+        .await
+        .map_err(|e| e.to_string())??;
+    if enabled {
+        // Téléchargement tout de suite plutôt qu'à la prochaine vérification.
+        out = tauri::async_runtime::spawn_blocking(|| elevate::run_tool("nguba.exe", &["update"])).await.map_err(|e| e.to_string())??;
+    }
     if let Ok(Ok(e)) = background(load_engine).await {
         *state.engine.lock().unwrap() = Some(Arc::new(e));
     }
@@ -836,6 +989,9 @@ async fn open_about_link(id: String) -> Result<(), String> {
         "nvd" => "https://nvd.nist.gov",
         "kev" => "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
         "feodo" => "https://feodotracker.abuse.ch",
+        "yaraforge" => "https://yarahq.github.io",
+        "abuse-terms" => "https://abuse.ch/terms-of-use/",
+        "drl" => "https://github.com/SigmaHQ/Detection-Rule-License",
         "tauri" => "https://tauri.app",
         _ => return Err("adresse refusée".into()),
     };
@@ -1147,6 +1303,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             recent_events,
+            system_events,
+            signature_bases,
+            open_bases_folder,
+            set_community_rules,
+            explain_old_stop,
             scan_targets,
             scan_settings,
             save_scan_settings,

@@ -29,6 +29,20 @@ retire aussi le service.
   **signés (Ed25519)** : un paquet modifié ou non signé est refusé.
 - Mise à jour manuelle : `nguba update` (administrateur) ou le lien
   « Mettre à jour » dans l'interface. `nguba info` affiche la version des règles.
+- Base communautaire **YARA Forge** (paquet « core », environ 2 Mo par semaine) :
+  règles de Florian Roth (signature-base), ESET, Mandiant, Volexity, Malpedia, etc.
+  Le service vérifie la dernière version toutes les 6 heures (une simple redirection)
+  et ne télécharge que si elle a changé. Chaque règle est filtrée selon **sa licence** :
+  seules sont gardées DRL 1.1, MIT, BSD, Apache 2.0, CC BY 4.0, CC BY-SA 4.0 et CC0
+  (pas de GPL, pas de règle sans licence, pas d'usage non commercial), puis les règles
+  « suspectes » (score < 75), illisibles par YARA-X ou qui réagissent sur des programmes
+  sains de Windows sont écartées. L'auteur de la règle est affiché avec chaque détection
+  (exigé par la licence DRL). Fichiers : `%ProgramData%\Nguba\rules\sources\`.
+  Désactivation : `nguba-service configure --community-rules off`.
+- Non intégrées (licence) : abuse.ch MalwareBazaar / ThreatFox / URLhaus (abonnement payant
+  en usage commercial), ClamAV et Yara-Rules (GPL), Elastic (Elastic License 2.0).
+- Vue **Bases de signatures** : chaque base, sa licence, sa version, sa date, ses chiffres,
+  l'historique des mises à jour et l'emplacement des fichiers.
 
 ## Utilisation
 
@@ -73,6 +87,15 @@ possible, tentative d'arrêt de la protection.
   depuis un dossier modifiable par un utilisateur.
 - S'il est tué, Windows le relance (2 s, 5 s, 30 s) et il note l'incident dans le journal ;
   l'interface affiche une alerte.
+- Depuis la 0.18, un arrêt non signalé est **expliqué d'après le journal d'événements de
+  Windows** (User32 1074, Kernel-Power 41, EventLog 6008, BugCheck 1001, plantages 1000,
+  service 7031/7034) : redémarrage demandé (par qui, quel programme), Windows Update,
+  coupure ou bouton maintenu, écran bleu avec son code, plantage de NGUBA, ou arrêt forcé.
+  Un arrêt demandé (arrêt de Windows, mise à jour de NGUBA) est noté dès la demande, pour ne
+  plus être pris pour une attaque. Le journal de l'interface a un onglet « Arrêts et
+  redémarrages ».
+- Garde-fou : NGUBA ne tue jamais un processus marqué critique par Windows (cela
+  provoquerait un écran bleu).
 
 ### Mise à jour de l'application
 
