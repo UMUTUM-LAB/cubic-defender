@@ -123,7 +123,7 @@ Un fichier en quarantaine est enfermé et brouillé : il ne peut plus s'ouvrir n
 
 Dans **Quarantaine** (menu de gauche), chaque ligne montre le fichier, son emplacement d'origine, la menace et la date. Deux boutons :
 
-- **Restaurer** : remet le fichier à sa place. Ne le faites que si vous êtes **certain** que le fichier est sain (par exemple un outil que vous connaissez, détecté par erreur).
+- **Restaurer** : remet le fichier à sa place. Ne le faites que si vous êtes **certain** que le fichier est sain (par exemple un outil que vous connaissez, détecté par erreur). Nguba refuse de restaurer un élément dans un dossier de Windows ou des programmes (message « dossier protégé ») : un tel élément peut avoir été déposé par un logiciel malveillant. Supprimez-le.
 - **Supprimer** : efface définitivement le fichier.
 
 Ces deux actions demandent l'autorisation administrateur.
@@ -267,7 +267,7 @@ Le **Journal** liste tout ce qui s'est passé : menaces bloquées, analyses, mis
 - **Notifications** Windows : activer ou désactiver, et tester.
 - **Lancer avec Windows** : l'icône près de l'horloge démarre avec l'ordinateur.
 - **Thème** : trois thèmes au choix (aussi en bas du menu de gauche).
-- **Mise à jour de l'application** : vérifie s'il existe une nouvelle version, la télécharge, contrôle sa signature, puis l'installe (autorisation administrateur).
+- **Mise à jour de l'application** : vérifie s'il existe une nouvelle version, la télécharge, contrôle sa signature, puis l'installe (autorisation administrateur). Une version plus ancienne que celle installée est toujours refusée.
 - Réglages de la **protection avancée** : garde anti-exploit, niveau d'arrêt automatique, seuil du score de risque, taille du coffre, récupération automatique.
 
 ## Les trois thèmes
@@ -282,7 +282,7 @@ Le **Journal** liste tout ce qui s'est passé : menaces bloquées, analyses, mis
 Lisez la phrase sous le bouclier : elle dit exactement quoi faire (par exemple « Activer la protection » ou « Mettre à jour les signatures »).
 
 **Windows me demande souvent l'autorisation administrateur. Est-ce normal ?**
-Oui, pour les actions qui changent la protection ou restaurent un fichier. Répondez Oui seulement si vous venez de cliquer sur une action dans Nguba.
+Oui, pour les actions qui changent la protection ou restaurent un fichier. Depuis la 0.19.0, la fenêtre affiche le nom du programme Nguba (`nguba.exe` ou `nguba-service.exe`). Répondez Oui seulement si vous venez de cliquer sur une action dans Nguba. Si la fenêtre affiche un autre programme, par exemple « Processeur de commandes Windows », répondez **Non**.
 
 **Un fichier que je connais a été mis en quarantaine.**
 Si vous êtes certain qu'il est sain, restaurez-le depuis la Quarantaine. En cas de doute, laissez-le en quarantaine.
