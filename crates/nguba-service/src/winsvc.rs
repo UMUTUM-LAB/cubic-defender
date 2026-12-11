@@ -388,7 +388,7 @@ pub fn app_update(staged: &std::path::Path, install_dir: &std::path::Path) -> Re
     let svc = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS).ok();
     let was_running = svc.as_ref().is_some_and(|s| s.query_status().map(|st| st.current_state == ServiceState::Running).unwrap_or(false));
     if let (Some(s), true) = (&svc, was_running) {
-        crate::selfprotect::plan_stop(&nguba_monitor::config::data_dir(), &format!("mise à jour de NGUBA vers la version {}", r.version));
+        crate::selfprotect::plan_stop(&nguba_monitor::config::data_dir(), &format!("mise à jour de NGUBA vers la version {}", v.release.version));
         let _ = s.stop();
         wait_for(s, ServiceState::Stopped)?;
     }

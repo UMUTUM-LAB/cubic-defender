@@ -279,7 +279,7 @@ mod tests {
         let swapper = std::thread::spawn(move || {
             let mut i = 0u64;
             while !s2.load(Ordering::Relaxed) {
-                let content: &[u8] = if i % 2 == 0 { b"MZ PIEGE" } else { b"MZ programme signe" };
+                let content: &[u8] = if i.is_multiple_of(2) { b"MZ PIEGE" } else { b"MZ programme signe" };
                 let tmp = target.with_extension(format!("t{i}"));
                 let _ = std::fs::write(&tmp, content);
                 let _ = std::fs::rename(&tmp, &target);
