@@ -3,6 +3,22 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.19.0 — 11/12/2026 — Corrections de sécurité (tests d'intrusion)
+
+- Mise à jour de l'application : chaque programme est lu une seule fois, vérifié puis installé à partir des mêmes octets (plus de substitution possible entre la vérification et l'installation) ; une version plus ancienne ou identique est refusée (pas de retour arrière) ; le nouveau service est lancé depuis `C:\Program Files\NGUBA`, jamais depuis le dossier de l'application.
+- Coffre et quarantaine : le service refuse de suivre un lien ou une jonction glissé dans un chemin ; lecture, suppression et restauration vérifiées sur le fichier réellement ouvert.
+- Quarantaine : un élément ne peut plus être restauré automatiquement dans un dossier de Windows ou des programmes.
+- Élévation : l'outil est lancé directement (la fenêtre UAC affiche Nguba et non « Processeur de commandes Windows »), sa sortie revient par un canal privé au lieu d'un fichier dans `%TEMP%`, et chaque valeur est protégée (aucune valeur ne peut ajouter d'option).
+- Règles : `include` interdit, délai maximal de 20 s par analyse (un fichier piégé ne peut plus geler la protection).
+- Capture réseau : nom DNS de plus de 253 caractères refusé.
+- 32 nouveaux tests d'intrusion automatisés (liens et jonctions, substitution pendant la mise à jour, retour arrière, faux élément de quarantaine, injection d'arguments, paquets de règles piégés, droits des dossiers et du processus du service, fichiers de capture, bannières et exécutables mal formés).
+
+## 0.18.0 — 11/12/2026 — Arrêts expliqués et bases de signatures
+
+- Arrêts et redémarrages expliqués d'après le journal de Windows (redémarrage demandé, Windows Update, coupure, écran bleu, plantage, arrêt forcé) ; plus de fausse alerte d'arrêt forcé.
+- Plus aucune réaction ne tue un processus marqué critique par Windows.
+- Vue « Bases de signatures » ; base communautaire YARA Forge (paquet « core ») filtrée par licence, score et essai sur des programmes sains.
+
 ## 0.17.0 — 10/12/2026 — Nouveau nom : Nguba
 
 - CUBIC DEFENDER devient **Nguba** (« bouclier » en douala).
