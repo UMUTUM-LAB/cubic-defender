@@ -156,7 +156,7 @@ pre code { background: none; color: inherit; }
 blockquote { border-left: 3px solid #4f7cff; background: #eef2ff; margin: 3mm 0; padding: 2mm 4mm; }
 a { color: #2f5be0; }
 """
-CSS_PAYSAGE = "@page { size: A4 landscape; margin: 12mm; } img { max-height: 160mm; width: auto; } h1 { page-break-before: always; } header#title-block-header { padding-top: 25mm; }"
+CSS_PAYSAGE = "@page { size: A4 landscape; margin: 12mm; } img { max-height: 148mm; max-width: 100%; width: auto; } figcaption { display: none; } h1 { page-break-before: always; } header#title-block-header { padding-top: 25mm; }"
 
 PDF_JS = r"""
 const { chromium } = require('playwright');

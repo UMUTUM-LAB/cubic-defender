@@ -39,7 +39,7 @@
 <rect x="531.9" y="572.0" width="106.2" height="26.0" rx="3" fill="#fffbeb" stroke="#f59e0b" stroke-width="1"/>
 <text x="585.0" y="586.0" font-size="11" text-anchor="middle" font-weight="normal" fill="#0f172a">B. Application</text>
 <line x1="870.0" y1="622.0" x2="303.0" y2="622.0" stroke="#334155" stroke-width="1.3" marker-end="url(#plein)"/>
-<text x="585.0" y="616.0" font-size="11" text-anchor="middle" font-weight="normal" fill="#0f172a">GET app-latest.json + .sig</text>
+<text x="585.0" y="616.0" font-size="11" text-anchor="middle" font-weight="normal" fill="#0f172a">GET nguba-latest.json + .sig</text>
 <path d="M870,656 h34 v20 h-31" fill="none" stroke="#334155" stroke-width="1.2" marker-end="url(#plein)"/>
 <text x="912.0" y="670.0" font-size="11" text-anchor="start" font-weight="normal" fill="#0f172a">vérifie la signature, compare la version</text>
 <line x1="870.0" y1="708.0" x2="303.0" y2="708.0" stroke="#334155" stroke-width="1.3" marker-end="url(#plein)"/>

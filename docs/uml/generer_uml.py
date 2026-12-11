@@ -484,7 +484,7 @@ def composants():
     nvd = boite(svg, 660, 785, 380, 120, "Sources ouvertes (OSINT)", ["NVD (API CVE 2.0), catalogue CISA KEV", "abuse.ch Feodo Tracker (CC0)",
                                                                       "Opérateurs BGP (origin-asn, PDDL)"], stereo="externe", stroke="#ef4444")
     ghb = boite(svg, 1080, 785, 380, 120, "Dépôt public de mises à jour", ["raw.githubusercontent.com/…/cubic-defender-updates", "rules-bundle.json + .sig",
-                                                                         "app-latest.json + .sig, app/<version>/*.exe"], stereo="externe", stroke="#ef4444")
+                                                                         "nguba-latest.json + .sig, app/<version>/*.exe"], stereo="externe", stroke="#ef4444")
     # Programmes → crates : une flèche par programme vers le groupe, crates listées.
     for box, txt in ((ui, "utilise les 8 crates"), (cli, "utilise engine, net, osint, privacy, intel, update"), (svc, "utilise engine, monitor, behavior, privacy, update")):
         x = box[0] + box[2] / 2
@@ -591,7 +591,7 @@ def deploiement():
                                                                        "WinVerifyTrust + catalogues • Registre (Run, StartupApproved, ConsentStore) • Cache DNS",
                                                                        "WebView2 (rendu de l'interface) • Notifications Windows (AppUserModelId org.nguba.app)"], stereo="système d'exploitation")
     gh = boite(svg, 1090, 110, 380, 140, "raw.githubusercontent.com", ["UMUTUM-LAB/cubic-defender-updates (public)", "rules-bundle.json + .sig",
-                                                                      "app-latest.json + .sig", "app/<version>/*.exe"], stereo="serveur de mises à jour", stroke="#ef4444", fill="#fef2f2")
+                                                                      "nguba-latest.json + .sig", "app/<version>/*.exe"], stereo="serveur de mises à jour", stroke="#ef4444", fill="#fef2f2")
     nvd = boite(svg, 1090, 300, 380, 125, "Sources OSINT", ["services.nvd.nist.gov (CVE)", "cisa.gov (KEV)", "feodotracker.abuse.ch",
                                                            "ip-location-db (opérateurs)"], stereo="serveurs publics", stroke="#ef4444", fill="#fef2f2")
     lan = boite(svg, 1090, 510, 380, 120, "Réseau local / cibles déclarées", ["Appareils du périmètre autorisé", "ping, ARP, connexions TCP, sondes UDP",
@@ -839,7 +839,7 @@ def seq_maj():
          ("ret", "upd", "svc", "refus (paquet ignoré)"),
          ("end",),
          ("note", "B. Application"),
-         ("msg", "ui", "gh", "GET app-latest.json + .sig"),
+         ("msg", "ui", "gh", "GET nguba-latest.json + .sig"),
          ("self", "ui", "vérifie la signature, compare la version"),
          ("msg", "ui", "gh", "télécharge app/<version>/*.exe"),
          ("self", "ui", "SHA-256 de chaque fichier → dossier préparé"),
@@ -970,7 +970,7 @@ else invalide ou pas plus récent
   UPD --> SVC : refus
 end
 == B. Application ==
-UI -> GH : GET app-latest.json + .sig
+UI -> GH : GET nguba-latest.json + .sig
 UI -> UI : vérifie signature et version
 UI -> GH : télécharge app/<version>/*.exe
 UI -> UI : SHA-256 → dossier préparé

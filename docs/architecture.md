@@ -101,7 +101,7 @@ Le score de risque (`nguba-engine/src/risk.rs`) est un modèle additif et explic
 ![Séquence mises à jour](uml/sequence-mises-a-jour.png)
 
 - **Règles** : le service vérifie toutes les 6 heures `rules-bundle.json` et sa signature sur le dépôt public `cubic-defender-updates`. Un paquet n'est installé que s'il est signé et plus récent.
-- **Application** : l'interface lit `app-latest.json` (signé, avec le SHA-256 de chaque programme), télécharge les programmes dans un dossier préparé, puis lance `nguba-service.exe app-update` en administrateur, qui revérifie tout, arrête le service, remplace les programmes et relance.
+- **Application** : l'interface lit `nguba-latest.json` (`app-latest.json` pour les versions 0.16 et antérieures ; signé, avec le SHA-256 de chaque programme), télécharge les programmes dans un dossier préparé, puis lance `nguba-service.exe app-update` en administrateur, qui revérifie tout, arrête le service, remplace les programmes et relance.
 - **Publication** : `nguba-rules-tool build|sign|verify|app-manifest`, avec la clé privée dans la variable d'environnement `RULES_SIGNING_KEY`.
 
 ## Analyse réseau
