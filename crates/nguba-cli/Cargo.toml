@@ -1,0 +1,31 @@
+[package]
+name = "nguba-cli"
+description = "NGUBA command-line scanner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "nguba"
+path = "src/main.rs"
+
+[dependencies]
+nguba-engine = { path = "../nguba-engine" }
+nguba-update = { path = "../nguba-update" }
+nguba-net = { path = "../nguba-net" }
+nguba-osint = { path = "../nguba-osint" }
+nguba-privacy = { path = "../nguba-privacy" }
+nguba-monitor = { path = "../nguba-monitor" }
+nguba-behavior = { path = "../nguba-behavior" }
+nguba-intel = { path = "../nguba-intel" }
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+tauri-winres = "0.3"

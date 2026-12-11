@@ -1,0 +1,32 @@
+[package]
+name = "nguba-service"
+description = "NGUBA Windows service (real-time protection)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "nguba-service"
+path = "src/main.rs"
+
+[dependencies]
+nguba-engine = { path = "../nguba-engine" }
+nguba-monitor = { path = "../nguba-monitor" }
+nguba-update = { path = "../nguba-update" }
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+log.workspace = true
+
+nguba-behavior = { path = "../nguba-behavior" }
+nguba-privacy = { path = "../nguba-privacy" }
+
+[target.'cfg(windows)'.dependencies]
+windows-service.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Security", "Win32_Security_Authorization", "Wdk_System_Threading"] }
+ferrisetw.workspace = true
+
+[build-dependencies]
+tauri-winres = "0.3"

@@ -5,7 +5,7 @@ comme paquet de mise à jour signé.
 
 | Dossier | Contenu | Licence |
 |---|---|---|
-| `cubic/` | Règles propres à CUBIC DEFENDER (dont EICAR) | Apache 2.0 |
+| `nguba/` | Règles propres à NGUBA (dont EICAR) | Apache 2.0 |
 | `third_party/reversinglabs/` | Règles ReversingLabs (rançongiciels, chevaux de Troie...) | MIT |
 
 `VERSION` : numéro du jeu de règles (AAAAMMJJNN). **À augmenter à chaque

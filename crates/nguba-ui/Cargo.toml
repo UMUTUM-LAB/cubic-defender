@@ -1,0 +1,37 @@
+[package]
+name = "nguba-ui"
+description = "NGUBA desktop interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "nguba-ui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+nguba-engine = { path = "../nguba-engine" }
+nguba-monitor = { path = "../nguba-monitor" }
+nguba-behavior = { path = "../nguba-behavior" }
+nguba-net = { path = "../nguba-net" }
+nguba-osint = { path = "../nguba-osint" }
+nguba-privacy = { path = "../nguba-privacy" }
+nguba-intel = { path = "../nguba-intel" }
+nguba-update = { path = "../nguba-update" }
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-notification.workspace = true
+tauri-plugin-single-instance.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-service.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

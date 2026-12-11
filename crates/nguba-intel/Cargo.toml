@@ -1,0 +1,20 @@
+[package]
+name = "nguba-intel"
+description = "NGUBA - intelligence réseau : comportement normal appris, anomalies expliquées simplement, riposte simulée (pare-feu, isolement)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nguba-net = { path = "../nguba-net" }
+nguba-osint = { path = "../nguba-osint" }
+nguba-privacy = { path = "../nguba-privacy" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_NetworkManagement_Dns", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+tempfile.workspace = true

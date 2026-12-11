@@ -47,7 +47,7 @@ jobs:
       - name: Test de bout en bout avec un vrai fichier EICAR
         shell: pwsh
         run: |
-          $exe = "target\release\cubic-defender.exe"
+          $exe = "target\release\nguba.exe"
           $dir = "$env:RUNNER_TEMP\eicar"
           # La chaîne est assemblée à l'exécution pour ne pas apparaître en clair dans le dépôt.
           $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
@@ -65,7 +65,7 @@ jobs:
       - name: Test temps réel (mode console)
         shell: pwsh
         run: |
-          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $svc = "$PWD\target\release\nguba-service.exe"
           $w = "$env:RUNNER_TEMP\eicar\console"
           New-Item -ItemType Directory -Force $w | Out-Null
           $p = Start-Process $svc -ArgumentList "console","--watch",$w,"--for-secs","40" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\console.log"
@@ -85,8 +85,8 @@ jobs:
       - name: Analyses rapide, complète, planifiée et disque branché (VHD)
         shell: pwsh
         run: |
-          $cli = "$PWD\target\release\cubic-defender.exe"
-          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $cli = "$PWD\target\release\nguba.exe"
+          $svc = "$PWD\target\release\nguba-service.exe"
           $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
           # Cibles de l'analyse rapide : dossiers sensibles + programmes en cours d'exécution.
           $q = & $cli scan --quick --list-targets
@@ -107,7 +107,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "dossier exclu analysé quand même (code $LASTEXITCODE)" }
 
           # Service en mode console : analyse planifiée échue + disque branché.
-          $data = "$env:ProgramData\CubicDefender"
+          $data = "$env:ProgramData\Nguba"
           New-Item -ItemType Directory -Force $data | Out-Null
           $cfg = "$env:RUNNER_TEMP\auto-config.json"
           & $svc --config $cfg configure --schedule quick --frequency daily --time 00:01 --usb on
@@ -162,9 +162,9 @@ jobs:
       - name: Confidentialité (signatures, démarrage, caméra, pare-feu, trafic par programme, alertes)
         shell: pwsh
         run: |
-          $cli = "$PWD\target\release\cubic-defender.exe"
-          $svc = "$PWD\target\release\cubic-defender-service.exe"
-          $data = "$env:ProgramData\CubicDefender"
+          $cli = "$PWD\target\release\nguba.exe"
+          $svc = "$PWD\target\release\nguba-service.exe"
+          $data = "$env:ProgramData\Nguba"
           New-Item -ItemType Directory -Force $data | Out-Null
 
           # 1. Signatures : fichier du système (catalogue) contre notre exe non signé.
@@ -176,38 +176,38 @@ jobs:
 
           # 2. Démarrage : entrée HKCU\Run + raccourci du dossier Démarrage, désactivation et réactivation.
           $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-          New-ItemProperty $run -Name CubicTestStartup -Value "`"$env:SystemRoot\System32\notepad.exe`" /cubic" -Force | Out-Null
+          New-ItemProperty $run -Name NgubaTestStartup -Value "`"$env:SystemRoot\System32\notepad.exe`" /nguba" -Force | Out-Null
           $startup = [Environment]::GetFolderPath("Startup")
-          $sh = (New-Object -ComObject WScript.Shell).CreateShortcut("$startup\CubicTestLink.lnk")
-          $sh.TargetPath = "$env:SystemRoot\System32\calc.exe"; $sh.Arguments = "--cubic"; $sh.Save()
-          $id = "run|user|Run|CubicTestStartup"
+          $sh = (New-Object -ComObject WScript.Shell).CreateShortcut("$startup\NgubaTestLink.lnk")
+          $sh.TargetPath = "$env:SystemRoot\System32\calc.exe"; $sh.Arguments = "--nguba"; $sh.Save()
+          $id = "run|user|Run|NgubaTestStartup"
           $get = { (& $cli privacy startup --json | ConvertFrom-Json) }
           $all = & $get
           Write-Host "Éléments au démarrage : $($all.Count) ($(($all | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', '))"
           $e = $all | Where-Object { $_.id -eq $id }
           if (-not $e -or -not $e.enabled -or $e.image -notlike "*notepad.exe") { throw "entrée Run de test absente ou mal lue : $($e | ConvertTo-Json -Compress)" }
           if ($e.signature.status -ne "signed") { throw "signature de notepad non vérifiée" }
-          $l = $all | Where-Object { $_.id -eq "startup|user|StartupFolder|CubicTestLink.lnk" }
-          if (-not $l -or $l.image -notlike "*calc.exe" -or $l.command -notlike "*--cubic*") { throw "raccourci du dossier Démarrage mal lu : $($l | ConvertTo-Json -Compress)" }
+          $l = $all | Where-Object { $_.id -eq "startup|user|StartupFolder|NgubaTestLink.lnk" }
+          if (-not $l -or $l.image -notlike "*calc.exe" -or $l.command -notlike "*--nguba*") { throw "raccourci du dossier Démarrage mal lu : $($l | ConvertTo-Json -Compress)" }
           & $cli privacy startup-disable $id
           if ($LASTEXITCODE) { throw "désactivation en échec" }
           if ((& $get | Where-Object { $_.id -eq $id }).enabled) { throw "entrée toujours active après désactivation" }
-          $ap = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run").CubicTestStartup
+          $ap = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run").NgubaTestStartup
           if ($ap[0] -ne 3) { throw "valeur StartupApproved inattendue : $ap" }
           & $cli privacy startup-enable $id
           if (-not (& $get | Where-Object { $_.id -eq $id }).enabled) { throw "entrée non réactivée" }
-          Remove-ItemProperty $run -Name CubicTestStartup
-          Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -Name CubicTestStartup -ErrorAction SilentlyContinue
-          Remove-Item "$startup\CubicTestLink.lnk"
+          Remove-ItemProperty $run -Name NgubaTestStartup
+          Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -Name NgubaTestStartup -ErrorAction SilentlyContinue
+          Remove-Item "$startup\NgubaTestLink.lnk"
 
           # 3. Caméra et micro : entrée simulée du journal d'accès de Windows.
-          $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#CubicTest#cam.exe"
+          $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#NgubaTest#cam.exe"
           New-Item -Force $k | Out-Null
           New-ItemProperty $k -Name LastUsedTimeStart -PropertyType QWord -Value ((Get-Date).ToFileTimeUtc()) -Force | Out-Null
           New-ItemProperty $k -Name LastUsedTimeStop -PropertyType QWord -Value 0 -Force | Out-Null
           $cam = & $cli privacy camera --json | ConvertFrom-Json
           $c = $cam.accesses | Where-Object { $_.app -eq "cam.exe" }
-          if (-not $c -or -not $c.in_use -or $c.path -ne "C:\CubicTest\cam.exe" -or $c.capability -ne "webcam") { throw "accès caméra simulé mal lu : $($cam | ConvertTo-Json -Compress -Depth 4)" }
+          if (-not $c -or -not $c.in_use -or $c.path -ne "C:\NgubaTest\cam.exe" -or $c.capability -ne "webcam") { throw "accès caméra simulé mal lu : $($cam | ConvertTo-Json -Compress -Depth 4)" }
           Remove-Item $k -Recurse
 
           # 4. Programmes en cours non signés.
@@ -240,7 +240,7 @@ jobs:
           $before = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
           $p = Start-Process $svc -ArgumentList "--config",$cfg,"console","--for-secs","150" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\privacy.log"
           Start-Sleep 8
-          $dl = "$fwdir\cubic-dl-test.exe"
+          $dl = "$fwdir\nguba-dl-test.exe"
           Copy-Item "$env:SystemRoot\System32\curl.exe" $dl
           & $dl -s -L -m 30 -o NUL https://github.com/
           # Fuite simulée : 25 Mo envoyés à un serveur local qui ne renvoie rien.
@@ -249,7 +249,7 @@ jobs:
           Start-Sleep 2
           $big = "$fwdir\gros.bin"
           $bytes = New-Object byte[] (25MB); (New-Object Random 7).NextBytes($bytes); [IO.File]::WriteAllBytes($big, $bytes)
-          $up = "$fwdir\cubic-up-test.exe"
+          $up = "$fwdir\nguba-up-test.exe"
           Copy-Item "$env:SystemRoot\System32\curl.exe" $up
           & $up -s -m 25 -T $big http://127.0.0.1:47123/envoi
           Stop-Process $sink -ErrorAction SilentlyContinue
@@ -257,19 +257,19 @@ jobs:
           for ($i = 0; $i -lt 30 -and -not ($newp -and $exf); $i++) {
             Start-Sleep 3
             $ev = Get-Content $log | Select-Object -Skip $before | ForEach-Object { $_ | ConvertFrom-Json }
-            $newp = $ev | Where-Object { $_.event -eq "new_program_online" -and $_.name -eq "cubic-dl-test.exe" } | Select-Object -First 1
-            $exf = $ev | Where-Object { $_.event -eq "exfiltration_suspected" -and $_.name -eq "cubic-up-test.exe" } | Select-Object -First 1
+            $newp = $ev | Where-Object { $_.event -eq "new_program_online" -and $_.name -eq "nguba-dl-test.exe" } | Select-Object -First 1
+            $exf = $ev | Where-Object { $_.event -eq "exfiltration_suspected" -and $_.name -eq "nguba-up-test.exe" } | Select-Object -First 1
           }
           Start-Sleep 11
           Stop-Process $p -ErrorAction SilentlyContinue
           Get-Content "$env:RUNNER_TEMP\privacy.log" | Select-Object -Last 15
           $usage = Get-Content "$data\net-usage.json" | ConvertFrom-Json
           $usage.programs | Sort-Object { $_.sent + $_.recv } -Descending | Select-Object -First 10 | ForEach-Object { Write-Host ("{0,-28} envoyé {1,12}  reçu {2,12}  Internet {3}/{4}" -f $_.name, $_.sent, $_.recv, $_.sent_internet, $_.recv_internet) }
-          $d = $usage.programs | Where-Object { $_.name -eq "cubic-dl-test.exe" }
-          if (-not $d -or $d.recv -lt 10000) { throw "trafic de cubic-dl-test.exe non relevé" }
+          $d = $usage.programs | Where-Object { $_.name -eq "nguba-dl-test.exe" }
+          if (-not $d -or $d.recv -lt 10000) { throw "trafic de nguba-dl-test.exe non relevé" }
           if (-not $newp) { throw "alerte « premier accès à Internet » absente" }
-          $u2 = $usage.programs | Where-Object { $_.name -eq "cubic-up-test.exe" }
-          if (-not $u2 -or $u2.sent -lt 15MB) { throw "envoi de cubic-up-test.exe non relevé : $($u2 | ConvertTo-Json -Compress -Depth 2)" }
+          $u2 = $usage.programs | Where-Object { $_.name -eq "nguba-up-test.exe" }
+          if (-not $u2 -or $u2.sent -lt 15MB) { throw "envoi de nguba-up-test.exe non relevé : $($u2 | ConvertTo-Json -Compress -Depth 2)" }
           if (-not $exf -or $exf.severity -ne "high") { throw "alerte de fuite absente" }
           Write-Host "Trafic par programme OK : $([int]($u2.sent / 1MB)) Mo envoyés relevés, alertes : $($newp.event), $($exf.event)"
           Remove-Item "$data\net-usage.json" -ErrorAction SilentlyContinue
@@ -277,10 +277,10 @@ jobs:
       - name: Test du service Windows (install, start, EICAR, stop, uninstall)
         shell: pwsh
         run: |
-          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $svc = "$PWD\target\release\nguba-service.exe"
           $w = "$env:RUNNER_TEMP\eicar\service"
           New-Item -ItemType Directory -Force $w | Out-Null
-          $data = "$env:ProgramData\CubicDefender"
+          $data = "$env:ProgramData\Nguba"
           New-Item -ItemType Directory -Force $data | Out-Null
           @{ watch_paths = @($w); auto_quarantine = $true; settle_ms = 300; max_file_size_mb = 100 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
           & $svc install; if ($LASTEXITCODE) { throw "install" }
@@ -300,11 +300,11 @@ jobs:
           # Service installé depuis un dossier supprimé ensuite (ancien essai) : « enable » doit le réparer.
           $old = "$env:RUNNER_TEMP\ancien-essai"
           New-Item -ItemType Directory -Force $old | Out-Null
-          Copy-Item $svc "$old\cubic-defender-service.exe"
-          & "$old\cubic-defender-service.exe" install; if ($LASTEXITCODE) { throw "install ancien" }
+          Copy-Item $svc "$old\nguba-service.exe"
+          & "$old\nguba-service.exe" install; if ($LASTEXITCODE) { throw "install ancien" }
           Remove-Item -Recurse -Force $old
           & $svc enable; if ($LASTEXITCODE) { throw "enable n'a pas réparé un service pointant vers un dossier supprimé" }
-          $path = (Get-CimInstance Win32_Service -Filter "Name='CubicDefender'").PathName
+          $path = (Get-CimInstance Win32_Service -Filter "Name='Nguba'").PathName
           if ($path -notlike "*target\release*") { throw "service toujours mal configuré : $path" }
           & $svc uninstall
           Write-Host "Réparation du service OK"
@@ -312,7 +312,7 @@ jobs:
       - name: Test de lancement de l'interface (jamais figée)
         shell: pwsh
         run: |
-          $data = "$env:ProgramData\CubicDefender"
+          $data = "$env:ProgramData\Nguba"
           New-Item -ItemType Directory -Force $data | Out-Null
           $log = "$data\events.jsonl"
           if (Test-Path $log) { Move-Item $log "$log.bak" -Force }
@@ -325,12 +325,12 @@ jobs:
           1..60 | ForEach-Object { $w.Write($chunk) }
           $w.Close()
           Write-Host "Journal de test : $([math]::Round((Get-Item $log).Length / 1MB)) Mo"
-          $cache = "$env:LOCALAPPDATA\CubicDefender\rules.cache"
+          $cache = "$env:LOCALAPPDATA\Nguba\rules.cache"
           Remove-Item $cache -ErrorAction SilentlyContinue
           try {
             foreach ($run in 1, 2) {
               $sw = [Diagnostics.Stopwatch]::StartNew()
-              $p = Start-Process "$PWD\target\release\cubic-defender-ui.exe" -PassThru
+              $p = Start-Process "$PWD\target\release\nguba-ui.exe" -PassThru
               # La fenêtre doit apparaître vite (les règles se chargent après).
               while ($sw.Elapsed.TotalSeconds -lt 15) {
                 Start-Sleep -Milliseconds 250
@@ -366,7 +366,7 @@ jobs:
         shell: pwsh
         run: |
           $env:LOCALAPPDATA = "$env:RUNNER_TEMP\netdata"
-          $cli = "$PWD\target\release\cubic-defender.exe"
+          $cli = "$PWD\target\release\nguba.exe"
           & $cli net scan 127.0.0.1 --ports 135
           if ($LASTEXITCODE -ne 3) { throw "scan hors périmètre non refusé (code $LASTEXITCODE)" }
           & $cli net info
@@ -402,7 +402,7 @@ jobs:
           if ($smb -and $smb.service -ne "SMB") { throw "SMB non identifié ($($smb.service))" }
           if (-not ($vh.udp | Where-Object { $_.port -eq 9 -and $_.state -eq "closed" })) { throw "port UDP 9 fermé non détecté" }
           & $cli net scope add-local
-          $scope = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-scope.json" -Raw | ConvertFrom-Json
+          $scope = Get-Content "$env:LOCALAPPDATA\Nguba\net-scope.json" -Raw | ConvertFrom-Json
           $target = ($scope.entries | Where-Object { $_.target -ne "127.0.0.1/32" } | Select-Object -First 1).target
           if (-not $target) { throw "réseau local non trouvé" }
           Write-Host "Découverte de $target"
@@ -426,7 +426,7 @@ jobs:
           Write-Host "Connexions sans nom de programme : $($anon.Count) ; avec services : $(@($c | Where-Object { $_.services }).Count)"
           if ($anon.Count -gt 2) { throw "programmes non identifiés : $(($anon | ForEach-Object pid | Sort-Object -Unique) -join ', ')" }
           & $cli net connections --internet | Select-Object -Last 5
-          $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
+          $audit = Get-Content "$env:LOCALAPPDATA\Nguba\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
           Write-Host "Audit : $($audit -join ', ')"
           foreach ($a in "refused", "scope_add", "port_scan", "discover") { if ($audit -notcontains $a) { throw "action $a absente de l'audit" } }
           Write-Host "Analyse réseau OK"
@@ -435,10 +435,10 @@ jobs:
         shell: pwsh
         run: |
           $env:LOCALAPPDATA = "$env:RUNNER_TEMP\netdata"
-          $cli = "$PWD\target\release\cubic-defender.exe"
+          $cli = "$PWD\target\release\nguba.exe"
           if (-not (Test-Path "$env:SystemRoot\System32\PktMon.exe")) { throw "pktmon absent du runner" }
-          $scope = "$env:LOCALAPPDATA\CubicDefender\net-scope.json"
-          $audit = "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl"
+          $scope = "$env:LOCALAPPDATA\Nguba\net-scope.json"
+          $audit = "$env:LOCALAPPDATA\Nguba\net-audit.jsonl"
           $out = "$env:RUNNER_TEMP\captures"
           $live = "$env:RUNNER_TEMP\capture-live.json"
           $job = Start-Job -ScriptBlock { param($cli, $scope, $audit, $out, $live) & $cli net capture --seconds 20 --json --scope-file $scope --audit-file $audit --out-dir $out --live-file $live 2>&1 } -ArgumentList $cli, $scope, $audit, $out, $live
@@ -472,14 +472,14 @@ jobs:
           if ($LASTEXITCODE) { throw "analyse du fichier impossible" }
           $fin = Get-Content $live -Raw | ConvertFrom-Json
           if (-not $fin.done) { throw "instantané final absent" }
-          if (& "$env:SystemRoot\System32\PktMon.exe" filter list | Select-String "CubicDefender") { throw "filtres pktmon non nettoyés" }
+          if (& "$env:SystemRoot\System32\PktMon.exe" filter list | Select-String "Nguba") { throw "filtres pktmon non nettoyés" }
           Write-Host "Capture OK"
 
       - name: OSINT et carte des menaces (géolocalisation, listes de blocage)
         shell: pwsh
         run: |
           $env:LOCALAPPDATA = "$env:RUNNER_TEMP\netdata"
-          $cli = "$PWD\target\release\cubic-defender.exe"
+          $cli = "$PWD\target\release\nguba.exe"
           & $cli osint status
           # Géolocalisation hors ligne (base intégrée), avant tout téléchargement.
           $g = & $cli osint lookup 8.8.8.8 10.1.2.3 --json | ForEach-Object { $_ | ConvertFrom-Json }
@@ -495,8 +495,8 @@ jobs:
           $o = & $cli osint lookup 8.8.8.8 --json | ConvertFrom-Json
           if ($o.org -notmatch "Google") { throw "opérateur de 8.8.8.8 inconnu : $($o.org)" }
           # Liste personnelle + connexion ouverte vers 1.1.1.1 : la carte doit lever une alerte.
-          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\CubicDefender\osint\listes-personnelles" | Out-Null
-          Set-Content "$env:LOCALAPPDATA\CubicDefender\osint\listes-personnelles\test-ci.txt" "# test`n1.1.1.1"
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Nguba\osint\listes-personnelles" | Out-Null
+          Set-Content "$env:LOCALAPPDATA\Nguba\osint\listes-personnelles\test-ci.txt" "# test`n1.1.1.1"
           $tcp = [Net.Sockets.TcpClient]::new("1.1.1.1", 443)
           & $cli osint home CM
           $m = & $cli osint map --json | ConvertFrom-Json
@@ -512,7 +512,7 @@ jobs:
           $mc = & $cli osint map --no-connections --capture $cap.FullName --json | ConvertFrom-Json
           Write-Host "Capture : $($mc.endpoints.Count) machine(s) publique(s) dans $(($mc.countries | ForEach-Object code) -join ', ')"
           if (-not ($mc.countries | Where-Object { $_.code -eq "US" })) { throw "trafic vers github.com non localisé aux États-Unis" }
-          $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
+          $audit = Get-Content "$env:LOCALAPPDATA\Nguba\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
           if ($audit -notcontains "osint_update") { throw "mise à jour OSINT absente de l'audit" }
           # CVE connues d'une vieille version d'OpenSSH (NVD + catalogue KEV de la CISA).
           $v = & $cli osint vulns openssh 7.2p2 --json | ConvertFrom-Json
@@ -520,13 +520,13 @@ jobs:
           if ($v[0].error) { throw "recherche NVD impossible : $($v[0].error)" }
           if ($v[0].vulns.Count -lt 5) { throw "OpenSSH 7.2p2 : seulement $($v[0].vulns.Count) CVE trouvée(s)" }
           if (-not ($v[0].vulns | Where-Object { $_.id -eq "CVE-2016-6210" })) {
-            $db = Get-Content "$env:LOCALAPPDATA\CubicDefender\osint\nvd\openbsd__openssh.json" -Raw | ConvertFrom-Json
+            $db = Get-Content "$env:LOCALAPPDATA\Nguba\osint\nvd\openbsd__openssh.json" -Raw | ConvertFrom-Json
             $db.cves | Where-Object { $_.id -eq "CVE-2016-6210" } | ConvertTo-Json -Depth 6 | Write-Host
             throw "CVE-2016-6210 (OpenSSH 7.2) absente"
           }
-          $kev = (Get-Content "$env:LOCALAPPDATA\CubicDefender\osint\kev.json" -Raw | ConvertFrom-Json).vulnerabilities.Count
+          $kev = (Get-Content "$env:LOCALAPPDATA\Nguba\osint\kev.json" -Raw | ConvertFrom-Json).vulnerabilities.Count
           if ($kev -lt 1000) { throw "catalogue KEV de la CISA incomplet : $kev" }
-          $audit = Get-Content "$env:LOCALAPPDATA\CubicDefender\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
+          $audit = Get-Content "$env:LOCALAPPDATA\Nguba\net-audit.jsonl" | ForEach-Object { ($_ | ConvertFrom-Json).action }
           if ($audit -notcontains "vuln_check") { throw "recherche de CVE absente de l'audit" }
           Write-Host "OSINT OK"
 
@@ -539,7 +539,7 @@ jobs:
           # Par paquets de 150 fichiers (limite de longueur de ligne de commande Windows).
           for ($i = 0; $i -lt $files.Count; $i += 150) {
             $chunk = $files[$i..([Math]::Min($i + 149, $files.Count - 1))]
-            & target\release\cubic-defender.exe scan @chunk | Select-String "MENACE" | ForEach-Object { Write-Host $_ }
+            & target\release\nguba.exe scan @chunk | Select-String "MENACE" | ForEach-Object { Write-Host $_ }
             if ($LASTEXITCODE -eq 1) { $fp++ }
           }
           if ($fp -gt 0) { throw "faux positif sur des fichiers de Windows" }
@@ -554,12 +554,12 @@ jobs:
           ("00" * 64) | Set-Content "$d\rules-bundle.json.sig" -NoNewline
           $srv = Start-Process python -ArgumentList "-m","http.server","8765","--directory",$d -PassThru -WindowStyle Hidden
           Start-Sleep 3
-          $out = & target\release\cubic-defender.exe update --url "http://127.0.0.1:8765/" 2>&1 | Out-String
+          $out = & target\release\nguba.exe update --url "http://127.0.0.1:8765/" 2>&1 | Out-String
           $code = $LASTEXITCODE
           Stop-Process $srv
           Write-Host $out
           if ($code -eq 0 -or $out -notmatch "signature invalide") { throw "paquet non signé accepté ou mauvaise erreur" }
-          & target\release\cubic-defender.exe info
+          & target\release\nguba.exe info
           Write-Host "Paquet non signé refusé : OK"
 
       - name: Installateur (compilation)
@@ -568,18 +568,18 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          & $iscc "/DAppVersion=$ver" "/DSrcDir=$PWD\target\release" installer\cubic-defender.iss
+          & $iscc "/DAppVersion=$ver" "/DSrcDir=$PWD\target\release" installer\nguba.iss
           if ($LASTEXITCODE) { throw "ISCC" }
           Get-ChildItem dist
 
       - name: Installateur (installation silencieuse, EICAR, désinstallation)
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist\CubicDefender-Setup-*.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist\Nguba-Setup-*.exe | Select-Object -First 1
           Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:RUNNER_TEMP\setup.log" -Wait
-          $app = "${env:ProgramFiles}\CUBIC DEFENDER"
-          if (-not (Test-Path "$app\cubic-defender-ui.exe")) { Get-Content "$env:RUNNER_TEMP\setup.log"; throw "fichiers non installés" }
-          $s = Get-Service CubicDefender
+          $app = "${env:ProgramFiles}\NGUBA"
+          if (-not (Test-Path "$app\nguba-ui.exe")) { Get-Content "$env:RUNNER_TEMP\setup.log"; throw "fichiers non installés" }
+          $s = Get-Service Nguba
           Write-Host "Service : $($s.Status)"
           if ($s.Status -ne "Running") { throw "service non démarré après installation" }
           $w = "$env:RUNNER_TEMP\eicar\service"
@@ -590,19 +590,19 @@ jobs:
           for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; if (-not (Test-Path "$w\eicar2.com")) { $ok = $true; break } }
           if (-not $ok) { throw "EICAR non intercepté après installation" }
           Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
-          for ($i = 0; $i -lt 60 -and (Get-Service CubicDefender -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
-          if (Get-Service CubicDefender -ErrorAction SilentlyContinue) { throw "service encore présent après désinstallation" }
+          for ($i = 0; $i -lt 60 -and (Get-Service Nguba -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if (Get-Service Nguba -ErrorAction SilentlyContinue) { throw "service encore présent après désinstallation" }
           Write-Host "Installateur OK"
 
       - name: Anti-rançongiciel (faux rançongiciel inoffensif contre le vrai service)
         shell: pwsh
         run: |
-          $svc = "$PWD\target\release\cubic-defender-service.exe"
+          $svc = "$PWD\target\release\nguba-service.exe"
           $t = "$env:RUNNER_TEMP\ransomtest"
           New-Item -ItemType Directory -Force $t | Out-Null
-          New-Item -ItemType File -Force "$t\CUBIC_FAKE_RANSOM_TEST_DIR" | Out-Null
+          New-Item -ItemType File -Force "$t\NGUBA_FAKE_RANSOM_TEST_DIR" | Out-Null
           1..60 | ForEach-Object { Set-Content "$t\document$_.txt" ("Contenu de test numéro $_. " * 80) }
-          $data = "$env:ProgramData\CubicDefender"
+          $data = "$env:ProgramData\Nguba"
           New-Item -ItemType Directory -Force $data | Out-Null
           @{ watch_paths = @($t); auto_quarantine = $true; settle_ms = 300; max_file_size_mb = 100; update_interval_hours = 0 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
           Remove-Item "$data\events.jsonl" -ErrorAction SilentlyContinue
@@ -610,8 +610,8 @@ jobs:
           if ($LASTEXITCODE) { Get-Content "$data\service-error.txt" -ErrorAction SilentlyContinue; throw "start" }
           Start-Sleep 6
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\fr" | Out-Null
-          Copy-Item target\release\cubic-fake-ransom.exe "$env:RUNNER_TEMP\fr\"
-          $p = Start-Process "$env:RUNNER_TEMP\fr\cubic-fake-ransom.exe" -ArgumentList $t -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\fr\out.txt"
+          Copy-Item target\release\nguba-fake-ransom.exe "$env:RUNNER_TEMP\fr\"
+          $p = Start-Process "$env:RUNNER_TEMP\fr\nguba-fake-ransom.exe" -ArgumentList $t -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\fr\out.txt"
           $code = $p.ExitCode
           Start-Sleep 3
           & $svc stop; & $svc uninstall
@@ -621,23 +621,23 @@ jobs:
           if (-not (Select-String -Path "$data\events.jsonl" -Pattern '"event":"behavior"' -Quiet)) { throw "comportement non détecté" }
           if ($code -ne 49374) { throw "le faux rançongiciel n'a pas été arrêté (code $code)" }
           if ($locked -ge 60) { throw "tous les fichiers ont été chiffrés" }
-          if (Test-Path "$env:RUNNER_TEMP\fr\cubic-fake-ransom.exe") { throw "exécutable non mis en quarantaine" }
+          if (Test-Path "$env:RUNNER_TEMP\fr\nguba-fake-ransom.exe") { throw "exécutable non mis en quarantaine" }
           Write-Host "Anti-rançongiciel OK : processus arrêté après $locked fichiers"
 
       - name: Préparer le paquet
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\cubic-defender.exe, target\release\cubic-defender-service.exe, target\release\cubic-defender-ui.exe dist\
+          Copy-Item target\release\nguba.exe, target\release\nguba-service.exe, target\release\nguba-ui.exe dist\
           Copy-Item README.md, LICENSE dist\
           New-Item -ItemType Directory -Force dist\licences | Out-Null
           Copy-Item rules\third_party\reversinglabs\LICENSE dist\licences\ReversingLabs-YARA-rules-MIT.txt
-          Copy-Item crates\cubic-osint\data\SOURCES.txt dist\licences\Sources-OSINT.txt
+          Copy-Item crates\nguba-osint\data\SOURCES.txt dist\licences\Sources-OSINT.txt
           Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Out-File dist\SHA256SUMS.txt -Encoding ascii
 
       - uses: actions/upload-artifact@v4
         with:
-          name: cubic-defender-windows-x64
+          name: nguba-windows-x64
           path: dist/
 
       - name: Publier l'exe dans la release (tag v* ou release publiée)
@@ -647,9 +647,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
-          Compress-Archive -Path dist\*.exe, dist\README.md, dist\LICENSE, dist\licences -DestinationPath cubic-defender-windows-x64.zip
+          Compress-Archive -Path dist\*.exe, dist\README.md, dist\LICENSE, dist\licences -DestinationPath nguba-windows-x64.zip
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $env:TAG --title "CUBIC DEFENDER $env:TAG" --notes "Build automatique. Exe non signé : à tester dans une VM."
+            gh release create $env:TAG --title "NGUBA $env:TAG" --notes "Build automatique. Exe non signé : à tester dans une VM."
           }
-          gh release upload $env:TAG cubic-defender-windows-x64.zip dist\cubic-defender.exe dist\cubic-defender-service.exe dist\cubic-defender-ui.exe (Get-ChildItem dist\CubicDefender-Setup-*.exe).FullName dist\SHA256SUMS.txt --clobber
+          gh release upload $env:TAG nguba-windows-x64.zip dist\nguba.exe dist\nguba-service.exe dist\nguba-ui.exe (Get-ChildItem dist\Nguba-Setup-*.exe).FullName dist\SHA256SUMS.txt --clobber

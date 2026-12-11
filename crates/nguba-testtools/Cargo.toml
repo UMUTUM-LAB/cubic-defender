@@ -1,0 +1,11 @@
+[package]
+name = "nguba-testtools"
+description = "Outils de test de NGUBA (jamais livrés aux utilisateurs)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "nguba-fake-ransom"
+path = "src/bin/nguba-fake-ransom.rs"

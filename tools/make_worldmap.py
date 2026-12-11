@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Génère crates/cubic-ui/ui/world.js : fond de carte du monde pour la vue « Carte ».
+"""Génère crates/nguba-ui/ui/world.js : fond de carte du monde pour la vue « Carte ».
 
 Source : Natural Earth (domaine public), ne_110m_admin_0_countries.geojson pour les
 contours et ne_50m_admin_0_countries.geojson pour les points d'étiquette (petits pays).

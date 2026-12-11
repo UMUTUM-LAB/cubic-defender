@@ -1,0 +1,18 @@
+[package]
+name = "nguba-osint"
+description = "NGUBA - renseignement en sources ouvertes : géolocalisation des IP, listes de blocage, carte des menaces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nguba-net = { path = "../nguba-net" }
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+flate2 = "1.1"
+ipnet = "2.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Globalization"] }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compacte la base « IP to Country Lite » de DB-IP (CC BY 4.0) pour CUBIC DEFENDER.
+"""Compacte la base « IP to Country Lite » de DB-IP (CC BY 4.0) pour NGUBA.
 
 Source : https://github.com/sapics/ip-location-db (dossier dbip-country), fichiers
 dbip-country-ipv4.csv et dbip-country-ipv6.csv (début,fin,pays).

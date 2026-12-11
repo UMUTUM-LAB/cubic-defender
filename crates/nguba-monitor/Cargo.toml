@@ -1,0 +1,19 @@
+[package]
+name = "nguba-monitor"
+description = "NGUBA real-time folder monitoring (scan on write)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nguba-engine = { path = "../nguba-engine" }
+nguba-behavior = { path = "../nguba-behavior" }
+nguba-privacy = { path = "../nguba-privacy" }
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

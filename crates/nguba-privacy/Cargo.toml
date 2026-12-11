@@ -1,0 +1,18 @@
+[package]
+name = "nguba-privacy"
+description = "NGUBA - confidentialité : trafic par programme, démarrage, caméra et micro, signatures, pare-feu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ferrisetw.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_Com"] }
+
+[dev-dependencies]
+tempfile.workspace = true
