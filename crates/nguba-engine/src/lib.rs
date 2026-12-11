@@ -9,6 +9,7 @@ pub mod bundle;
 pub mod legacy;
 pub mod quarantine;
 pub mod risk;
+pub mod safefs;
 pub mod sources;
 pub mod targets;
 

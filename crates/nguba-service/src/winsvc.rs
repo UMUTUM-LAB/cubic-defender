@@ -381,7 +381,9 @@ pub fn disable() -> Result<()> {
 /// les empreintes (le dossier préparé est modifiable par l'utilisateur), arrête
 /// la protection, remplace les programmes puis relance la protection.
 pub fn app_update(staged: &std::path::Path, install_dir: &std::path::Path) -> Result<()> {
-    let r = nguba_update::app::verify_staged(staged, nguba_engine::bundle::PUBLIC_KEY_HEX).map_err(anyhow::Error::msg)?;
+    // Vérification une seule fois, octets gardés en mémoire (CD-01), version
+    // plus récente que celle-ci exigée (CD-05).
+    let v = nguba_update::app::verify_staged(staged, nguba_engine::bundle::PUBLIC_KEY_HEX, env!("CARGO_PKG_VERSION")).map_err(anyhow::Error::msg)?;
     let m = manager(ServiceManagerAccess::CONNECT)?;
     let svc = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS).ok();
     let was_running = svc.as_ref().is_some_and(|s| s.query_status().map(|st| st.current_state == ServiceState::Running).unwrap_or(false));
@@ -390,11 +392,41 @@ pub fn app_update(staged: &std::path::Path, install_dir: &std::path::Path) -> Re
         let _ = s.stop();
         wait_for(s, ServiceState::Stopped)?;
     }
-    let done = nguba_update::app::install_files(staged, &r, install_dir).map_err(anyhow::Error::msg)?;
-    println!("Version {} installée : {}.", r.version, done.join(", "));
+    let done = nguba_update::app::install_files(&v, install_dir).map_err(anyhow::Error::msg)?;
+    println!("Version {} installée : {}.", v.release.version, done.join(", "));
     if was_running {
-        // Le nouveau programme du service se réinstalle lui-même (copie dans Program Files).
-        let st = std::process::Command::new(install_dir.join("nguba-service.exe")).arg("enable").status()?;
+        // Le programme du service n'est jamais lancé depuis le dossier de
+        // l'application (modifiable par l'utilisateur en version portable) :
+        // les octets vérifiés sont écrits directement dans %ProgramFiles%\NGUBA
+        // (réservé aux administrateurs) et lancés depuis là.
+        let installed = install_dir.join("nguba-service.exe");
+        let pf = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles")).map(PathBuf::from);
+        let runner = match crate::selfprotect::secure_target(&installed, pf.as_deref()) {
+            Some(secure) => {
+                if let Some(bytes) = v.bytes("nguba-service.exe") {
+                    if let Some(d) = secure.parent() {
+                        std::fs::create_dir_all(d)?;
+                    }
+                    let mut last = None;
+                    for _ in 0..20 {
+                        match std::fs::write(&secure, bytes) {
+                            Ok(()) => {
+                                last = None;
+                                break;
+                            }
+                            Err(e) => last = Some(e),
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    if let Some(e) = last {
+                        anyhow::bail!("copie du service vers {} impossible : {e}", secure.display());
+                    }
+                }
+                if secure.is_file() { secure } else { installed }
+            }
+            None => installed,
+        };
+        let st = std::process::Command::new(&runner).arg("enable").status()?;
         if !st.success() {
             anyhow::bail!("la nouvelle version est installée mais la protection n'a pas redémarré : activez-la depuis l'accueil");
         }
