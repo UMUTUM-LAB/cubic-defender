@@ -104,11 +104,33 @@ pub fn final_path(f: &File) -> io::Result<PathBuf> {
     fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd()))
 }
 
+/// Forme longue d'un chemin écrit avec des noms courts 8.3 (`RUNNER~1`).
+/// `GetLongPathNameW` lit chaque nom dans son dossier sans suivre les
+/// jonctions : un lien glissé dans le chemin reste donc visible.
+#[cfg(windows)]
+fn long_path(p: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+    let w: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: chaîne terminée par zéro, tampon de la taille annoncée.
+    let n = unsafe { GetLongPathNameW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return p.to_path_buf();
+    }
+    PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]))
+}
+
+#[cfg(not(windows))]
+fn long_path(p: &Path) -> PathBuf {
+    p.to_path_buf()
+}
+
 /// Vérifie que le handle désigne bien `expected` (et pas la cible d'un lien).
 pub fn verify_handle(f: &File, expected: &Path) -> io::Result<()> {
     let real = final_path(f)?;
     let exp = absolute(expected)?;
-    if normalize(&real) != normalize(&exp) {
+    if normalize(&real) != normalize(&exp) && normalize(&real) != normalize(&long_path(&exp)) {
         return Err(refused(format!(
             "{} pointe en réalité vers {} (lien ou jonction) : opération refusée",
             exp.display(),
