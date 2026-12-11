@@ -486,7 +486,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<ExitCode> {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(nguba_engine::elevout::args());
     let qdir = cli.quarantine_dir.clone().unwrap_or_else(Quarantine::default_dir);
 
     match cli.command {

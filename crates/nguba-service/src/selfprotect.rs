@@ -254,4 +254,80 @@ mod tests {
         assert!(t.starts_with(pf));
         assert_eq!(secure_target(Path::new(r"C:\x\a.exe"), None), None);
     }
+
+    /// ACE d'une chaîne SDDL : (type, drapeaux, droits, compte).
+    fn aces(sddl: &str) -> Vec<(String, String, u32, String)> {
+        sddl.split('(')
+            .skip(1)
+            .map(|a| {
+                let f: Vec<&str> = a.trim_end_matches(')').split(';').collect();
+                let rights = match f[2] {
+                    "GA" | "FA" => 0x1f01ff | 0x1000_0000,
+                    r => u32::from_str_radix(r.trim_start_matches("0x"), 16).expect(r),
+                };
+                (f[0].to_string(), f[1].to_string(), rights, f[5].to_string())
+            })
+            .collect()
+    }
+
+    /// Comptes non privilégiés : utilisateurs, tout le monde, utilisateurs
+    /// authentifiés, interactifs, invités, anonymes.
+    const UNPRIVILEGED: [&str; 6] = ["BU", "WD", "AU", "IU", "BG", "AN"];
+
+    /// Tests d'intrusion : un utilisateur standard ne peut ni modifier la
+    /// configuration, ni les règles, ni le journal (tentatives d'altération
+    /// de la configuration par un programme non administrateur).
+    #[test]
+    fn data_folder_is_read_only_for_users() {
+        assert!(DATA_SDDL.starts_with("D:P"), "DACL protégée (pas d'héritage d'en haut)");
+        const WRITE: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x4000_0000 | 0x1000_0000;
+        for (t, _, rights, who) in aces(DATA_SDDL) {
+            if t == "A" && UNPRIVILEGED.contains(&who.as_str()) {
+                assert_eq!(rights & WRITE, 0, "{who} a un droit d'écriture : {rights:#x}");
+            }
+        }
+        assert!(aces(DATA_SDDL).iter().any(|a| a.3 == "SY" && a.2 & 0x1000_0000 != 0));
+    }
+
+    #[test]
+    fn vault_is_closed_to_users() {
+        assert!(VAULT_SDDL.starts_with("D:P"));
+        for (t, _, _, who) in aces(VAULT_SDDL) {
+            assert!(!(t == "A" && UNPRIVILEGED.contains(&who.as_str())), "{who} a accès au coffre");
+        }
+    }
+
+    /// Un utilisateur peut déposer dans la quarantaine, mais ni supprimer ni
+    /// modifier les éléments des autres (pas de droit hérité, pas de
+    /// suppression d'enfant, pas de changement de droits).
+    #[test]
+    fn quarantine_drop_box_cannot_touch_other_items() {
+        assert!(QUARANTINE_SDDL.starts_with("D:P"));
+        for (t, flags, rights, who) in aces(QUARANTINE_SDDL) {
+            if t == "A" && UNPRIVILEGED.contains(&who.as_str()) {
+                assert!(!flags.contains("OI") && !flags.contains("CI"), "{who} : droit hérité par les éléments");
+                assert_eq!(rights & (0x40 | 0x10000 | 0x40000 | 0x80000), 0, "{who} : suppression ou changement de droits");
+            }
+        }
+    }
+
+    /// Arrêt ou suspension du service par un programme : seul SYSTEM a les
+    /// droits ; les administrateurs ne peuvent qu'interroger le processus.
+    #[test]
+    fn service_process_cannot_be_killed_or_injected() {
+        assert!(PROCESS_SDDL.starts_with("D:P"));
+        const TERMINATE: u32 = 0x1;
+        const CREATE_THREAD: u32 = 0x2;
+        const VM_WRITE: u32 = 0x20;
+        const VM_OPERATION: u32 = 0x8;
+        const DUP_HANDLE: u32 = 0x40;
+        const SET_INFO: u32 = 0x200;
+        const SUSPEND_RESUME: u32 = 0x800;
+        let danger = TERMINATE | CREATE_THREAD | VM_WRITE | VM_OPERATION | DUP_HANDLE | SET_INFO | SUSPEND_RESUME | 0x40000 | 0x80000;
+        for (t, _, rights, who) in aces(PROCESS_SDDL) {
+            if t == "A" && who != "SY" {
+                assert_eq!(rights & danger, 0, "{who} peut arrêter, suspendre ou injecter : {rights:#x}");
+            }
+        }
+    }
 }

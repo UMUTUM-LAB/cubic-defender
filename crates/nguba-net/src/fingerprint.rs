@@ -766,3 +766,44 @@ mod tests {
         assert!(client_hello().len() > 60);
     }
 }
+
+/// Tests d'intrusion : bannières et poignées de main TLS piégées renvoyées
+/// par un appareil hostile pendant un scan.
+#[cfg(test)]
+mod fuzz {
+    use super::*;
+
+    #[test]
+    fn hostile_banners_never_crash() {
+        let mut x: u64 = 0xdead_beef_cafe_f00d;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let seeds: [&[u8]; 6] = [
+            b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3\r\n",
+            b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0\r\n\r\n",
+            b"220 ProFTPD 1.3.5 Server ready.\r\n",
+            b"\x16\x03\x03\x00\x31\x02\x00\x00\x2d\x03\x03",
+            b"<img src=x onerror=alert(1)></script>\r\n",
+            b"",
+        ];
+        for i in 0..40_000 {
+            let s = seeds[i % seeds.len()];
+            let mut d = s.to_vec();
+            let extra = (next() % 64) as usize;
+            for _ in 0..extra {
+                d.push(next() as u8);
+            }
+            if !d.is_empty() {
+                let k = (next() as usize) % d.len();
+                d[k] = next() as u8;
+            }
+            let mut info = ServiceInfo::default();
+            let _ = from_banner(&d, &mut info);
+            let _ = parse_tls(&d);
+        }
+    }
+}
