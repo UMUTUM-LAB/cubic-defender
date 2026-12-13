@@ -95,6 +95,15 @@ pub fn toast_for(ev: &Value, s: &UiSettings) -> Option<(String, String)> {
             let score = ev.get("score").and_then(Value::as_u64).unwrap_or(0);
             Some(("Programme inconnu à risque".into(), format!("{} · score de risque {score}/100. Ne l'ouvrez pas si vous n'êtes pas sûr de sa provenance.", file_name(st("path")))))
         }
+        "script_threat" => {
+            let score = ev.get("score").and_then(Value::as_u64).unwrap_or(0);
+            let stopped = ev.get("actions").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str().is_some_and(|s| s.contains("arrêté") && !s.contains("non arrêté"))));
+            let who = if st("image").is_empty() { st("app").to_string() } else { file_name(st("image")).to_string() };
+            Some((
+                if stopped { "Script dangereux arrêté".into() } else { "Script suspect".into() },
+                format!("{who} · score {score}/100. Consultez le journal pour le détail."),
+            ))
+        }
         "files_restored" => {
             let n = ev.get("restored").and_then(Value::as_u64).unwrap_or(0);
             (n > 0).then(|| ("Fichiers récupérés".into(), format!("{n} fichier(s) touché(s) par le rançongiciel ont été remis dans leur état d'origine.")))

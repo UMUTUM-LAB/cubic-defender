@@ -99,7 +99,7 @@ const EVENTS_TAIL: u64 = 2 * 1024 * 1024;
 /// Lit les lignes « threat » et « behavior » de la fin du journal du service,
 /// de la plus récente à la plus ancienne. Ne lit jamais plus de 2 Mo.
 fn read_threat_events() -> Vec<serde_json::Value> {
-    read_events(&["threat", "behavior", "self_protection", "exploit_behavior", "risky_file", "files_restored"], usize::MAX)
+    read_events(&["threat", "behavior", "self_protection", "exploit_behavior", "risky_file", "files_restored", "script_threat"], usize::MAX)
 }
 
 /// Derniers événements du journal du service dont le type est dans `kinds` (plus récents d'abord).
@@ -1412,7 +1412,7 @@ async fn advanced_overview() -> Result<serde_json::Value, String> {
         exts.truncate(6);
         let versions: usize = hist.iter().map(|h| h.versions.len()).sum();
         let last = hist.iter().flat_map(|h| h.versions.iter().map(|v| v.saved)).max();
-        let events = read_events(&["exploit_behavior", "risky_file", "files_restored", "behavior", "vault_ready"], 200);
+        let events = read_events(&["exploit_behavior", "risky_file", "files_restored", "behavior", "vault_ready", "script_threat"], 200);
         serde_json::json!({
             "service": elevate::service_state(),
             "behavior": cfg.behavior,

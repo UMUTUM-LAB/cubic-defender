@@ -1640,7 +1640,7 @@ document.addEventListener("click", async (ev) => {
   }
 });
 function renderEvent(e) {
-  if (e.event === "exploit_behavior" || e.event === "risky_file" || e.event === "files_restored") {
+  if (e.event === "exploit_behavior" || e.event === "risky_file" || e.event === "files_restored" || e.event === "script_threat") {
     return `<li><div class="when">${fmtDate(e.time)}</div><div class="what">${advEventHtml(e)}</div></li>`;
   }
   if (e.event === "self_protection") return selfProtectionHtml(e);
@@ -2471,6 +2471,13 @@ function advEventHtml(e) {
       <div class="chain"><span>${esc(baseName(e.parent_image) || "?")}</span><b>→</b><span>${esc(baseName(e.image))}</span></div>
       <p class="small-text">${esc(e.explanation)}</p>
       ${e.cmdline ? `<div class="mono">${esc(e.cmdline.slice(0, 300))}</div>` : ""}
+      ${(e.actions || []).length ? `<div class="actions">${e.actions.map(esc).join(" · ")}</div>` : ""}`;
+  }
+  if (e.event === "script_threat") {
+    const stopped = advStopped(e);
+    return `<span class="tag ${e.score >= 80 ? "" : "warn"}">${stopped ? "Script dangereux arrêté" : "Script suspect"} ${e.score}/100</span> <strong>${esc(baseName(e.image) || e.app || "programme")}</strong>${e.content_name ? ` <span class="muted small-text">${esc(e.content_name)}</span>` : ""}
+      <ul class="reasons">${[...(e.reasons || []), ...(e.rules || []).map((r) => "règle reconnue : " + r)].slice(0, 5).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+      ${e.excerpt ? `<div class="mono">${esc(e.excerpt.slice(0, 300))}</div>` : ""}
       ${(e.actions || []).length ? `<div class="actions">${e.actions.map(esc).join(" · ")}</div>` : ""}`;
   }
   if (e.event === "risky_file") {

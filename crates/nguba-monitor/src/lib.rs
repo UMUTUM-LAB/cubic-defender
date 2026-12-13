@@ -113,6 +113,23 @@ pub enum MonitorEvent {
         finding: nguba_behavior::exploit::Finding,
         actions: Vec<String>,
     },
+    /// Script suspect transmis par Windows à l'AMSI (PowerShell, macro, VBScript...).
+    ScriptThreat {
+        time: u64,
+        pid: u32,
+        /// Application qui exécute le script (PowerShell, Word...).
+        app: String,
+        /// Programme du processus (chemin complet si connu).
+        image: String,
+        /// Nom du contenu (fichier du script, s'il y en a un).
+        content_name: String,
+        score: u32,
+        reasons: Vec<String>,
+        /// Règles YARA reconnues dans le script.
+        rules: Vec<String>,
+        excerpt: String,
+        actions: Vec<String>,
+    },
     /// Nouvel exécutable inconnu au score de risque élevé.
     RiskyFile {
         time: u64,

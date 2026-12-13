@@ -26,6 +26,8 @@ mod traffic;
 #[cfg(windows)]
 mod exploitguard;
 #[cfg(windows)]
+mod amsiwatch;
+#[cfg(windows)]
 mod winetw;
 #[cfg(windows)]
 mod winsvc;
@@ -322,6 +324,8 @@ pub struct Protection {
     traffic: Option<traffic::Traffic>,
     #[cfg(windows)]
     guard: Option<exploitguard::ExploitGuard>,
+    #[cfg(windows)]
+    amsi: Option<amsiwatch::AmsiWatch>,
 }
 
 impl Protection {
@@ -344,6 +348,8 @@ impl Protection {
         {
             drop(self.guard.take());
             exploitguard::stop_session();
+            drop(self.amsi.take());
+            amsiwatch::stop_session();
             winetw::stop_session();
         }
     }
@@ -505,6 +511,8 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
     let traffic = traffic::start(cfg, cfg_path.map(|p| p.to_path_buf()), sink.clone());
     #[cfg(windows)]
     let guard = exploitguard::start(&cfg.advanced, sink.clone());
+    #[cfg(windows)]
+    let amsi = amsiwatch::start(&cfg.advanced, cfg.extra_rules_dir.clone(), sink.clone());
     Ok(Protection {
         monitor,
         stop,
@@ -513,6 +521,8 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
         traffic,
         #[cfg(windows)]
         guard,
+        #[cfg(windows)]
+        amsi,
     })
 }
 
@@ -575,6 +585,15 @@ fn print_event(ev: &MonitorEvent) {
             println!("         {parent_image} -> {image}");
             if !cmdline.is_empty() {
                 println!("         {cmdline}");
+            }
+            for a in actions {
+                println!("         -> {a}");
+            }
+        }
+        MonitorEvent::ScriptThreat { app, image, score, reasons, rules, actions, .. } => {
+            println!("SCRIPT   {score}/100  {app} ({image})");
+            for r in reasons.iter().chain(rules.iter()) {
+                println!("         {r}");
             }
             for a in actions {
                 println!("         -> {a}");

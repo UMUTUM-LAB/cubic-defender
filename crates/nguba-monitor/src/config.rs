@@ -54,6 +54,10 @@ pub struct AdvancedConfig {
     pub exploit_block: bool,
     /// Arrêter aussi les lancements de gravité haute.
     pub exploit_block_high: bool,
+    /// Analyse des scripts exécutés (AMSI : PowerShell, VBScript, JScript, macros Office).
+    pub script_watch: bool,
+    /// Arrêter le processus qui exécute un script très dangereux (score ≥ 80 ou règle reconnue).
+    pub script_block: bool,
     /// Score de risque des nouveaux exécutables (Téléchargements, Bureau, Temp...).
     pub risk_scoring: bool,
     /// Score à partir duquel on alerte (0-100).
@@ -70,6 +74,8 @@ impl Default for AdvancedConfig {
             exploit_guard: true,
             exploit_block: true,
             exploit_block_high: false,
+            script_watch: true,
+            script_block: true,
             risk_scoring: true,
             risk_alert_score: 60,
             risk_quarantine_score: 0,
