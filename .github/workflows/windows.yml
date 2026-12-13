@@ -252,6 +252,9 @@ jobs:
           $up = "$fwdir\nguba-up-test.exe"
           Copy-Item "$env:SystemRoot\System32\curl.exe" $up
           & $up -s -m 25 -T $big http://127.0.0.1:47123/envoi
+          # Le serveur local ne répond jamais : curl finit en erreur (délai), c'est attendu.
+          # Sans cette remise à zéro, son code de sortie devient celui de toute l'étape.
+          $global:LASTEXITCODE = 0
           Stop-Process $sink -ErrorAction SilentlyContinue
           $newp = $null; $exf = $null
           for ($i = 0; $i -lt 30 -and -not ($newp -and $exf); $i++) {
