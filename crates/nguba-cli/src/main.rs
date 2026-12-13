@@ -62,6 +62,12 @@ enum Command {
         /// Affiche aussi les fichiers sains et ignorés
         #[arg(short, long)]
         verbose: bool,
+        /// Relit tous les fichiers, même ceux déjà vus sains et inchangés
+        #[arg(long = "sans-cache", alias = "no-cache")]
+        no_cache: bool,
+        /// Fichier du cache des verdicts (par défaut : celui du service, enregistré si on a les droits)
+        #[arg(long = "cache")]
+        cache_file: Option<PathBuf>,
     },
     /// Télécharge et installe les dernières règles signées (administrateur)
     Update {
@@ -471,6 +477,10 @@ struct Summary {
     skipped: u64,
     errors: u64,
     seconds: f64,
+    /// Fichiers sains inchangés, non relus grâce au cache des verdicts.
+    cached: u64,
+    /// Octets couverts par l'analyse.
+    bytes: u64,
 }
 
 fn main() -> ExitCode {
@@ -490,7 +500,7 @@ fn run() -> Result<ExitCode> {
     let qdir = cli.quarantine_dir.clone().unwrap_or_else(Quarantine::default_dir);
 
     match cli.command {
-        Command::Scan { mut paths, quick, full, all_users, mut exclude, threads, list_targets, rules, quarantine, max_size_mb, json, verbose } => {
+        Command::Scan { mut paths, quick, full, all_users, mut exclude, threads, list_targets, rules, quarantine, max_size_mb, json, verbose, no_cache, cache_file } => {
             let profile = quick || full;
             if quick {
                 paths.extend(nguba_engine::targets::quick(all_users));
@@ -507,6 +517,9 @@ fn run() -> Result<ExitCode> {
             }
             let mut engine = Engine::load(&nguba_engine::data_dir(), rules.as_deref())?;
             engine.set_max_file_size(max_size_mb.saturating_mul(1024 * 1024));
+            if !no_cache {
+                engine.use_cache_file(&cache_file.unwrap_or_else(|| nguba_engine::data_dir().join(nguba_engine::cache::FILE_NAME)));
+            }
             let vault = if quarantine {
                 Some(Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?)
             } else {
@@ -538,6 +551,8 @@ fn run() -> Result<ExitCode> {
                 engine.scan_targets(&roots, &exclude, nthreads, &cancel, |ev| match ev {
                     ScanEvent::Scanned(report) => {
                         s.scanned += 1;
+                        s.bytes += report.size;
+                        s.cached += report.cached as u64;
                         if !report.is_infected() {
                             if verbose && !json {
                                 println!("OK       {}", report.path.display());
@@ -591,6 +606,7 @@ fn run() -> Result<ExitCode> {
                 });
             }
             s.seconds = start.elapsed().as_secs_f64();
+            engine.save_cache();
 
             if json {
                 println!("{}", serde_json::json!({ "summary": s }));
@@ -599,6 +615,13 @@ fn run() -> Result<ExitCode> {
                 println!(
                     "Analysés : {}  |  Menaces : {}  |  En quarantaine : {}  |  Ignorés : {}  |  Erreurs : {}  |  {:.2} s",
                     s.scanned, s.infected, s.quarantined, s.skipped, s.errors, s.seconds
+                );
+                let secs = s.seconds.max(0.001);
+                println!(
+                    "Débit : {:.0} fichiers/s, {:.1} Mo/s  |  Inchangés depuis la dernière analyse (non relus) : {}",
+                    s.scanned as f64 / secs,
+                    s.bytes as f64 / 1_048_576.0 / secs,
+                    s.cached
                 );
             }
             Ok(if s.infected > 0 {

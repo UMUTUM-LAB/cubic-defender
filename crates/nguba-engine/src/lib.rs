@@ -6,6 +6,7 @@
 //!   plus être exécutés, et permet de les restaurer.
 
 pub mod bundle;
+pub mod cache;
 pub mod elevout;
 pub mod legacy;
 pub mod quarantine;
@@ -63,6 +64,9 @@ pub struct FileReport {
     pub size: u64,
     pub sha256: String,
     pub detections: Vec<Detection>,
+    /// Fichier inchangé depuis un verdict sain : pas relu (cache des verdicts).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cached: bool,
 }
 
 impl FileReport {
@@ -88,6 +92,22 @@ pub struct Engine {
     rule_count: usize,
     rules_version: u64,
     max_file_size: u64,
+    /// Empreinte du jeu de règles (sources compilées), clé du cache des verdicts.
+    fingerprint: String,
+    cache: Option<std::sync::Arc<cache::VerdictCache>>,
+}
+
+/// Empreinte d'un jeu de règles : SHA-256 des chemins et sources.
+fn bundle_fingerprint(b: &bundle::RuleBundle, extra: &[(String, String)]) -> String {
+    let mut h = Sha256::new();
+    h.update(env!("CARGO_PKG_VERSION").as_bytes());
+    for (p, s) in b.files.iter().map(|f| (f.path.as_str(), f.source.as_str())).chain(extra.iter().map(|(a, b)| (a.as_str(), b.as_str()))) {
+        h.update((p.len() as u64).to_le_bytes());
+        h.update(p.as_bytes());
+        h.update((s.len() as u64).to_le_bytes());
+        h.update(s.as_bytes());
+    }
+    hex::encode(&h.finalize()[..16])
 }
 
 impl Engine {
@@ -125,7 +145,14 @@ impl Engine {
             if let Some(body) = bytes.strip_prefix(key.as_bytes()) {
                 if let Ok(rules) = yara_x::Rules::deserialize(body) {
                     let rule_count = rules.iter().count();
-                    return Ok(Self { rules, rule_count, rules_version: b.version, max_file_size: DEFAULT_MAX_FILE_SIZE });
+                    return Ok(Self {
+                        rules,
+                        rule_count,
+                        rules_version: b.version,
+                        max_file_size: DEFAULT_MAX_FILE_SIZE,
+                        fingerprint: bundle_fingerprint(&b, &[]),
+                        cache: None,
+                    });
                 }
             }
         }
@@ -158,6 +185,7 @@ impl Engine {
                 .map_err(|e| EngineError::Compile { origin: f.path.clone(), message: e.to_string() })?;
         }
         let rules_version = b.version;
+        let mut extra_sources: Vec<(String, String)> = Vec::new();
 
         if let Some(dir) = extra_dir {
             let mut files: Vec<PathBuf> = WalkDir::new(dir)
@@ -190,6 +218,7 @@ impl Engine {
                         origin: file.display().to_string(),
                         message: e.to_string(),
                     })?;
+                extra_sources.push((file.display().to_string(), src));
             }
         }
 
@@ -200,7 +229,38 @@ impl Engine {
             rule_count,
             rules_version,
             max_file_size: DEFAULT_MAX_FILE_SIZE,
+            fingerprint: bundle_fingerprint(b, &extra_sources),
+            cache: None,
         })
+    }
+
+    /// Empreinte du jeu de règles chargé.
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    /// Ouvre (ou crée) le cache des verdicts enregistré dans `path` et l'utilise
+    /// pour les analyses suivantes. Il faut appeler [`Engine::save_cache`] à la fin.
+    pub fn use_cache_file(&mut self, path: &Path) -> std::sync::Arc<cache::VerdictCache> {
+        let c = std::sync::Arc::new(cache::VerdictCache::open(path, &self.fingerprint));
+        self.cache = Some(c.clone());
+        c
+    }
+
+    /// Utilise un cache déjà ouvert (ignoré s'il a été fait avec d'autres règles).
+    pub fn set_cache(&mut self, c: Option<std::sync::Arc<cache::VerdictCache>>) {
+        self.cache = c.filter(|c| c.fingerprint() == self.fingerprint);
+    }
+
+    pub fn cache(&self) -> Option<&cache::VerdictCache> {
+        self.cache.as_deref()
+    }
+
+    /// Enregistre le cache des verdicts (s'il y en a un).
+    pub fn save_cache(&self) {
+        if let Some(c) = &self.cache {
+            let _ = c.save();
+        }
     }
 
     /// Change la taille maximale des fichiers analysés.
@@ -259,17 +319,41 @@ impl Engine {
                 reason: format!("trop gros ({} octets)", meta.len()),
             };
         }
+        // Identité relevée AVANT la lecture : si le fichier change pendant
+        // qu'on le lit, l'entrée enregistrée ne correspondra plus.
+        let ident = self.cache.as_ref().and_then(|_| cache::identity(path));
+        if let (Some(c), Some(id)) = (&self.cache, &ident) {
+            if let Some(h) = c.lookup(path, id) {
+                return ScanEvent::Scanned(FileReport {
+                    path: path.into(),
+                    size: id.size,
+                    sha256: hex::encode(h),
+                    detections: vec![],
+                    cached: true,
+                });
+            }
+        }
         let data = match fs::read(path) {
             Ok(d) => d,
             Err(e) => return ScanEvent::Error { path: path.into(), error: e.to_string() },
         };
         match self.scan_bytes(&data) {
-            Ok(detections) => ScanEvent::Scanned(FileReport {
-                path: path.into(),
-                size: data.len() as u64,
-                sha256: sha256_hex(&data),
-                detections,
-            }),
+            Ok(detections) => {
+                let digest: [u8; 32] = Sha256::digest(&data).into();
+                if let Some(c) = &self.cache {
+                    match ident {
+                        Some(id) if detections.is_empty() && id.size == data.len() as u64 => c.insert_clean(path, id, digest),
+                        _ => c.forget(path),
+                    }
+                }
+                ScanEvent::Scanned(FileReport {
+                    path: path.into(),
+                    size: data.len() as u64,
+                    sha256: hex::encode(digest),
+                    detections,
+                    cached: false,
+                })
+            }
             Err(e) => ScanEvent::Error { path: path.into(), error: e.to_string() },
         }
     }
@@ -462,6 +546,50 @@ mod tests {
             }
         });
         assert!(n < 300);
+    }
+
+    #[test]
+    fn verdict_cache_skips_unchanged_clean_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("cache").join("verdicts.cache");
+        let files = dir.path().join("f");
+        fs::create_dir_all(&files).unwrap();
+        for i in 0..50 {
+            fs::write(files.join(format!("{i}.txt")), format!("sain {i}")).unwrap();
+        }
+        let bad = files.join("eicar.com");
+        fs::write(&bad, eicar()).unwrap();
+        let run = |engine: &Engine| {
+            let (mut cached, mut threats) = (0, 0);
+            engine.scan_targets(std::slice::from_ref(&files), &[], 2, &AtomicBool::new(false), |ev| {
+                if let ScanEvent::Scanned(r) = ev {
+                    cached += r.cached as usize;
+                    threats += r.is_infected() as usize;
+                }
+            });
+            (cached, threats)
+        };
+        let mut e = Engine::new().unwrap();
+        e.use_cache_file(&store);
+        assert_eq!(run(&e), (0, 1));
+        e.save_cache();
+        // Nouvelle session : les 50 fichiers sains sont sautés, EICAR est relu.
+        let mut e2 = Engine::new().unwrap();
+        let c = e2.use_cache_file(&store);
+        assert_eq!(run(&e2), (50, 1));
+        assert_eq!(c.hits(), 50);
+        // Un fichier sain remplacé par EICAR (même chemin) est relu et détecté.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(files.join("3.txt"), eicar()).unwrap();
+        assert_eq!(run(&e2), (49, 2));
+        // Règles personnelles en plus : autre empreinte, cache ignoré.
+        let extra = dir.path().join("regles");
+        fs::create_dir_all(&extra).unwrap();
+        fs::write(extra.join("p.yar"), "rule P { strings: $a = \"sain 7\" condition: $a }").unwrap();
+        let mut e3 = Engine::with_extra_rules(Some(&extra)).unwrap();
+        assert_ne!(e3.fingerprint(), e2.fingerprint());
+        e3.use_cache_file(&store);
+        assert_eq!(run(&e3), (0, 3));
     }
 
     #[test]

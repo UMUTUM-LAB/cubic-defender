@@ -31,6 +31,9 @@ pub struct Config {
     pub canaries: bool,
     /// Arrêter automatiquement un processus qui se comporte comme un rançongiciel.
     pub kill_ransomware: bool,
+    /// Cache des verdicts : les fichiers sains inchangés ne sont pas relus
+    /// pendant les analyses planifiées (jamais pour le temps réel).
+    pub verdict_cache: bool,
     /// Analyse planifiée.
     pub schedule: Schedule,
     /// Analyser automatiquement les clés USB et disques branchés.
@@ -145,6 +148,7 @@ impl Default for Config {
             behavior: true,
             canaries: true,
             kill_ransomware: true,
+            verdict_cache: true,
             schedule: Schedule::default(),
             usb_autoscan: true,
             privacy: Default::default(),

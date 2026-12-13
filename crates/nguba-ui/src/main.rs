@@ -77,6 +77,8 @@ struct ScanSummary {
     seconds: f64,
     cancelled: bool,
     threats: Vec<Threat>,
+    /// Fichiers sains inchangés depuis leur dernière analyse (non relus).
+    cached: u64,
 }
 
 fn quarantine_dir() -> PathBuf {
@@ -268,7 +270,7 @@ async fn scan(
         let vault = if quarantine { Quarantine::open(quarantine_dir()).ok() } else { None };
         let start = Instant::now();
         let mut last_emit = Instant::now() - Duration::from_secs(1);
-        let mut sum = ScanSummary { scanned: 0, skipped: 0, errors: 0, seconds: 0.0, cancelled: false, threats: vec![] };
+        let mut sum = ScanSummary { scanned: 0, skipped: 0, errors: 0, seconds: 0.0, cancelled: false, threats: vec![], cached: 0 };
         let roots: Vec<PathBuf> = targets.iter().map(PathBuf::from).filter(|p| p.exists()).collect();
         let excluded = vec![data_dir()];
         {
@@ -280,6 +282,7 @@ async fn scan(
                 let current = match ev {
                     ScanEvent::Scanned(r) => {
                         sum.scanned += 1;
+                        sum.cached += r.cached as u64;
                         let current = r.path.display().to_string();
                         if r.is_infected() {
                             let (qid, err) = match &vault {
@@ -1100,7 +1103,12 @@ async fn net_audit(limit: usize) -> Result<Vec<AuditEntry>, String> {
 
 fn load_engine() -> Result<Engine, nguba_engine::EngineError> {
     lower_thread_priority();
-    Engine::load_cached(&data_dir(), &rules_cache()).or_else(|_| Engine::new())
+    let mut e = Engine::load_cached(&data_dir(), &rules_cache()).or_else(|_| Engine::new())?;
+    // Cache des verdicts du service, en lecture seule : les fichiers sains
+    // inchangés ne sont pas relus. Les verdicts de la session restent en mémoire.
+    let c = nguba_engine::cache::VerdictCache::open_read_only(&data_dir().join(nguba_engine::cache::FILE_NAME), e.fingerprint());
+    e.set_cache(Some(Arc::new(c)));
+    Ok(e)
 }
 
 /// La compilation éventuelle des règles ne doit pas monopoliser le processeur.

@@ -157,6 +157,9 @@ pub fn scan(cfg: &Config, kind: &str, reason: &str, targets: &[PathBuf], threads
     match Engine::load(&data, cfg.extra_rules_dir.as_deref()) {
         Ok(mut engine) => {
             engine.set_max_file_size(cfg.max_file_size_mb.saturating_mul(1024 * 1024));
+            if cfg.verdict_cache {
+                engine.use_cache_file(&data.join(nguba_engine::cache::FILE_NAME));
+            }
             let vault = if cfg.auto_quarantine { Quarantine::open(data.join("Quarantine")).ok() } else { None };
             let excluded = vec![data.clone()];
             engine.scan_targets(targets, &excluded, threads, stop, |ev| match ev {
@@ -184,6 +187,7 @@ pub fn scan(cfg: &Config, kind: &str, reason: &str, targets: &[PathBuf], threads
                 ScanEvent::Skipped { .. } => {}
                 ScanEvent::Error { .. } => errors += 1,
             });
+            engine.save_cache();
         }
         Err(e) => {
             errors += 1;
