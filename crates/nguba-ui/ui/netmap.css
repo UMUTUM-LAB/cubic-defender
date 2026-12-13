@@ -1,0 +1,51 @@
+/* Carte du réseau : relations entre appareils et fiche au clic droit. */
+#topo { flex: none; height: clamp(420px, 52vw, 680px); max-height: none; }
+#topo text { font-size: 13px; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+#topo text.sub { font-size: 11px; }
+.topo-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.topo-bar select { padding: 4px 8px; border-radius: 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); }
+#topo .node.passive circle { stroke-dasharray: 3 3; fill: var(--panel); }
+#topo .rel { stroke-linecap: round; opacity: 0.85; }
+#topo .rel:hover { opacity: 1; }
+#topo .r-arp { stroke: var(--accent-2); fill: var(--accent-2); }
+#topo .r-flux { stroke: var(--ok); fill: var(--ok); }
+#topo .r-disc { stroke: var(--warn); fill: var(--warn); }
+#topo .r-dhcp { stroke: var(--accent); fill: var(--accent); }
+#topo .r-name { stroke: color-mix(in srgb, var(--bad) 60%, var(--accent-2)); fill: color-mix(in srgb, var(--bad) 60%, var(--accent-2)); }
+#topo .arrow { stroke: none; }
+#topo .node:focus-visible circle { stroke: var(--accent-2); stroke-width: 3; }
+
+#topo-legend { margin-top: 8px; }
+.nm-lg-items { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
+.nm-lg { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); }
+.nm-lg.none { color: var(--muted); }
+.nm-lg input { margin: 0; }
+.nm-lg i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; background: var(--line); }
+.nm-lg.r-arp i { background: var(--accent-2); }
+.nm-lg.r-flux i { background: var(--ok); }
+.nm-lg.r-disc i { background: var(--warn); }
+.nm-lg.r-dhcp i { background: var(--accent); }
+.nm-lg.r-name i { background: color-mix(in srgb, var(--bad) 60%, var(--accent-2)); }
+.nm-lg.base { cursor: default; color: var(--muted); }
+.nm-lg.base i { background: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px); }
+.nm-lg b { color: var(--muted); font-weight: 600; }
+
+.ctx-card {
+  position: fixed; z-index: 1000; width: min(460px, calc(100vw - 16px)); max-height: min(80vh, 640px);
+  display: flex; flex-direction: column; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+.ctx-card[hidden] { display: none; }
+.cc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 12px 14px 8px; border-bottom: 1px solid var(--line); }
+.cc-head strong { display: block; font-size: 15px; }
+.cc-head .mono { display: block; margin-top: 2px; }
+.cc-body { overflow: auto; padding: 6px 14px; }
+.cc-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.cc-table th { text-align: left; vertical-align: top; color: var(--muted); font-weight: 500; padding: 5px 10px 5px 0; white-space: nowrap; width: 1%; }
+.cc-table td { padding: 5px 0; word-break: break-word; }
+.cc-table tr + tr th, .cc-table tr + tr td { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.cc-actions { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+/* La carte prend toute la largeur : les relations ont besoin de place. */
+.net-grid { grid-template-columns: minmax(0, 1fr) !important; }
+.net-grid > .card:first-child { height: auto; overflow: visible; }
+.net-grid > .card:last-child { height: auto; max-height: 520px; }

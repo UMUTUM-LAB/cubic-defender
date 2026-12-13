@@ -97,6 +97,11 @@ pub fn capture(opts: &CaptureOptions, cancel: &AtomicBool, progress: impl Fn(u64
             return Err(e);
         }
     }
+    // Requêtes ARP (diffusées) : elles révèlent quels appareils se parlent
+    // entre eux (carte des relations). Sans effet si pktmon refuse le filtre.
+    if opts.filters.len() < MAX_FILTERS && pktmon(&["filter", "add", "NgubaArp", "-d", "ARP"]).is_err() {
+        let _ = pktmon(&["filter", "add", "NgubaArp", "-d", "2054"]);
+    }
     let size = opts.max_mb.clamp(8, 4096).to_string();
     let etl_s = etl.to_string_lossy().to_string();
     if let Err(e) = pktmon(&["start", "--capture", "--comp", "nics", "--pkt-size", "0", "--file-name", &etl_s, "--file-size", &size]) {

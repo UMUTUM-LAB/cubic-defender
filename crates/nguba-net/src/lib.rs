@@ -20,6 +20,7 @@ pub mod live;
 pub mod osguess;
 pub mod packets;
 pub mod portscan;
+pub mod relations;
 pub mod report;
 pub mod scope;
 pub mod services;

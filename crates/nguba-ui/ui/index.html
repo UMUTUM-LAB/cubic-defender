@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="intel.css">
   <link rel="stylesheet" href="bases.css">
+  <link rel="stylesheet" href="netmap.css">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -326,8 +327,15 @@
         <div class="net-grid">
           <div class="card">
             <h2>Carte du réseau</h2>
+            <div class="topo-bar">
+              <button class="btn small" id="btn-relations" title="Écoute passive des messages diffusés sur le réseau (ARP, mDNS, SSDP, DHCP, NetBIOS) pour voir quels appareils se parlent entre eux">Observer les relations</button>
+              <select id="rel-seconds" aria-label="Durée de l'écoute"><option value="30">30 s</option><option value="60" selected>1 min</option><option value="180">3 min</option><option value="600">10 min</option></select>
+              <span class="muted small-text">Clic droit sur un appareil : fiche complète</span>
+            </div>
+            <p class="msg" id="rel-msg" hidden></p>
             <svg id="topo" viewBox="0 0 640 400" role="img" aria-label="Carte du réseau"></svg>
             <p class="muted small-text" id="topo-empty">Lancez une découverte pour dessiner la carte.</p>
+            <div id="topo-legend"></div>
           </div>
           <div class="card">
             <h2>Appareils <span class="muted small-text" id="hosts-count"></span></h2>
@@ -1170,5 +1178,6 @@
   <script src="app.js"></script>
   <script src="intel.js"></script>
   <script src="bases.js"></script>
+  <script src="netmap.js"></script>
 </body>
 </html>

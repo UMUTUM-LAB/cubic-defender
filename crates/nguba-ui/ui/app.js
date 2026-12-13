@@ -861,6 +861,7 @@ async function portScan(target) {
       target, ports, udp: $("#net-udp").checked ? "top" : "", versions: $("#net-versions").checked,
       checks: $("#net-checks").checked, profile: custom ? null : netProfile,
     }, 0);
+    if (window.netmapPorts) window.netmapPorts(r);
     renderPorts(r, target);
   } catch (e) {
     showMsg($("#net-msg"), errText(e), true);
@@ -1562,6 +1563,7 @@ function countList(items, empty) {
 
 function renderCapture(r) {
   const a = r.analysis;
+  if (window.netmapSetRelations) window.netmapSetRelations(a.relations);
   const high = a.alerts.filter((x) => x.severity === "élevée").length;
   const banner = `<div class="result-banner ${high ? "bad" : "ok"}"><strong>${a.alerts.length ? a.alerts.length + " alerte(s)" : "Aucune alerte"} · ${a.packets.toLocaleString("fr-FR")} paquets, ${fmtBytes(a.bytes)}</strong>` +
     `<span>Capture de ${r.capture_seconds.toFixed(0)} s${r.stopped_early ? " (arrêtée)" : ""} · fichier ${esc(r.file)} (ouvrable avec Wireshark)</span></div>`;

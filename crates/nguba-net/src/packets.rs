@@ -379,6 +379,8 @@ pub struct Analysis {
     pub tls_sites: Vec<Count>,
     pub http_sites: Vec<Count>,
     pub alerts: Vec<Alert>,
+    /// Relations entre appareils du réseau local (ARP, découverte de services, DHCP...).
+    pub relations: crate::relations::Relations,
 }
 
 #[derive(Default, Clone)]
@@ -399,6 +401,7 @@ pub struct Analyzer {
     syn_hosts: HashMap<IpAddr, HashSet<IpAddr>>,
     arp: HashMap<Ipv4Addr, HashSet<[u8; 6]>>,
     cleartext: BTreeMap<(String, IpAddr, IpAddr), u64>,
+    relations: crate::relations::RelationMap,
 }
 
 fn app_name(proto: &str, port: u16) -> &'static str {
@@ -454,6 +457,7 @@ impl Analyzer {
             self.first_ts.get_or_insert(fr.ts_us);
             self.last_ts = self.last_ts.max(fr.ts_us);
         }
+        self.relations.feed(fr.linktype, fr.data, fr.ts_us);
         match decode(fr.linktype, fr.data) {
             Packet::Arp { op, sender_mac, sender_ip, .. } => {
                 *self.protocols.entry("ARP").or_default() += 1;
@@ -605,6 +609,7 @@ impl Analyzer {
             tls_sites: top(self.sni, 60),
             http_sites: top(self.http, 40),
             alerts,
+            relations: self.relations.snapshot(),
         }
     }
 }
