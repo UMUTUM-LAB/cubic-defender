@@ -93,6 +93,26 @@ pub fn explain(kind: &Kind, c: &Ctx) -> (String, Explanation, Option<Attack>) {
             },
             attack("T1071", "Protocole de la couche application (balise vers un centre de commande)"),
         ),
+        Kind::LateralMovement { hosts, ports } => (
+            format!("{p} prend la main sur d'autres ordinateurs du réseau"),
+            Explanation {
+                what: format!(
+                    "En moins de 10 minutes, {p} a ouvert des connexions d'administration à distance vers {hosts} machines de votre réseau local (ports {}).",
+                    ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ")
+                ),
+                why: format!(
+                    "Ces ports servent à copier des fichiers et lancer des programmes sur une autre machine (partage Windows, RPC, WinRM, bureau à distance, SSH). Un attaquant ou un rançongiciel les utilise pour se propager d'un ordinateur à l'autre.{}",
+                    sig_note(c.signed)
+                ),
+                benign: "Un administrateur qui gère plusieurs postes, une sauvegarde vers plusieurs NAS, ou un outil d'inventaire que vous utilisez.".into(),
+                todo: vec![
+                    format!("Si personne n'administre ces machines en ce moment, bloquez {p} (simulation d'abord)."),
+                    "Si le doute persiste : isolez l'ordinateur du réseau local puis faites une analyse complète.".into(),
+                    "Vérifiez aussi les autres ordinateurs contactés.".into(),
+                ],
+            },
+            attack("T1021", "Services à distance (déplacement latéral)"),
+        ),
         Kind::FanOut { hosts, lan } => (
             if *lan { format!("{p} sonde votre réseau local") } else { format!("{p} contacte un très grand nombre d'adresses") },
             Explanation {
@@ -215,6 +235,7 @@ mod tests {
             Kind::SuspiciousPort { reason: "r".into() },
             Kind::Beaconing { interval: 60, count: 8, jitter_pct: 3 },
             Kind::FanOut { hosts: 30, lan: true },
+            Kind::LateralMovement { hosts: 3, ports: vec![445, 5985] },
             Kind::NewCountry { country: "NL".into() },
             Kind::NewPort,
             Kind::NewListener,

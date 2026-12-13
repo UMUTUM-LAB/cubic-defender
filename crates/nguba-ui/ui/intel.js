@@ -15,7 +15,7 @@
     critique: "Un programme communique avec un serveur malveillant connu. Agissez maintenant.",
   };
   const KIND_ICON = {
-    blocklisted: "☠", suspicious_port: "⚠", beaconing: "📡", fan_out: "🕸", new_country: "🌍", new_port: "🔌",
+    blocklisted: "☠", suspicious_port: "⚠", beaconing: "📡", fan_out: "🕸", lateral_movement: "🖧", new_country: "🌍", new_port: "🔌",
     new_listener: "🚪", untrusted_location: "📂", dga_domain: "🎲", dns_tunnel: "🕳", dyn_dns: "🔁",
   };
   let ov = null, active = null, filter = "open", busy = false, pane = "ialerts";

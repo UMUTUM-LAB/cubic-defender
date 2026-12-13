@@ -152,6 +152,8 @@ pub enum Kind {
     SuspiciousPort { reason: String },
     Beaconing { interval: u64, count: usize, jitter_pct: u32 },
     FanOut { hosts: usize, lan: bool },
+    /// Connexions d'administration à distance vers plusieurs machines du réseau local.
+    LateralMovement { hosts: usize, ports: Vec<u16> },
     NewCountry { country: String },
     NewPort,
     NewListener,
@@ -168,6 +170,7 @@ impl Kind {
             Kind::SuspiciousPort { .. } => "suspicious_port",
             Kind::Beaconing { .. } => "beaconing",
             Kind::FanOut { .. } => "fan_out",
+            Kind::LateralMovement { .. } => "lateral_movement",
             Kind::NewCountry { .. } => "new_country",
             Kind::NewPort => "new_port",
             Kind::NewListener => "new_listener",
@@ -292,11 +295,18 @@ pub struct Engine {
     tracks: HashMap<(String, IpAddr, u16), Track>,
     /// Par programme : (date, adresse, port, réseau local) des nouvelles connexions sur 60 s.
     fan: HashMap<String, VecDeque<(u64, IpAddr, u16, bool)>>,
+    /// Par programme : connexions d'administration vers le réseau local sur 10 min.
+    lateral: HashMap<String, VecDeque<(u64, IpAddr, u16)>>,
     tunnels: domains::TunnelWatch,
     signed_cache: HashMap<String, Option<bool>>,
 }
 
 const BROWSERS: &[&str] = &["chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "iexplore.exe", "msedgewebview2.exe", "arc.exe"];
+/// Ports d'administration à distance : partage de fichiers et exécution à
+/// distance (SMB, RPC), WinRM, bureau à distance, SSH, Telnet, VNC.
+const ADMIN_PORTS: &[u16] = &[445, 139, 135, 5985, 5986, 3389, 22, 23, 5900];
+/// Fenêtre d'observation des déplacements latéraux.
+const LATERAL_WINDOW: u64 = 600;
 const WEB_PORTS: &[u16] = &[80, 443, 53, 853, 123, 8080, 8443, 5228, 5223, 3478, 19302];
 const MAIL_APPS: &[&str] = &["outlook.exe", "thunderbird.exe", "hxoutlook.exe", "olk.exe", "mailbird.exe", "em client.exe", "mailclient.exe"];
 
@@ -407,7 +417,7 @@ impl Engine {
     }
 
     fn from_state(state: State) -> Self {
-        Self { state, tracks: HashMap::new(), fan: HashMap::new(), tunnels: Default::default(), signed_cache: HashMap::new() }
+        Self { state, tracks: HashMap::new(), fan: HashMap::new(), lateral: HashMap::new(), tunnels: Default::default(), signed_cache: HashMap::new() }
     }
 
     pub fn load(dir: &Path, now: u64) -> Self {
@@ -713,7 +723,7 @@ impl Engine {
             let t = self.tracks.entry(k.clone()).or_default();
             if locals.iter().any(|l| !t.prev_local.contains(l)) {
                 t.starts.push_back(now);
-                if t.starts.len() > 16 {
+                if t.starts.len() > 24 {
                     t.starts.pop_front();
                 }
                 starts.push(k.clone());
@@ -745,6 +755,29 @@ impl Engine {
                 out.extend(self.raise(now, Kind::FanOut { hosts: lan_hosts.len(), lan: true }, Severity::High, 75, Some(&exe), None, None, None, None));
             } else if same_port.len() >= 15 {
                 out.extend(self.raise(now, Kind::FanOut { hosts: same_port.len(), lan: false }, Severity::High, 70, Some(&exe), None, Some(port), None, None));
+            }
+
+            // Déplacement latéral : administration à distance de plusieurs machines du réseau.
+            if is_lan(ip) && ADMIN_PORTS.contains(&port) && !is_own(&lower_name(&exe)) {
+                let lat = self.lateral.entry(exe_key.clone()).or_default();
+                lat.push_back((now, ip, port));
+                while lat.front().is_some_and(|(t, ..)| now.saturating_sub(*t) > LATERAL_WINDOW) {
+                    lat.pop_front();
+                }
+                if lat.len() > 500 {
+                    lat.pop_front();
+                }
+                let hosts: BTreeSet<IpAddr> = lat.iter().map(|x| x.1).collect();
+                if hosts.len() >= 3 && lan_hosts.len() < 20 {
+                    let ports: Vec<u16> = lat.iter().map(|x| x.2).collect::<BTreeSet<_>>().into_iter().collect();
+                    let signed = self.signed(ctx, &exe);
+                    let system = lower_name(&exe) == "system";
+                    let sev = match signed {
+                        Some(false) if !system => Severity::High,
+                        _ => Severity::Medium,
+                    };
+                    out.extend(self.raise(now, Kind::LateralMovement { hosts: hosts.len(), ports }, sev, 70, Some(&exe), None, None, None, signed));
+                }
             }
 
             // Balise : intervalles réguliers vers un serveur Internet.
@@ -898,21 +931,46 @@ impl Engine {
     }
 }
 
-/// Rythme régulier ? Renvoie (intervalle moyen en s, nombre, écart en %).
+/// Rythme régulier ? Renvoie (intervalle typique en s, nombre, écart en %).
+///
+/// Deux cas :
+/// - **régulier** (6 connexions ou plus) : écart-type ≤ 12 % de la moyenne
+///   (ou ≤ 3,5 s, le bruit de l'observation toutes les 5 s) ;
+/// - **régulier avec gigue** (10 connexions ou plus) : les outils de commande
+///   à distance ajoutent volontairement un hasard (« jitter », souvent 10 à
+///   50 %) pour échapper au critère précédent. On regarde alors la médiane :
+///   au moins 80 % des intervalles à ±50 % de la médiane, aucun plus de 3 fois
+///   la médiane (sauf un : une mise en veille), et une dispersion (écart
+///   absolu médian) ≤ 30 %. L'écart renvoyé est alors cet écart absolu médian.
 pub fn beacon(starts: &VecDeque<u64>) -> Option<(u64, usize, u32)> {
     if starts.len() < 6 {
         return None;
     }
-    let v: Vec<f64> = starts.iter().copied().collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let v: Vec<f64> = starts.iter().copied().collect::<Vec<_>>().windows(2).map(|w| w[1].saturating_sub(w[0]) as f64).collect();
     let mean = v.iter().sum::<f64>() / v.len() as f64;
-    if !(20.0..=3600.0).contains(&mean) {
-        return None;
-    }
     let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64;
     let sd = var.sqrt();
     // L'observation toutes les 5 s ajoute jusqu'à ±5 s de bruit.
-    let regular = sd <= 0.12 * mean || sd <= 3.5;
-    regular.then(|| (mean.round() as u64, starts.len(), ((sd / mean) * 100.0).round() as u32))
+    if (20.0..=3600.0).contains(&mean) && (sd <= 0.12 * mean || sd <= 3.5) {
+        return Some((mean.round() as u64, starts.len(), ((sd / mean) * 100.0).round() as u32));
+    }
+    if starts.len() < 10 {
+        return None;
+    }
+    let median = |xs: &mut Vec<f64>| {
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let n = xs.len();
+        if n % 2 == 1 { xs[n / 2] } else { (xs[n / 2 - 1] + xs[n / 2]) / 2.0 }
+    };
+    let med = median(&mut v.clone());
+    if !(20.0..=3600.0).contains(&med) {
+        return None;
+    }
+    let near = v.iter().filter(|x| (**x - med).abs() <= 0.5 * med).count();
+    let far = v.iter().filter(|x| **x > 3.0 * med).count();
+    let mad = median(&mut v.iter().map(|x| (x - med).abs()).collect());
+    let ok = near * 5 >= v.len() * 4 && far <= 1 && mad <= 0.3 * med;
+    ok.then(|| (med.round() as u64, starts.len(), ((mad / med) * 100.0).round() as u32))
 }
 
 #[cfg(test)]
@@ -1004,6 +1062,53 @@ mod tests {
             e.observe(&Observation { time: 10_000 + t + 5, conns: vec![], dns: vec![] }, &Fake);
         }
         assert!(beacon(&[0u64, 60, 121, 180, 240, 302].into_iter().collect()).is_some());
+    }
+
+    #[test]
+    fn jittered_beacon_detected() {
+        // Balise de 120 s avec 40 % de gigue (intervalle tiré entre 72 et 120 s).
+        let mut x: u32 = 7;
+        let mut t = 0u64;
+        let mut starts = VecDeque::new();
+        for _ in 0..16 {
+            starts.push_back(t);
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            t += 72 + (x % 49) as u64;
+        }
+        let (interval, n, jitter) = beacon(&starts).expect("balise avec gigue");
+        assert!((80..=115).contains(&interval), "{interval}");
+        assert_eq!(n, 16);
+        assert!(jitter > 3, "{jitter}");
+        // Activité humaine (rafales puis longues pauses) : rien.
+        let human: VecDeque<u64> = [0u64, 30, 45, 400, 410, 1500, 1520, 1600, 3000, 3005, 3100, 5000].into_iter().collect();
+        assert!(beacon(&human).is_none());
+        // Moins de 10 connexions avec gigue : pas assez de preuves.
+        let few: VecDeque<u64> = starts.iter().take(8).copied().collect();
+        assert!(beacon(&few).is_none() || beacon(&few).unwrap().2 <= 12);
+    }
+
+    #[test]
+    fn lateral_movement_to_admin_ports() {
+        let mut e = Engine::new(0);
+        let exe = r"C:\Users\bob\AppData\Local\Temp\tool.exe";
+        let mut kinds = Vec::new();
+        for (i, host) in [20u8, 21, 22, 23].iter().enumerate() {
+            let t = 10_000 + i as u64 * 30;
+            let c = conn(exe, [192, 168, 1, *host], 445, 51000 + i as u16);
+            kinds.extend(e.observe(&Observation { time: t, conns: vec![c], dns: vec![] }, &Fake).into_iter().map(|f| (f.kind.tag(), f.severity)));
+            e.observe(&Observation { time: t + 5, conns: vec![], dns: vec![] }, &Fake);
+        }
+        assert!(kinds.iter().any(|(k, s)| *k == "lateral_movement" && *s >= Severity::Medium), "{kinds:?}");
+        // Un seul NAS consulté souvent : rien.
+        let mut e = Engine::new(0);
+        for i in 0..10u64 {
+            let c = conn(exe, [192, 168, 1, 10], 445, 52000 + i as u16);
+            let f = e.observe(&Observation { time: 10_000 + i * 20, conns: vec![c], dns: vec![] }, &Fake);
+            assert!(f.iter().all(|f| f.kind.tag() != "lateral_movement"));
+            e.observe(&Observation { time: 10_000 + i * 20 + 5, conns: vec![], dns: vec![] }, &Fake);
+        }
     }
 
     #[test]
