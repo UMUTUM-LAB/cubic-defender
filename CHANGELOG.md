@@ -3,6 +3,16 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.20.0 — 13/12/2026 — Détection et performance
+
+- **Cache des verdicts** : un fichier sain déjà analysé avec les mêmes règles et inchangé depuis (taille, dates de modification et de changement, numéro de fichier) n'est plus relu. Seconde analyse d'un même dossier environ 150 fois plus rapide. Jamais utilisé par la protection en temps réel ; vidé à chaque changement de règles ; chaque verdict expire après 30 jours. Option `nguba scan --sans-cache`, réglage `verdict_cache`.
+- **Banc d'évaluation** `nguba evaluer` : contrôles intégrés (EICAR et variantes, programmes construits pour imiter un logiciel malveillant), faux positifs sur des fichiers sains, taux de détection sur un corpus malveillant fourni à part, débit avec et sans cache, rapport Markdown.
+- **Score de risque** : les indices dus à la compression d'un programme (section modifiable et exécutable, point d'entrée en fin de fichier, très peu d'imports) ne sont plus comptés trois fois. Programmes sains compressés par UPX au score élevé : 31 sur 32 avant, 0 après.
+- **Carte du réseau** : relations entre les appareils eux-mêmes, déduites d'une écoute passive (requêtes ARP, découverte de services mDNS et SSDP, DHCP, noms NetBIOS et LLMNR, échanges visibles) ; disposition automatique, légende filtrable, fiche complète de chaque appareil au clic droit (noms, adresse MAC, système, services proposés et recherchés, ports ouverts, relations, première et dernière apparition).
+- **Intelligence réseau** : balises à rythme irrégulier volontaire (« jitter » jusqu'à 50 %) ; nouvelle détection des déplacements latéraux (administration à distance de 3 machines du réseau ou plus en 10 minutes : partage Windows, RPC, WinRM, bureau à distance, SSH) ; noms de domaine attribués au programme qui les a demandés (suivi DNS du service), gravité ajustée selon la signature du programme.
+- **Analyse des scripts exécutés** (AMSI) : PowerShell, VBScript, JScript, macros Office et .NET, analysés après désobfuscation par Windows (contournement de l'AMSI, téléchargement puis exécution en mémoire, injection, vol de mots de passe, suppression des sauvegardes...) et par les règles YARA ; arrêt du processus si le script est très dangereux.
+- Non testé sur un vrai Windows : identité des fichiers du cache, suivi DNS par programme, analyse des scripts AMSI, filtre ARP de la capture.
+
 ## 0.19.0 — 11/12/2026 — Corrections de sécurité (tests d'intrusion)
 
 - Mise à jour de l'application : chaque programme est lu une seule fois, vérifié puis installé à partir des mêmes octets (plus de substitution possible entre la vérification et l'installation) ; une version plus ancienne ou identique est refusée (pas de retour arrière) ; le nouveau service est lancé depuis `C:\Program Files\NGUBA`, jamais depuis le dossier de l'application.
