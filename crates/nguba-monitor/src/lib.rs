@@ -767,8 +767,17 @@ mod tests {
         // Tous les fichiers touchés avant le blocage sont revenus ; les copies chiffrées sont mises de côté.
         let back = (0..30).filter(|i| fs::read_to_string(watched.join(format!("doc{i}.txt"))).ok().as_deref() == Some(originals[*i].as_str())).count();
         assert_eq!(back, restored, "fichiers restaurés = fichiers revenus intacts");
-        let left = (0..30).filter(|i| watched.join(format!("doc{i}.txt.locked")).exists()).count();
-        assert_eq!(left + back, 30);
+        // Aucun fichier perdu : chacun est soit revenu intact, soit encore sous sa forme
+        // chiffrée. Les deux peuvent coexister ici : l'« attaque » est jouée par le test
+        // lui-même, qui ne peut pas être arrêté et peut renommer un fichier pendant sa
+        // restauration (un vrai rançongiciel est tué avant).
+        let lost: Vec<usize> = (0..30)
+            .filter(|i| {
+                let ok = fs::read_to_string(watched.join(format!("doc{i}.txt"))).ok().as_deref() == Some(originals[*i].as_str());
+                !ok && !watched.join(format!("doc{i}.txt.locked")).exists()
+            })
+            .collect();
+        assert!(lost.is_empty(), "fichiers perdus : {lost:?}");
     }
 
     #[test]
