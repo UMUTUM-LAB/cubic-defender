@@ -13,6 +13,7 @@
 
 pub mod autoruns;
 pub mod capability;
+pub mod dnsmap;
 pub mod firewall;
 pub mod lnk;
 #[cfg(windows)]

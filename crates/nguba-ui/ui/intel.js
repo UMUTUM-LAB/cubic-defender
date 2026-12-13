@@ -184,7 +184,7 @@
       if (d.dga >= 65) tags.push(`<span class="tag">nom aléatoire ${d.dga} %</span>`);
       if (d.dyndns) tags.push('<span class="tag warn">DNS dynamique</span>');
       if (d.long_label) tags.push('<span class="tag">libellé très long</span>');
-      return `<tr><td class="mono">${esc(d.name)}</td><td>${tags.join(" ") || '<span class="tag ok">normal</span>'}</td><td class="mono small-text">${esc((d.ips || []).slice(0, 3).join(", "))}</td><td class="date">${since(d.last_seen)}</td></tr>`;
+      return `<tr><td class="mono">${esc(d.name)}</td><td>${tags.join(" ") || '<span class="tag ok">normal</span>'}</td><td class="small-text" title="${esc((d.programs || []).join("\n"))}">${esc((d.programs || []).map((p) => p.split(/[\\/]/).pop()).join(", ") || "–")}</td><td class="mono small-text">${esc((d.ips || []).slice(0, 3).join(", "))}</td><td class="date">${since(d.last_seen)}</td></tr>`;
     }).join("");
   }
 

@@ -314,6 +314,8 @@ mod etw {
     /// Microsoft-Windows-Kernel-Process : démarrages de processus (nom de
     /// l'exécutable connu même si le programme se termine aussitôt).
     const KERNEL_PROCESS: &str = "22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716";
+    /// Microsoft-Windows-DNS-Client : requêtes DNS avec le processus demandeur.
+    const DNS_CLIENT: &str = "1C95126E-7EEA-49A9-A3FE-A378B03DDB4D";
     const SESSION: &str = "Nguba-KernelNetwork";
     /// Mots-clés IPv4 (0x10) et IPv6 (0x20).
     const KEYWORDS: u64 = 0x30;
@@ -324,9 +326,23 @@ mod etw {
         _trace: UserTrace,
         raw: Arc<Mutex<Raw>>,
         names: Arc<Mutex<Names>>,
+        dns: Arc<Mutex<Vec<(u32, String, String)>>>,
     }
 
     impl UsageTrace {
+        /// Requêtes DNS terminées depuis le dernier appel, avec l'exécutable demandeur.
+        pub fn drain_dns(&self) -> Vec<crate::dnsmap::Query> {
+            let raw = std::mem::take(&mut *self.dns.lock().unwrap());
+            let mut n = self.names.lock().unwrap();
+            let now = Instant::now();
+            raw.into_iter()
+                .map(|(pid, name, results)| {
+                    let e = n.map.entry(pid).or_insert_with(|| (image_opt(pid).unwrap_or_else(|| format!("Processus {pid}")), now));
+                    crate::dnsmap::Query { exe: e.0.clone(), name, ips: crate::dnsmap::parse_results(&results) }
+                })
+                .collect()
+        }
+
         /// Échanges depuis le dernier appel, regroupés par exécutable. Le nom
         /// est résolu ici : l'événement de démarrage du processus (même
         /// bref) est alors presque toujours arrivé.
@@ -498,6 +514,40 @@ mod etw {
                 e.1 += size;
             }
         };
+        let dns: Arc<Mutex<Vec<(u32, String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let cdns = dns.clone();
+        let dnames = names.clone();
+        let dns_cb = move |record: &EventRecord, locator: &SchemaLocator| {
+            if record.event_id() != 3008 {
+                return; // 3008 = requête terminée
+            }
+            let Ok(schema) = locator.event_schema(record) else { return };
+            let p = Parser::create(record, &schema);
+            let Ok(name) = p.try_parse::<String>("QueryName") else { return };
+            if p.try_parse::<u32>("QueryStatus").unwrap_or(0) != 0 && p.try_parse::<u32>("QueryStatus").unwrap_or(0) != 9003 {
+                // Échecs autres que « nom inexistant » : ignorés (les noms inexistants
+                // en série sont justement un indice de nom généré par algorithme).
+                return;
+            }
+            let pid = record.process_id();
+            if pid == own || pid == 0 {
+                return;
+            }
+            let results = p.try_parse::<String>("QueryResults").unwrap_or_default();
+            {
+                let mut n = dnames.lock().unwrap();
+                if let std::collections::hash_map::Entry::Vacant(v) = n.map.entry(pid) {
+                    if let Some(img) = image_opt(pid) {
+                        v.insert((img, Instant::now()));
+                    }
+                }
+            }
+            let mut q = cdns.lock().unwrap();
+            if q.len() < 20_000 {
+                q.push((pid, name, results));
+            }
+        };
+        let dns_provider = Provider::by_guid(DNS_CLIENT).any(u64::MAX).level(4).add_callback(dns_cb).build();
         let provider = Provider::by_guid(KERNEL_NETWORK).any(KEYWORDS).level(0xff).add_callback(cb).build();
         // Mot-clé 0x10 : WINEVENT_KEYWORD_PROCESS.
         let procs = Provider::by_guid(KERNEL_PROCESS).any(0x10).level(0xff).add_callback(proc_cb).build();
@@ -505,9 +555,10 @@ mod etw {
             .named(String::from(SESSION))
             .enable(provider)
             .enable(procs)
+            .enable(dns_provider)
             .start_and_process()
             .map_err(|e| format!("suivi du trafic par programme indisponible : {e:?}"))?;
-        Ok(UsageTrace { _trace: trace, raw, names })
+        Ok(UsageTrace { _trace: trace, raw, names, dns })
     }
 }
 

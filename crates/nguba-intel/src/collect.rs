@@ -40,7 +40,22 @@ impl Collector {
 
     fn dns(&mut self, now: u64) -> Vec<DnsName> {
         self.dns_seen.retain(|_, t| now.saturating_sub(*t) < 3600);
+        // Suivi DNS par programme écrit par le service (s'il tourne).
+        let map = nguba_privacy::dnsmap::DnsMap::load(&nguba_privacy::dnsmap::default_path());
         let mut out = Vec::new();
+        // Noms vus par le service depuis 10 min, avec le programme demandeur
+        // (y compris les noms inexistants, absents du cache de Windows).
+        for (name, e) in map.names.iter().filter(|(_, e)| now.saturating_sub(e.last) < 600) {
+            if self.dns_seen.get(name).is_some_and(|t| now.saturating_sub(*t) < 600) {
+                continue;
+            }
+            self.dns_seen.insert(name.clone(), now);
+            let program = e.programs.iter().max_by_key(|(_, n)| **n).map(|(p, _)| p.clone());
+            out.push(DnsName { name: name.clone(), ips: e.ips.clone(), program });
+            if out.len() >= 400 {
+                return out;
+            }
+        }
         for name in dns_cache_names() {
             // Un nom déjà relu il y a moins de 10 min n'est pas relu.
             if self.dns_seen.get(&name).is_some_and(|t| now.saturating_sub(*t) < 600) {
@@ -48,7 +63,8 @@ impl Collector {
             }
             self.dns_seen.insert(name.clone(), now);
             let ips = dns_cached_ips(&name);
-            out.push(DnsName { name, ips });
+            let program = map.program_of(&name).map(str::to_string);
+            out.push(DnsName { name, ips, program });
             if out.len() >= 400 {
                 break;
             }

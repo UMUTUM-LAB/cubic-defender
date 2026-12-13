@@ -51,6 +51,8 @@ pub fn start(cfg: &Config, cfg_path: Option<PathBuf>, sink: Sink) -> Option<Traf
         .spawn(move || {
             let mut tracker = Tracker::load(&path, pcfg, now_secs());
             let _ = tracker.save(&path);
+            let dns_path = data_dir().join(nguba_privacy::dnsmap::FILE_NAME);
+            let mut dns_map = nguba_privacy::dnsmap::DnsMap::load(&dns_path);
             let mut ticks = 0u64;
             while !st.load(Ordering::Relaxed) {
                 std::thread::park_timeout(Duration::from_secs(usage::TICK_SECS));
@@ -75,6 +77,19 @@ pub fn start(cfg: &Config, cfg_path: Option<PathBuf>, sink: Sink) -> Option<Traf
                     });
                 }
                 let _ = tracker.save(&path);
+                #[cfg(windows)]
+                {
+                    let queries = trace.drain_dns();
+                    if !queries.is_empty() || ticks.is_multiple_of(30) {
+                        for q in &queries {
+                            dns_map.add(q, now);
+                        }
+                        dns_map.prune(now, false);
+                        let _ = dns_map.save(&dns_path);
+                    }
+                }
+                #[cfg(not(windows))]
+                let _ = &mut dns_map;
             }
             #[cfg(windows)]
             usage::stop_session();

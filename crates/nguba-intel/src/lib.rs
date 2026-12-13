@@ -66,6 +66,9 @@ pub struct ConnObs {
 pub struct DnsName {
     pub name: String,
     pub ips: Vec<IpAddr>,
+    /// Programme qui a demandé ce nom (suivi DNS du service), si connu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -260,6 +263,9 @@ pub struct DomainSeen {
     pub ips: Vec<String>,
     pub first_seen: u64,
     pub last_seen: u64,
+    /// Programmes qui ont demandé ce nom.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -590,20 +596,48 @@ impl Engine {
                     e.ips.push(s);
                 }
             }
-            if !fresh {
+            let new_program = d.program.as_ref().is_some_and(|p| !e.programs.iter().any(|x| x.eq_ignore_ascii_case(p)));
+            if let Some(p) = &d.program {
+                if new_program && e.programs.len() < 6 {
+                    e.programs.push(p.clone());
+                }
+            }
+            // Un nom déjà vu est réexaminé s'il est demandé par un nouveau programme.
+            if !fresh && !new_program {
                 continue;
             }
-            self.state.stats.dns_names += 1;
+            if fresh {
+                self.state.stats.dns_names += 1;
+            }
             let info = e.info.clone();
+            let exe = d.program.clone().filter(|p| !is_own(&lower_name(p)));
+            let signed = exe.as_deref().and_then(|p| self.signed(ctx, p));
+            // Programme connu : non signé = plus grave, signé = moins grave.
+            let adjust = |s: Severity| match signed {
+                Some(false) => match s {
+                    Severity::Low => Severity::Medium,
+                    Severity::Medium => Severity::High,
+                    x => x,
+                },
+                Some(true) => match s {
+                    Severity::High => Severity::Medium,
+                    Severity::Medium => Severity::Low,
+                    _ => Severity::Info,
+                },
+                None => s,
+            };
+            let exe = exe.as_deref();
             if info.dga >= 65 {
                 let sev = if info.dga >= 80 { Severity::Medium } else { Severity::Low };
-                out.extend(self.raise(now, Kind::DgaDomain { score: info.dga }, sev, info.dga, None, None, None, Some(&name), None));
+                out.extend(self.raise(now, Kind::DgaDomain { score: info.dga }, adjust(sev), info.dga, exe, None, None, Some(&name), signed));
             }
             if info.dyndns {
-                out.extend(self.raise(now, Kind::DynDns, Severity::Low, 60, None, None, None, Some(&name), None));
+                out.extend(self.raise(now, Kind::DynDns, adjust(Severity::Low), 60, exe, None, None, Some(&name), signed));
             }
-            if let Some((parent, n)) = self.tunnels.observe(&name, now) {
-                out.extend(self.raise(now, Kind::DnsTunnel { subdomains: n }, Severity::High, 70, None, None, None, Some(&parent), None));
+            if fresh {
+                if let Some((parent, n)) = self.tunnels.observe(&name, now) {
+                    out.extend(self.raise(now, Kind::DnsTunnel { subdomains: n }, adjust(Severity::High).max(Severity::Medium), 70, exe, None, None, Some(&parent), signed));
+                }
             }
         }
 
@@ -1145,13 +1179,16 @@ mod tests {
     fn dns_findings_and_names() {
         let mut e = Engine::new(0);
         let dns = vec![
-            DnsName { name: "xkqzjvbwptrq.com".into(), ips: vec!["203.0.113.5".parse().unwrap()] },
-            DnsName { name: "monpc.duckdns.org".into(), ips: vec![] },
-            DnsName { name: "www.wikipedia.org".into(), ips: vec!["198.51.100.20".parse().unwrap()] },
+            DnsName { name: "xkqzjvbwptrq.com".into(), ips: vec!["203.0.113.5".parse().unwrap()], program: None },
+            DnsName { name: "monpc.duckdns.org".into(), ips: vec![], program: Some(r"C:\Users\a\Downloads\rat.exe".into()) },
+            DnsName { name: "www.wikipedia.org".into(), ips: vec!["198.51.100.20".parse().unwrap()], program: None },
         ];
         let f = e.observe(&Observation { time: 1, conns: vec![], dns }, &Fake);
         assert!(f.iter().any(|f| f.kind.tag() == "dga_domain"));
-        assert!(f.iter().any(|f| f.kind.tag() == "dyndns"));
+        let dyn_f = f.iter().find(|f| f.kind.tag() == "dyndns").expect("dyndns");
+        // Attribué au programme qui a demandé le nom.
+        assert_eq!(dyn_f.program.as_deref(), Some("rat.exe"));
+        assert!(e.state.domains["monpc.duckdns.org"].programs.len() == 1);
         assert_eq!(e.name_of(&"198.51.100.20".parse().unwrap()), Some("www.wikipedia.org"));
     }
 
