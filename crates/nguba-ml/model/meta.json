@@ -1,0 +1,34 @@
+{
+ "layout_version": 1,
+ "threshold_high": 0.996414,
+ "threshold_medium": 0.967158,
+ "description": "LightGBM, 1000 arbres de 64 feuilles, entraîné le 13/12/2026 sur 1 226 909 fichiers PE d'EMBER2024 (Win32, Win64, .NET ; semaines de 24 sept. 2023 au 21 sept. 2024). Seuils : 0,01 % (élevé) et 0,1 % (moyen) de faux positifs sur les fichiers sains de test d'EMBER2024.",
+ "metrics": {
+  "test": "EMBER2024, 12 dernières semaines (22 sept. - 14 déc. 2024), 1 058 738 fichiers PE dont 529 499 malveillants, jamais vus à l'entraînement ; plus 4 868 malwares du « challenge set » (passés inaperçus de ~70 antivirus à leur sortie)",
+  "auc_validation": 0.998,
+  "seuil_moyen": {
+   "threshold": 0.9672,
+   "fpr_measured": 0.001,
+   "tpr_win32_test": 0.865,
+   "tpr_win64_test": 0.926,
+   "tpr_dotnet_test": 0.8901,
+   "tpr_challenge": 0.3696
+  },
+  "seuil_eleve": {
+   "threshold": 0.9964,
+   "fpr_measured": 0.0001,
+   "tpr_win32_test": 0.7412,
+   "tpr_win64_test": 0.8389,
+   "tpr_dotnet_test": 0.7139,
+   "tpr_challenge": 0.3085
+  },
+  "seuil_1pc": {
+   "threshold": 0.6249,
+   "fpr_measured": 0.01,
+   "tpr_win32_test": 0.9601,
+   "tpr_win64_test": 0.9791,
+   "tpr_dotnet_test": 0.9748,
+   "tpr_challenge": 0.6202
+  }
+ }
+}
