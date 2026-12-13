@@ -654,6 +654,7 @@ function renderResult(r, error) {
   }
   const n = r.threats.length;
   const detail = `${r.scanned.toLocaleString("fr-FR")} fichiers analysés en ${r.seconds.toFixed(1)} s` +
+    (r.cached ? ` · dont ${r.cached.toLocaleString("fr-FR")} inchangés depuis la dernière analyse (non relus)` : "") +
     (r.skipped ? ` · ${r.skipped} ignorés (trop gros)` : "") +
     (r.errors ? ` · ${r.errors} illisibles` : "") +
     (r.cancelled ? " · analyse arrêtée" : "");
