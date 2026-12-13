@@ -2711,6 +2711,15 @@ $("#btn-exp-test").addEventListener("click", async () => {
 /* Score de risque */
 const RISK_TEXT = { faible: "Risque faible", moyen: "Risque moyen", eleve: "Risque élevé" };
 const RISK_GRADE = { faible: "A", moyen: "C", eleve: "E" };
+// Avis du modèle d'apprentissage : jauge de probabilité avec les deux seuils calibrés.
+function mlGauge(ml) {
+  if (!ml) return "";
+  const pct = Math.min(99, Math.floor(ml.probability * 100));
+  const lvl = { eleve: ["bad", "Très semblable à des logiciels malveillants connus"], moyen: ["warn", "Semblable à des logiciels malveillants connus"] }[ml.level] || ["ok", "Ne ressemble pas aux logiciels malveillants connus"];
+  return `<div class="ml-gauge ${lvl[0]}"><div class="ml-gauge-top"><span>Modèle d'apprentissage</span><strong>${pct} %</strong></div>
+    <div class="ml-bar"><i style="width:${Math.max(2, ml.probability * 100).toFixed(1)}%"></i><em style="left:96.7%" title="seuil « suspect »"></em><em style="left:99.6%" title="seuil « très suspect »"></em></div>
+    <p class="small-text">${lvl[1]}. Entraîné sur plus d’un million de programmes (EMBER2024), il se trompe environ 1 fois sur 1 000 avec les programmes sains au seuil « suspect ».</p></div>`;
+}
 function renderRisk(path, r) {
   const out = $("#risk-out");
   if (!r) {
@@ -2722,6 +2731,7 @@ function renderRisk(path, r) {
       <div><strong class="risk-name">${esc(baseName(path))}</strong><div class="mono">${esc(dirName(path))}</div>
       <p class="small-text">${r.signed ? `<span class="tag ok">Signé</span> ${esc(r.signer || "")}` : '<span class="tag warn">Non signé</span>'} · ${r.sections} sections · ${r.imports} fonctions importées</p>
       <p class="mono small-text">SHA-256 ${esc(r.sha256)}</p></div></div>
+    ${mlGauge(r.ml)}
     <ul class="risk-reasons">${r.reasons.map((x) => `<li class="${x.points < 0 ? "good" : x.points >= 20 ? "bad" : ""}"><b>${x.points > 0 ? "+" : ""}${x.points}</b><span>${esc(x.text)}</span></li>`).join("")}</ul>`;
   animateRings(out);
 }
