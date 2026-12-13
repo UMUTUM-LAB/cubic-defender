@@ -33,13 +33,13 @@ pub const BLOCK: u32 = 80;
 /// Décode le contenu AMSI : UTF-16 petit-boutiste le plus souvent (PowerShell,
 /// VBScript, JScript), sinon UTF-8 / octets bruts (macros, assemblages).
 pub fn decode(content: &[u8]) -> String {
-    let looks_utf16 = content.len() >= 4 && content.len() % 2 == 0 && {
+    let looks_utf16 = content.len() >= 4 && content.len().is_multiple_of(2) && {
         let odd_zero = content.iter().skip(1).step_by(2).take(400).filter(|b| **b == 0).count();
         let n = (content.len() / 2).min(400);
         odd_zero * 10 >= n * 6
     };
     if looks_utf16 {
-        let u: Vec<u16> = content.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let u: Vec<u16> = content.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         String::from_utf16_lossy(&u)
     } else {
         String::from_utf8_lossy(content).into_owned()
@@ -132,7 +132,7 @@ pub fn analyze(app: &str, text: &str) -> ScriptAnalysis {
     if ["winword", "excel", "powerpnt", "outlook", "msaccess", "vbe"].iter().any(|x| a.contains(x)) && !reasons.is_empty() {
         reasons.push(Reason { points: 10, text: "exécuté depuis une application de bureautique (document piégé possible)".into() });
     }
-    reasons.sort_by(|x, y| y.points.cmp(&x.points));
+    reasons.sort_by_key(|x| std::cmp::Reverse(x.points));
     let score = reasons.iter().map(|r| r.points).sum::<u32>().min(100);
     let excerpt: String = text.chars().filter(|c| !c.is_control() || *c == ' ').take(300).collect();
     ScriptAnalysis { score, reasons, excerpt, chars: text.chars().count() }
