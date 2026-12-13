@@ -115,6 +115,28 @@ enum Command {
         #[command(subcommand)]
         action: ProtectAction,
     },
+    /// Banc d'évaluation : contrôles intégrés, faux positifs sur des fichiers sains,
+    /// taux de détection sur un corpus malveillant, débit avec et sans cache
+    #[command(alias = "evaluer")]
+    Evaluate {
+        /// Dossiers de fichiers sains (par défaut : System32 et Program Files)
+        #[arg(long = "sains")]
+        benign: Vec<PathBuf>,
+        /// Dossiers d'échantillons malveillants (à constituer dans une machine virtuelle isolée)
+        #[arg(long = "malveillants")]
+        malicious: Vec<PathBuf>,
+        /// Ne mesure pas le débit (2 passes de plus sur le corpus sain)
+        #[arg(long = "sans-debit")]
+        no_speed: bool,
+        /// Dossier de règles YARA supplémentaires
+        #[arg(long)]
+        rules: Option<PathBuf>,
+        /// Écrit le rapport Markdown dans ce fichier
+        #[arg(long = "rapport")]
+        report: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -631,6 +653,29 @@ fn run() -> Result<ExitCode> {
             } else {
                 ExitCode::SUCCESS
             })
+        }
+
+        Command::Evaluate { mut benign, malicious, no_speed, rules, report, json } => {
+            if benign.is_empty() && malicious.is_empty() {
+                benign = nguba_engine::eval::default_benign_roots();
+            }
+            let mut engine = Engine::load(&nguba_engine::data_dir(), rules.as_deref())?;
+            if !json {
+                eprintln!("Évaluation en cours ({} règles)...", engine.rule_count());
+            }
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let r = nguba_engine::eval::evaluate(&mut engine, &benign, &malicious, !no_speed, &cancel);
+            let md = nguba_engine::eval::to_markdown(&r);
+            if let Some(path) = &report {
+                std::fs::write(path, &md).with_context(|| format!("écriture de {}", path.display()))?;
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                println!("{md}");
+            }
+            let failed = r.controls.iter().any(|c| !c.detected);
+            Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
 
         Command::Update { url, force } => {

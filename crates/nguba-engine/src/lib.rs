@@ -8,6 +8,7 @@
 pub mod bundle;
 pub mod cache;
 pub mod elevout;
+pub mod eval;
 pub mod legacy;
 pub mod quarantine;
 pub mod risk;

@@ -655,6 +655,9 @@ mod real_package {
         let text = std::fs::read_to_string(p).unwrap();
         let t = std::time::Instant::now();
         let (out, st) = super::filter_forge(&text, &[]);
+        if let Ok(o) = std::env::var("FORGE_OUT") {
+            std::fs::write(o, &out).unwrap();
+        }
         println!("{:?} en {:?}, {} octets", (st.rules_total, st.kept, st.dropped_license, st.dropped_score, st.dropped_compile, st.authors), t.elapsed(), out.len());
         println!("{:?}", st.licenses);
         for r in &st.repos {

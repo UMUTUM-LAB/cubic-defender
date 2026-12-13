@@ -20,6 +20,8 @@ use yara_x::mods::{invoke, PE};
 
 pub const HIGH: u32 = 60;
 pub const MEDIUM: u32 = 30;
+/// Total maximal des indices liés à la compression (voir `assess_bytes`).
+pub const PACKING_CAP: i32 = 30;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Reason {
@@ -177,20 +179,27 @@ pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskRepor
             entry_section = Some(i);
         }
     }
+    // Indices de compression : un programme compressé a presque toujours
+    // aussi une section modifiable + exécutable, un point d'entrée dans la
+    // dernière section et très peu d'imports. Ce sont les conséquences d'un
+    // même fait : leur total est plafonné à PACKING_CAP pour ne pas compter
+    // trois fois la compression (faux positifs mesurés sur des programmes
+    // sains compressés par UPX, banc `nguba evaluer`).
+    let packed = packer_name.is_some() || packed_entropy;
+    let mut packing: Vec<(i32, String)> = Vec::new();
     if let Some(p) = &packer_name {
-        add(20, format!("compressé par un « packer » connu (section {p}) : code caché à l'analyse"));
+        packing.push((20, format!("compressé par un « packer » connu (section {p}) : code caché à l'analyse")));
     } else if packed_entropy {
-        add(20, "code très compressé ou chiffré (entropie élevée) : contenu caché à l'analyse".into());
+        packing.push((20, "code très compressé ou chiffré (entropie élevée) : contenu caché à l'analyse".into()));
     }
     if wx {
-        add(10, "section à la fois modifiable et exécutable (code qui se réécrit)".into());
+        packing.push((10, "section à la fois modifiable et exécutable (code qui se réécrit)".into()));
     }
     match entry_section {
-        Some(i) if n_sections > 1 && i == n_sections - 1 => add(10, "point d'entrée dans la dernière section (typique des programmes modifiés)".into()),
-        None if n_sections > 0 => add(10, "point d'entrée hors des sections (structure anormale)".into()),
+        Some(i) if n_sections > 1 && i == n_sections - 1 => packing.push((10, "point d'entrée dans la dernière section (typique des programmes modifiés)".into())),
+        None if n_sections > 0 => packing.push((10, "point d'entrée hors des sections (structure anormale)".into())),
         _ => {}
     }
-
     // Fonctions importées.
     let funcs: Vec<String> = pe
         .import_details
@@ -202,7 +211,14 @@ pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskRepor
     let dynload = has_any(&funcs, &["LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW"]) && has_any(&funcs, &["GetProcAddress"]);
     let is_dotnet = pe.import_details.iter().any(|i| i.library_name().eq_ignore_ascii_case("mscoree.dll"));
     if !is_dotnet && n_imports < 8 && (dynload || n_imports == 0) {
-        add(15, "presque aucune fonction importée : les vraies fonctions sont chargées en cachette".into());
+        packing.push((15, "presque aucune fonction importée : les vraies fonctions sont chargées en cachette".into()));
+    }
+    let cap = if packed { PACKING_CAP } else { i32::MAX };
+    let mut used = 0;
+    for (pts, text) in packing {
+        let p = pts.min(cap - used).max(0);
+        used += p;
+        add(p, if p < pts { format!("{text} (déjà compté avec la compression)") } else { text });
     }
     let inject_alloc = has_any(&funcs, &["VirtualAllocEx", "NtAllocateVirtualMemory"]);
     let inject_write = has_any(&funcs, &["WriteProcessMemory", "NtWriteVirtualMemory"]);
@@ -270,6 +286,106 @@ pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskRepor
     })
 }
 
+/// Construit un petit exécutable PE 32 bits : une section de code (RWX)
+/// contenant `body`, et éventuellement une section `.idata` avec les
+/// fonctions importées `imports` (bibliothèque, fonctions). Sert aux
+/// contrôles du banc d'évaluation et aux tests : le code n'est jamais exécuté.
+pub fn synthetic_pe(section_name: &[u8; 8], body: &[u8], imports: &[(&str, &[&str])]) -> Vec<u8> {
+    let align = |v: usize, a: usize| v.div_ceil(a) * a;
+    let size_raw = align(body.len().max(1), 0x200);
+    let idata_rva = 0x1000 + align(size_raw, 0x1000);
+    // Table d'import.
+    let mut idata: Vec<u8> = Vec::new();
+    if !imports.is_empty() {
+        let desc_len = (imports.len() + 1) * 20;
+        idata.resize(desc_len, 0);
+        for (i, (dll, funcs)) in imports.iter().enumerate() {
+            let ilt = idata.len();
+            idata.resize(ilt + (funcs.len() + 1) * 4, 0);
+            let iat = idata.len();
+            idata.resize(iat + (funcs.len() + 1) * 4, 0);
+            let name = idata.len();
+            idata.extend_from_slice(dll.as_bytes());
+            idata.push(0);
+            if idata.len() % 2 == 1 {
+                idata.push(0);
+            }
+            for (k, f) in funcs.iter().enumerate() {
+                let hn = idata.len();
+                idata.extend_from_slice(&[0, 0]);
+                idata.extend_from_slice(f.as_bytes());
+                idata.push(0);
+                if idata.len() % 2 == 1 {
+                    idata.push(0);
+                }
+                let rva = ((idata_rva + hn) as u32).to_le_bytes();
+                idata[ilt + k * 4..ilt + k * 4 + 4].copy_from_slice(&rva);
+                idata[iat + k * 4..iat + k * 4 + 4].copy_from_slice(&rva);
+            }
+            let d = i * 20;
+            idata[d..d + 4].copy_from_slice(&((idata_rva + ilt) as u32).to_le_bytes());
+            idata[d + 12..d + 16].copy_from_slice(&((idata_rva + name) as u32).to_le_bytes());
+            idata[d + 16..d + 20].copy_from_slice(&((idata_rva + iat) as u32).to_le_bytes());
+        }
+    }
+    let n_sections: u16 = if idata.is_empty() { 1 } else { 2 };
+    let idata_raw = align(idata.len().max(1), 0x200);
+    let image_size = if idata.is_empty() { idata_rva } else { idata_rva + align(idata.len(), 0x1000) };
+
+    let mut f = vec![0u8; 0x400];
+    f[0] = b'M';
+    f[1] = b'Z';
+    f[0x3c] = 0x80;
+    let pe = 0x80;
+    f[pe..pe + 4].copy_from_slice(b"PE\0\0");
+    let coff = pe + 4;
+    f[coff..coff + 2].copy_from_slice(&0x14cu16.to_le_bytes()); // i386
+    f[coff + 2..coff + 4].copy_from_slice(&n_sections.to_le_bytes());
+    f[coff + 16..coff + 18].copy_from_slice(&0xe0u16.to_le_bytes()); // taille en-tête optionnel
+    f[coff + 18..coff + 20].copy_from_slice(&0x0102u16.to_le_bytes());
+    let opt = coff + 20;
+    f[opt..opt + 2].copy_from_slice(&0x10bu16.to_le_bytes());
+    f[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // entry
+    f[opt + 28..opt + 32].copy_from_slice(&0x400000u32.to_le_bytes());
+    f[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+    f[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());
+    f[opt + 40..opt + 42].copy_from_slice(&5u16.to_le_bytes());
+    f[opt + 48..opt + 50].copy_from_slice(&5u16.to_le_bytes());
+    f[opt + 56..opt + 60].copy_from_slice(&(image_size.max(0x2000) as u32).to_le_bytes());
+    f[opt + 60..opt + 64].copy_from_slice(&0x400u32.to_le_bytes());
+    f[opt + 68..opt + 70].copy_from_slice(&2u16.to_le_bytes());
+    f[opt + 92..opt + 96].copy_from_slice(&16u32.to_le_bytes());
+    if !idata.is_empty() {
+        // Répertoire 1 : imports.
+        f[opt + 104..opt + 108].copy_from_slice(&(idata_rva as u32).to_le_bytes());
+        f[opt + 108..opt + 112].copy_from_slice(&(((imports.len() + 1) * 20) as u32).to_le_bytes());
+    }
+    let sec = opt + 0xe0;
+    f[sec..sec + 8].copy_from_slice(section_name);
+    f[sec + 8..sec + 12].copy_from_slice(&(size_raw as u32).to_le_bytes());
+    f[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+    f[sec + 16..sec + 20].copy_from_slice(&(size_raw as u32).to_le_bytes());
+    f[sec + 20..sec + 24].copy_from_slice(&0x400u32.to_le_bytes());
+    f[sec + 36..sec + 40].copy_from_slice(&0xE000_0020u32.to_le_bytes()); // code + RWX
+    if !idata.is_empty() {
+        let s2 = sec + 40;
+        f[s2..s2 + 8].copy_from_slice(b".idata\0\0");
+        f[s2 + 8..s2 + 12].copy_from_slice(&(idata.len() as u32).to_le_bytes());
+        f[s2 + 12..s2 + 16].copy_from_slice(&(idata_rva as u32).to_le_bytes());
+        f[s2 + 16..s2 + 20].copy_from_slice(&(idata_raw as u32).to_le_bytes());
+        f[s2 + 20..s2 + 24].copy_from_slice(&((0x400 + size_raw) as u32).to_le_bytes());
+        f[s2 + 36..s2 + 40].copy_from_slice(&0xC000_0040u32.to_le_bytes()); // données RW
+    }
+    let mut b = body.to_vec();
+    b.resize(size_raw, 0);
+    f.extend(b);
+    if !idata.is_empty() {
+        idata.resize(idata_raw, 0);
+        f.extend(idata);
+    }
+    f
+}
+
 /// « CN=Microsoft Corporation, O=... » -> « Microsoft Corporation ».
 fn short_subject(s: &str) -> String {
     for part in s.split(['/', ',']) {
@@ -290,44 +406,10 @@ fn short_subject(s: &str) -> String {
 pub(crate) mod tests {
     use super::*;
 
-    /// Petit PE 32 bits construit à la main : 1 section .text exécutable,
+    /// Petit PE 32 bits construit à la main : 1 section exécutable,
     /// pas d'import, pas de signature.
     pub fn tiny_pe(section_name: &[u8; 8], body: &[u8]) -> Vec<u8> {
-        let mut f = vec![0u8; 0x400];
-        f[0] = b'M';
-        f[1] = b'Z';
-        f[0x3c] = 0x80;
-        let pe = 0x80;
-        f[pe..pe + 4].copy_from_slice(b"PE\0\0");
-        let coff = pe + 4;
-        f[coff..coff + 2].copy_from_slice(&0x14cu16.to_le_bytes()); // i386
-        f[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes()); // 1 section
-        f[coff + 16..coff + 18].copy_from_slice(&0xe0u16.to_le_bytes()); // taille en-tête optionnel
-        f[coff + 18..coff + 20].copy_from_slice(&0x0102u16.to_le_bytes());
-        let opt = coff + 20;
-        f[opt..opt + 2].copy_from_slice(&0x10bu16.to_le_bytes());
-        f[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // entry
-        f[opt + 28..opt + 32].copy_from_slice(&0x400000u32.to_le_bytes());
-        f[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes());
-        f[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());
-        f[opt + 40..opt + 42].copy_from_slice(&5u16.to_le_bytes());
-        f[opt + 48..opt + 50].copy_from_slice(&5u16.to_le_bytes());
-        let size_raw = body.len().div_ceil(0x200) * 0x200;
-        f[opt + 56..opt + 60].copy_from_slice(&((0x1000 + size_raw.max(0x1000)) as u32).to_le_bytes());
-        f[opt + 60..opt + 64].copy_from_slice(&0x400u32.to_le_bytes());
-        f[opt + 68..opt + 70].copy_from_slice(&2u16.to_le_bytes());
-        f[opt + 92..opt + 96].copy_from_slice(&16u32.to_le_bytes());
-        let sec = opt + 0xe0;
-        f[sec..sec + 8].copy_from_slice(section_name);
-        f[sec + 8..sec + 12].copy_from_slice(&(size_raw as u32).to_le_bytes());
-        f[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes());
-        f[sec + 16..sec + 20].copy_from_slice(&(size_raw as u32).to_le_bytes());
-        f[sec + 20..sec + 24].copy_from_slice(&0x400u32.to_le_bytes());
-        f[sec + 36..sec + 40].copy_from_slice(&0xE000_0020u32.to_le_bytes()); // code + RWX
-        let mut b = body.to_vec();
-        b.resize(size_raw, 0);
-        f.extend(b);
-        f
+        synthetic_pe(section_name, body, &[])
     }
 
     #[test]
@@ -355,6 +437,14 @@ pub(crate) mod tests {
         let pe = tiny_pe(b".text\0\0\0", &body);
         let r = assess_bytes("outil.exe", "C:\\Program Files\\Outil", &pe).unwrap();
         assert!(r.score < HIGH, "{r:?}");
+    }
+
+    #[test]
+    fn synthetic_imports_are_parsed() {
+        let pe = synthetic_pe(b".text\0\0\0", &[0x90; 4096], &[("kernel32.dll", &["VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread"])]);
+        let r = assess_bytes("x.exe", "C:\\x", &pe).unwrap();
+        assert_eq!(r.imports, 3, "{r:?}");
+        assert!(r.reasons.iter().any(|x| x.text.contains("injecter")), "{r:?}");
     }
 
     #[test]
