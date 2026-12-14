@@ -13,7 +13,9 @@
 //! - [`vector`] : vecteur de nombres commun à l'entraînement et à l'analyse ;
 //! - [`gbdt`] : évaluation du modèle.
 
+pub mod ember18;
 pub mod gbdt;
+mod lief_ord;
 pub mod ordlookup;
 pub mod pe;
 pub mod raw;

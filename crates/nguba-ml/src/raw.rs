@@ -194,7 +194,7 @@ pub fn entropy_h(data: &[u8]) -> f64 {
     e
 }
 
-fn byte_entropy_hist(data: &[u8]) -> Vec<f64> {
+pub(crate) fn byte_entropy_hist(data: &[u8]) -> Vec<f64> {
     const WINDOW: usize = 2048;
     const STEP: usize = 1024;
     let mut out = vec![0f64; 256];
