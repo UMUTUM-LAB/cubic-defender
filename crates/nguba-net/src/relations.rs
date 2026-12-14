@@ -424,7 +424,7 @@ impl RelationMap {
 
     pub fn snapshot(&self) -> Relations {
         let mut edges: Vec<Relation> = self.edges.values().cloned().collect();
-        edges.sort_by(|a, b| b.count.cmp(&a.count));
+        edges.sort_by_key(|a| std::cmp::Reverse(a.count));
         Relations { nodes: self.nodes.values().cloned().collect(), edges }
     }
 }

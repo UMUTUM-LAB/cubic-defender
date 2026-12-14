@@ -3,6 +3,13 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.21.0 — 13/12/2026 — Détection par apprentissage automatique
+
+- **Modèle d'apprentissage** intégré au score de risque : 1 000 arbres de décision (LightGBM) entraînés sur 1,2 million de programmes Windows du jeu de données public EMBER2024 (licence Apache 2.0 ; seulement les caractéristiques publiées, aucun programme malveillant téléchargé). Il estime la probabilité qu'un exécutable soit malveillant à partir d'environ 2 500 caractéristiques (répartition des octets, chaînes, en-têtes, sections, fonctions importées et exportées, outils de compilation). Fonctionne hors ligne, environ 10 ms par programme ordinaire.
+- Mesures sur 1 058 738 programmes jamais vus à l'entraînement (les 12 semaines les plus récentes d'EMBER2024) : au seuil « suspect » (0,1 % de faux positifs), 87 % des programmes 32 bits, 93 % des 64 bits et 89 % des programmes .NET malveillants reconnus ; au seuil « très suspect » (0,01 %), 74 %, 84 % et 71 %. Sur 4 868 malwares passés inaperçus de la plupart des antivirus à leur sortie : 37 % et 31 %.
+- Le modèle ajoute au plus 30 points au score et ne décide pas seul : ses points sont limités quand le programme présente déjà des anomalies de structure (compression...). Banc `nguba evaluer` : 0 faux positif au score élevé sur 2 435 programmes sains et 249 programmes sains compressés par UPX ; le rapport indique aussi l'avis du modèle.
+- La lecture des programmes reproduit celle de la bibliothèque `pefile` utilisée pour EMBER2024 : caractéristiques identiques sur 1 721 programmes de référence.
+
 ## 0.20.0 — 13/12/2026 — Détection et performance
 
 - **Cache des verdicts** : un fichier sain déjà analysé avec les mêmes règles et inchangé depuis (taille, dates de modification et de changement, numéro de fichier) n'est plus relu. Seconde analyse d'un même dossier environ 150 fois plus rapide. Jamais utilisé par la protection en temps réel ; vidé à chaque changement de règles ; chaque verdict expire après 30 jours. Option `nguba scan --sans-cache`, réglage `verdict_cache`.

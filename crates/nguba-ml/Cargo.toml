@@ -1,0 +1,17 @@
+[package]
+name = "nguba-ml"
+description = "NGUBA : modèle de détection par apprentissage (caractéristiques PE + arbres boostés)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+regex = "1.11"
+
+[[bin]]
+name = "nguba-ml-tool"
+path = "src/bin/tool.rs"

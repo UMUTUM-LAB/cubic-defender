@@ -14,6 +14,13 @@ Composants et données tiers :
   Nextron Systems, SEKOIA, Synacktiv...), BSD (ESET, Mandiant, Volexity, ditekSHen,
   WithSecure), Apache 2.0 (Google GCTI, Trellix, BlackBerry, Cado Security), MIT,
   CC BY 4.0 et CC BY-SA 4.0 (Malpedia). L'auteur est affiché avec chaque détection.
+- Modèle d'apprentissage (crates/nguba-ml/model) entraîné sur les caractéristiques du
+  jeu de données EMBER2024 (CrowdStrike / FutureComputing4AI,
+  https://github.com/FutureComputing4AI/EMBER2024), licence Apache 2.0. Aucun
+  exécutable n'a été utilisé : seulement les caractéristiques publiées. Le format des
+  caractéristiques et les expressions recherchées dans les chaînes reprennent EMBER.
+- Table des fonctions importées par numéro d'ordre (oleaut32, ws2_32, wsock32) et
+  règles de lecture du format PE reprises de pefile (Ero Carrera), licence MIT.
 - IP Geolocation by DB-IP (https://db-ip.com), licence CC BY 4.0.
 - Fond de carte Natural Earth (https://www.naturalearthdata.com), domaine public.
 - Ce produit utilise l'API du NVD mais n'est ni approuvé ni certifié par le NVD.

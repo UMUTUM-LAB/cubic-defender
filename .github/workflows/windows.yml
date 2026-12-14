@@ -252,6 +252,9 @@ jobs:
           $up = "$fwdir\nguba-up-test.exe"
           Copy-Item "$env:SystemRoot\System32\curl.exe" $up
           & $up -s -m 25 -T $big http://127.0.0.1:47123/envoi
+          # Le serveur local ne répond jamais : curl finit en erreur (délai), c'est attendu.
+          # Sans cette remise à zéro, son code de sortie devient celui de toute l'étape.
+          $global:LASTEXITCODE = 0
           Stop-Process $sink -ErrorAction SilentlyContinue
           $newp = $null; $exf = $null
           for ($i = 0; $i -lt 30 -and -not ($newp -and $exf); $i++) {
@@ -305,7 +308,9 @@ jobs:
           Remove-Item -Recurse -Force $old
           & $svc enable; if ($LASTEXITCODE) { throw "enable n'a pas réparé un service pointant vers un dossier supprimé" }
           $path = (Get-CimInstance Win32_Service -Filter "Name='Nguba'").PathName
-          if ($path -notlike "*target\release*") { throw "service toujours mal configuré : $path" }
+          # Depuis la 0.19.0, le service est toujours copié dans %ProgramFiles%\NGUBA (emplacement protégé).
+          $exe = ($path -replace '^"([^"]+)".*$', '$1')
+          if ($path -like "*ancien-essai*" -or $exe -notlike "$env:ProgramFiles\NGUBA\nguba-service.exe" -or -not (Test-Path $exe)) { throw "service toujours mal configuré : $path" }
           & $svc uninstall
           Write-Host "Réparation du service OK"
 

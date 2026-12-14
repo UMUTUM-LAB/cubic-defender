@@ -8,9 +8,14 @@
 //! nom trompeur (`facture.pdf.exe`)...
 //!
 //! C'est un modèle additif à poids fixes (chaque indice ajoute des points,
-//! une signature valide en retire), pas un modèle entraîné : il est
-//! explicable (chaque point a une raison lisible) et ne bloque rien à lui
-//! seul. Score sur 100 : < 30 faible, 30-59 moyen, ≥ 60 élevé.
+//! une signature valide en retire) : il est explicable (chaque point a une
+//! raison lisible). Score sur 100 : < 30 faible, 30-59 moyen, ≥ 60 élevé.
+//!
+//! Un des indices vient d'un modèle entraîné (crate `nguba-ml`, arbres de
+//! décision appris sur les caractéristiques publiques d'EMBER2024) : sa
+//! probabilité ajoute au plus 30 points, sans décider seule : un programme
+//! sain non signé jugé suspect par le modèle reste sous le seuil « élevé »
+//! s'il ne présente pas d'autre indice de comportement.
 //!
 //! L'analyse du format PE utilise le module `pe` de YARA-X.
 
@@ -43,6 +48,38 @@ pub struct RiskReport {
     pub sections: usize,
     pub imports: usize,
     pub sha256: String,
+    /// Avis du modèle d'apprentissage (absent si aucun modèle intégré).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml: Option<MlOpinion>,
+}
+
+/// Avis du modèle d'apprentissage sur un exécutable.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MlOpinion {
+    /// Probabilité estimée d'être malveillant (0 à 1).
+    pub probability: f64,
+    /// `faible`, `moyen` ou `eleve` selon les seuils calibrés du modèle.
+    pub level: &'static str,
+}
+
+/// Points ajoutés quand le modèle juge le programme très suspect / suspect.
+pub const ML_POINTS_HIGH: i32 = 30;
+pub const ML_POINTS_MEDIUM: i32 = 15;
+/// Plafond commun aux indices de structure et au modèle d'apprentissage.
+pub const ML_STRUCT_CAP: i32 = 35;
+
+/// Avis du modèle intégré sur un contenu PE.
+pub fn ml_opinion(data: &[u8]) -> Option<MlOpinion> {
+    let m = nguba_ml::Model::embedded()?;
+    let p = m.score_bytes(data)?;
+    let level = if p >= m.meta.threshold_high {
+        "eleve"
+    } else if p >= m.meta.threshold_medium {
+        "moyen"
+    } else {
+        "faible"
+    };
+    Some(MlOpinion { probability: p, level })
 }
 
 pub fn level_of(score: u32) -> &'static str {
@@ -220,6 +257,25 @@ pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskRepor
         used += p;
         add(p, if p < pts { format!("{text} (déjà compté avec la compression)") } else { text });
     }
+    // Modèle d'apprentissage. Il voit lui aussi la structure du programme
+    // (compression, section modifiable et exécutable, imports absents...) :
+    // pour ne pas compter deux fois ces anomalies, ses points sont limités
+    // à ce qui reste sous ML_STRUCT_CAP une fois les indices de structure
+    // comptés. Mesuré : 10 % des programmes sains compressés par UPX sont
+    // jugés suspects par le modèle, qui ne doit donc pas les faire basculer.
+    let ml = ml_opinion(data);
+    if let Some(o) = &ml {
+        let pct = (o.probability * 100.0).floor().min(99.0);
+        let item = match o.level {
+            "eleve" => Some((ML_POINTS_HIGH, format!("le modèle d'apprentissage le juge très semblable aux logiciels malveillants connus (probabilité {pct:.0} %)"))),
+            "moyen" => Some((ML_POINTS_MEDIUM, format!("le modèle d'apprentissage le juge semblable à des logiciels malveillants connus (probabilité {pct:.0} %)"))),
+            _ => None,
+        };
+        if let Some((pts, text)) = item {
+            let p = pts.min((ML_STRUCT_CAP - used).max(0));
+            add(p, if p < pts { format!("{text} (en partie déjà compté avec la structure du programme)") } else { text });
+        }
+    }
     let inject_alloc = has_any(&funcs, &["VirtualAllocEx", "NtAllocateVirtualMemory"]);
     let inject_write = has_any(&funcs, &["WriteProcessMemory", "NtWriteVirtualMemory"]);
     let inject_run = has_any(&funcs, &["CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx", "QueueUserAPC", "SetThreadContext", "RtlCreateUserThread"]);
@@ -283,6 +339,7 @@ pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskRepor
         sections: n_sections,
         imports: n_imports,
         sha256: crate::sha256_hex(data),
+        ml,
     })
 }
 

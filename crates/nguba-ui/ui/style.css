@@ -931,6 +931,14 @@ main > .view { max-width: 1440px; margin-left: auto; margin-right: auto; }
 .risk-head { display: flex; gap: 22px; align-items: center; margin: 8px 0 16px; }
 .risk-head .mono { color: var(--muted); word-break: break-all; }
 .risk-name { font-size: 18px; }
+.ml-gauge { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel-2) 70%, transparent); }
+.ml-gauge-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+.ml-gauge-top strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.ml-gauge.bad .ml-gauge-top strong { color: var(--bad); } .ml-gauge.warn .ml-gauge-top strong { color: var(--warn); } .ml-gauge.ok .ml-gauge-top strong { color: var(--ok); }
+.ml-bar { position: relative; height: 8px; margin: 8px 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--line) 80%, transparent); }
+.ml-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: linear-gradient(90deg, var(--ok), var(--warn) 85%, var(--bad)); }
+.ml-bar em { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); opacity: .6; }
+.ml-gauge p { margin: 0; }
 .risk-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .risk-reasons li { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--panel-2) 70%, transparent); border: 1px solid var(--line); font-size: 13px; }
 .risk-reasons li b { flex: none; width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: var(--warn); }

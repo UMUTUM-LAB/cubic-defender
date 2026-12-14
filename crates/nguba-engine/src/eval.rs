@@ -49,6 +49,10 @@ pub struct Corpus {
     pub risk_high: u64,
     /// Exécutables au score moyen.
     pub risk_medium: u64,
+    /// Exécutables jugés très suspects par le modèle d'apprentissage.
+    pub ml_high: u64,
+    /// Exécutables jugés suspects (ou plus) par le modèle d'apprentissage.
+    pub ml_medium: u64,
     /// Reconnus par les règles OU score élevé.
     pub combined_hits: u64,
     /// Répartition des scores par tranche de 10 (0-9, 10-19...).
@@ -205,6 +209,15 @@ fn run_corpus(engine: &Engine, roots: &[PathBuf], cancel: &AtomicBool, keep_hits
             if let Some(rr) = risk::assess_file(&r.path) {
                 c.pe_files += 1;
                 c.risk_histogram[(rr.score / 10).min(10) as usize] += 1;
+                if let Some(o) = &rr.ml {
+                    if o.level != "faible" {
+                        c.ml_medium += 1;
+                    }
+                    if o.level == "eleve" {
+                        c.ml_high += 1;
+                        why.push(format!("modèle d'apprentissage : probabilité {:.3}", o.probability));
+                    }
+                }
                 if rr.score >= risk::HIGH {
                     high = true;
                     c.risk_high += 1;
@@ -310,6 +323,7 @@ pub fn to_markdown(r: &EvalReport) -> String {
         );
         s += &format!("- Faux positifs des règles : **{}** ({})\n", b.rule_hits, f(r.fp_rate_rules));
         s += &format!("- Exécutables sains au score élevé : **{}** ({}) ; au score moyen : {}\n", b.risk_high, f(r.fp_rate_risk), b.risk_medium);
+        s += &format!("- Modèle d'apprentissage : {} jugés très suspects, {} suspects ou plus\n", b.ml_high, b.ml_medium);
         s += &histogram(&b.risk_histogram);
         if !b.top_rules.is_empty() {
             s += "\nRègles en cause :\n\n";
@@ -333,6 +347,7 @@ pub fn to_markdown(r: &EvalReport) -> String {
             m.combined_hits,
             f(r.detection_rate)
         );
+        s += &format!("Modèle d'apprentissage : {} jugés très suspects, {} suspects ou plus.\n", m.ml_high, m.ml_medium);
         s += &histogram(&m.risk_histogram);
         if !m.samples.is_empty() {
             s += "\nExemples non détectés :\n\n";
