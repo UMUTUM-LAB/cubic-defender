@@ -308,7 +308,9 @@ jobs:
           Remove-Item -Recurse -Force $old
           & $svc enable; if ($LASTEXITCODE) { throw "enable n'a pas réparé un service pointant vers un dossier supprimé" }
           $path = (Get-CimInstance Win32_Service -Filter "Name='Nguba'").PathName
-          if ($path -notlike "*target\release*") { throw "service toujours mal configuré : $path" }
+          # Depuis la 0.19.0, le service est toujours copié dans %ProgramFiles%\NGUBA (emplacement protégé).
+          $exe = ($path -replace '^"([^"]+)".*$', '$1')
+          if ($path -like "*ancien-essai*" -or $exe -notlike "$env:ProgramFiles\NGUBA\nguba-service.exe" -or -not (Test-Path $exe)) { throw "service toujours mal configuré : $path" }
           & $svc uninstall
           Write-Host "Réparation du service OK"
 
