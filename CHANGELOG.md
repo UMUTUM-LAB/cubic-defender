@@ -3,6 +3,14 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.23.0 — 18/12/2026 — Second modèle d'apprentissage (SOREL-20M)
+
+- **Second modèle d'apprentissage** entraîné sur SOREL-20M (Sophos-ReversingLabs), utilisé avec l'autorisation écrite de Sophos Limited : 810 arbres de décision (LightGBM) appris sur 1 247 028 programmes Windows vus pour la première fois entre janvier 2017 et novembre 2018 (seulement les caractéristiques publiées, aucun programme téléchargé). Il complète le modèle EMBER2024 (2023-2024) avec des familles plus anciennes, encore très répandues.
+- Mesures sur 212 825 programmes plus récents, jamais vus à l'entraînement (à partir du 12 janvier 2019) : au seuil « suspect » (0,1 % de faux positifs), 94,7 % des programmes malveillants reconnus ; au seuil « très suspect » (0,01 %), 87,7 %.
+- Caractéristiques « EMBER v2 » recalculées en Rust (`crates/nguba-ml/src/ember18.rs`) à l'identique de la bibliothèque LIEF 0.10.1 utilisée par Sophos : 0 différence sur 2 435 programmes sains, 6 000 programmes volontairement abîmés et les vecteurs publiés de SOREL.
+- Score de risque : l'avis retenu est celui du modèle le plus inquiet, toujours limité à 30 points et plafonné avec les indices de structure. Faux positifs mesurés : 0 sur 2 435 programmes sains pour chacun des deux modèles ; sur 1 099 programmes sains compressés par UPX, SOREL en signale 2 au seuil « suspect », tous déjà signalés par EMBER2024 (aucun signalement en plus).
+- « Analyser un programme » affiche l'avis de chaque modèle avec ses propres seuils. Crédits SOREL-20M et EMBER2024 ajoutés dans « À propos », NOTICE, README et manuel. Sophos est une marque déposée de Sophos Limited.
+
 ## 0.22.0 — 18/12/2026 — Bouclier contre les attaques par agents d'IA (ARTEX)
 
 Réponse aux alertes du FBI (FLASH-20261113-001, 13/11/2026) et de Microsoft Threat Intelligence (5 et 25 novembre, 14 décembre 2026) sur ARTEX, cadre d'attaque automatisé piloté par des modèles d'IA, et plus largement sur les attaques menées par des agents d'IA.

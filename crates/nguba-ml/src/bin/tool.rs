@@ -56,8 +56,19 @@ fn main() {
                 println!("{:.9}", g.predict(&v));
             }
         }
+        Some("ember18") => {
+            // Vecteurs EMBER v2 / SOREL-20M (2381 float32 par fichier, à la suite).
+            use std::io::Write;
+            let mut out = std::fs::OpenOptions::new().create(true).append(true).open(&args[2]).unwrap();
+            for p in &args[3..] {
+                let d = std::fs::read(p).unwrap();
+                for x in nguba_ml::ember18::vector(&d) {
+                    out.write_all(&x.to_le_bytes()).unwrap();
+                }
+            }
+        }
         _ => {
-            eprintln!("usage : nguba-ml-tool vectorize|extract|vector|vector-json|score ...");
+            eprintln!("usage : nguba-ml-tool vectorize|extract|vector|vector-json|score|ember18 ...");
             std::process::exit(2);
         }
     }

@@ -1,0 +1,14 @@
+{
+ "features": "ember2018",
+ "name": "SOREL-20M",
+ "threshold_high": 0.979263,
+ "threshold_medium": 0.823702,
+ "description": "LightGBM, 810 arbres, entraîné le 14/12/2026 sur 1 247 028 programmes de SOREL-20M (Sophos-ReversingLabs ; vus pour la première fois entre janvier 2017 et le 29 novembre 2018), caractéristiques EMBER v2 recalculées en Rust à l'identique de LIEF 0.10.1. Seuils : 0,01 % (élevé) et 0,1 % (moyen) de faux positifs sur les programmes sains de test. Utilisé avec l'autorisation écrite de Sophos Limited.",
+ "metrics": {
+  "test": "SOREL-20M, programmes vus pour la première fois à partir du 12 janvier 2019 (découpage temporel officiel), 212 825 programmes dont 67 885 malveillants, jamais vus à l'entraînement",
+  "auc_test": 0.9984,
+  "seuil_moyen": {"threshold": 0.8237, "fpr_measured": 0.001, "tpr_test": 0.9468},
+  "seuil_eleve": {"threshold": 0.9793, "fpr_measured": 0.0001, "tpr_test": 0.8772},
+  "seuil_1pc": {"threshold": 0.3394, "fpr_measured": 0.01, "tpr_test": 0.9772}
+ }
+}

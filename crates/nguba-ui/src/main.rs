@@ -997,6 +997,8 @@ async fn open_about_link(id: String) -> Result<(), String> {
         "abuse-terms" => "https://abuse.ch/terms-of-use/",
         "drl" => "https://github.com/SigmaHQ/Detection-Rule-License",
         "tauri" => "https://tauri.app",
+        "ember" => "https://github.com/FutureComputing4AI/EMBER2024",
+        "sorel" => "https://github.com/sophos/SOREL-20M",
         _ => return Err("adresse refusée".into()),
     };
     std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn().map(|_| ()).map_err(|e| e.to_string())
