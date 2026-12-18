@@ -10,6 +10,7 @@
 mod background;
 mod elevate;
 mod intel;
+mod shield;
 use nguba_engine::quarantine::{Quarantine, QuarantineEntry};
 use nguba_engine::{Engine, ScanEvent};
 use nguba_monitor::config::{data_dir, Config};
@@ -99,7 +100,7 @@ const EVENTS_TAIL: u64 = 2 * 1024 * 1024;
 /// Lit les lignes « threat » et « behavior » de la fin du journal du service,
 /// de la plus récente à la plus ancienne. Ne lit jamais plus de 2 Mo.
 fn read_threat_events() -> Vec<serde_json::Value> {
-    read_events(&["threat", "behavior", "self_protection", "exploit_behavior", "risky_file", "files_restored", "script_threat"], usize::MAX)
+    read_events(&["threat", "behavior", "self_protection", "exploit_behavior", "risky_file", "files_restored", "script_threat", "decoy_touched", "logon_attack", "posture_changed", "learned"], usize::MAX)
 }
 
 /// Derniers événements du journal du service dont le type est dans `kinds` (plus récents d'abord).
@@ -1299,6 +1300,7 @@ fn main() {
             }
             start_notifier(app.handle().clone());
             intel::start(app.handle().clone(), intel_osint.clone());
+            shield::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1359,6 +1361,12 @@ fn main() {
             open_about_link,
             osint_open_custom,
             intel::intel_overview,
+            shield::shield_overview,
+            shield::shield_save,
+            shield::shield_forget,
+            shield::ai_check_path,
+            shield::ai_check_text,
+            shield::behavior_report,
             intel::intel_set,
             intel::intel_reset,
             intel::intel_plan,

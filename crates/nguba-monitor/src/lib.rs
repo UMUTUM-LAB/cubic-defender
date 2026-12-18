@@ -153,6 +153,40 @@ pub enum MonitorEvent {
     },
     /// Première sauvegarde complète des dossiers protégés terminée.
     VaultReady { time: u64, files: usize, versions: usize, bytes: u64, seconds: f64 },
+    /// Un fichier piège a été ouvert (agent d'attaque, voleur d'identifiants).
+    DecoyTouched {
+        time: u64,
+        pid: u32,
+        image: String,
+        path: PathBuf,
+        kind: String,
+        title: String,
+        explanation: String,
+        /// critique (programme inconnu) ou haute
+        severity: String,
+        signed: Option<bool>,
+        actions: Vec<String>,
+    },
+    /// Fichiers pièges mis en place.
+    DecoysReady { time: u64, created: Vec<PathBuf>, total: usize },
+    /// Essais de mots de passe en rafale (journal de sécurité de Windows).
+    LogonAttack {
+        time: u64,
+        #[serde(flatten)]
+        finding: nguba_behavior::logons::LogonFinding,
+        actions: Vec<String>,
+    },
+    /// Changement de niveau de la posture adaptative.
+    PostureChanged {
+        time: u64,
+        from: nguba_behavior::posture::Level,
+        to: nguba_behavior::posture::Level,
+        cause: String,
+        /// Réactions automatiques désormais en vigueur (texte).
+        measures: Vec<String>,
+    },
+    /// Indicateur retenu par l'apprentissage automatique (programme, adresse).
+    Learned { time: u64, kind: String, value: String, reason: String },
     Stopped,
 }
 

@@ -1,0 +1,42 @@
+/* Vue « Bouclier IA ». */
+.sh-top { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; margin-bottom: 18px; }
+.sh-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.sh-kpis .kpi { min-height: 150px; }
+.sh-posture { --lc: var(--ok); display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; overflow: hidden; }
+.sh-posture[data-level="vigilance"] { --lc: var(--warn); }
+.sh-posture[data-level="alerte"], .sh-posture[data-level="siege"] { --lc: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); box-shadow: 0 12px 40px -18px var(--bad); }
+.sh-posture::before { content: ""; position: absolute; inset: -40% -40% auto; height: 120%; background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--lc) 22%, transparent), transparent 60%); pointer-events: none; }
+.sh-shield { position: relative; width: 150px; height: 150px; display: grid; place-items: center; }
+.sh-shield svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sh-shield .sh-p1 { fill: color-mix(in srgb, var(--lc) 14%, transparent); stroke: var(--lc); stroke-width: 3; filter: drop-shadow(0 0 8px var(--lc)); }
+.sh-shield .sh-p2 { fill: none; stroke: color-mix(in srgb, var(--lc) 55%, transparent); stroke-width: 2; stroke-dasharray: 6 6; animation: sh-dash 6s linear infinite; }
+.sh-posture[data-level="alerte"] .sh-p1, .sh-posture[data-level="siege"] .sh-p1 { animation: blink 1.4s infinite; }
+@keyframes sh-dash { to { stroke-dashoffset: -120; } }
+.sh-shield b { position: relative; font-size: 18px; text-transform: uppercase; letter-spacing: .08em; color: var(--lc); }
+.sh-posture strong { margin-top: 4px; }
+.sh-posture .meaning { margin: 6px 0 4px; max-width: 260px; }
+.sh-measures { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; color: var(--muted); text-align: left; }
+.sh-measures li::before { content: "▸ "; color: var(--lc); }
+.sh-list, .sh-risks, .sh-changes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sh-list li { border: 1px solid var(--line); border-left: 4px solid var(--sc, var(--warn)); border-radius: var(--radius); background: var(--panel); padding: 12px 16px; }
+.sh-list li[data-sev="critique"] { --sc: var(--bad); box-shadow: 0 10px 30px -18px var(--bad); }
+.sh-list li[data-sev="haute"], .sh-list li[data-sev="élevée"] { --sc: color-mix(in srgb, var(--bad) 70%, var(--warn)); }
+.sh-list li[data-sev="info"] { --sc: var(--accent); }
+.sh-list .when { float: right; color: var(--muted); font-size: 12px; }
+.sh-list p { margin: 4px 0; font-size: 13.5px; }
+.sh-list .mono { font-size: 12px; color: var(--muted); }
+.sh-risks li, .sh-changes li { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13.5px; }
+.sh-risks li[data-sev="haute"] { border-left: 4px solid var(--bad); }
+.sh-risks li[data-sev="moyenne"] { border-left: 4px solid var(--warn); }
+.sh-risks li[data-sev="info"] { border-left: 4px solid var(--accent); }
+.sh-h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 18px 0 8px; }
+#pane-scheck textarea { width: 100%; margin: 10px 0; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font: inherit; resize: vertical; }
+.row-btns { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.sh-verdict { margin-top: 14px; border-radius: 10px; padding: 12px 14px; border: 1px solid var(--line); }
+.sh-verdict[data-l="dangereux"] { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.sh-verdict[data-l="suspect"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.sh-verdict[data-l="sain"] { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+.sh-verdict ul { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.sh-verdict .mono { white-space: pre-wrap; font-size: 12px; }
+.sh-artex td:first-child { width: 42%; }
+@media (max-width: 1100px) { .sh-top { grid-template-columns: minmax(0, 1fr); } }

@@ -66,6 +66,26 @@ pub struct AdvancedConfig {
     pub risk_quarantine_score: u32,
     /// Coffre de sauvegarde des documents.
     pub vault: crate::vault::VaultConfig,
+    /// Garde contre les attaques automatisées (agents d'IA, ARTEX) : rafales
+    /// de reconnaissance, balayage de secrets, agents d'IA détournés...
+    #[serde(default = "yes")]
+    pub agent_guard: bool,
+    /// Fichiers pièges (fausses clés, faux mots de passe) dans les profils.
+    #[serde(default = "yes")]
+    pub decoys: bool,
+    /// Surveiller les essais de mots de passe en rafale (journal de sécurité).
+    #[serde(default = "yes")]
+    pub logon_watch: bool,
+    /// Bloquer 24 h au pare-feu une adresse Internet qui essaie des mots de passe en rafale.
+    #[serde(default = "yes")]
+    pub auto_block_attackers: bool,
+    /// Posture adaptative : durcir seul la protection pendant une attaque et retenir les coupables.
+    #[serde(default = "yes")]
+    pub adaptive: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for AdvancedConfig {
@@ -80,6 +100,11 @@ impl Default for AdvancedConfig {
             risk_alert_score: 60,
             risk_quarantine_score: 0,
             vault: Default::default(),
+            agent_guard: true,
+            decoys: true,
+            logon_watch: true,
+            auto_block_attackers: true,
+            adaptive: true,
         }
     }
 }
