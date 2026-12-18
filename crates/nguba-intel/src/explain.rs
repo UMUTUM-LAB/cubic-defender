@@ -202,6 +202,37 @@ pub fn explain(kind: &Kind, c: &Ctx) -> (String, Explanation, Option<Attack>) {
             },
             attack("T1071.004", "Protocole de la couche application : DNS"),
         ),
+        Kind::AiApi { provider, reseller } => (
+            if *reseller { format!("{p} passe par un revendeur d'accès IA douteux") } else { format!("{p} utilise un service d'IA ({provider})") },
+            Explanation {
+                what: format!("{p} échange avec l'API de {provider}{}. C'est ainsi qu'un programme fait travailler un modèle d'IA.", if r.is_empty() { String::new() } else { format!(" ({r})") }),
+                why: if *reseller {
+                    "Le FBI (alerte FLASH-20261113-001) cite ce revendeur comme utilisé par les agents d'attaque ARTEX pour obtenir des accès IA bon marché et anonymes.".into()
+                } else {
+                    format!("Les agents d'attaque automatisés comme ARTEX n'ont pas d'IA propre : ils appellent ces API pour décider de leurs prochaines actions. Un programme inconnu, non signé ou installé dans un dossier temporaire qui parle à une IA peut être un tel agent.{}", sig_note(c.signed))
+                },
+                benign: "Très souvent normal : assistants de programmation, extensions, outils d'écriture, scripts que vous avez lancés vous-même.".into(),
+                todo: vec![
+                    format!("Vérifiez que vous connaissez « {p} » et que vous l'utilisez avec une IA."),
+                    "Si ce n'est pas le cas : bloquez le programme (bouton ci-dessous) puis lancez une analyse complète.".into(),
+                    "Si c'est normal, cliquez « C'est normal » : l'alerte ne reviendra plus.".into(),
+                ],
+            },
+            attack("T1588.007", "Obtention de capacités : intelligence artificielle"),
+        ),
+        Kind::ExfilService { service } => (
+            format!("{p} contacte un service de collecte ({service})"),
+            Explanation {
+                what: format!("{p} communique avec {service}{}.", c.domain.map(|d| format!(" ({d})")).unwrap_or_default()),
+                why: format!("Ces services publics (collecteurs de requêtes, tunnels, partage de fichiers anonyme, robots Telegram) servent aux agents d'attaque et aux voleurs d'identifiants pour récupérer les données volées ou tester leurs failles sans exposer leurs propres serveurs.{}", sig_note(c.signed)),
+                benign: "Développeurs qui testent des webhooks, partage de fichiers volontaire, robot Telegram que vous avez installé.".into(),
+                todo: vec![
+                    format!("Si vous ne savez pas pourquoi « {p} » utilise ce service, bloquez-le."),
+                    "Changez les mots de passe enregistrés sur cet ordinateur si le programme est inconnu.".into(),
+                ],
+            },
+            attack("T1567", "Exfiltration vers un service Web"),
+        ),
         Kind::DynDns => (
             format!("Nom en DNS dynamique : {}", c.domain.unwrap_or("?")),
             Explanation {
@@ -243,6 +274,8 @@ mod tests {
             Kind::DgaDomain { score: 80 },
             Kind::DnsTunnel { subdomains: 30 },
             Kind::DynDns,
+            Kind::AiApi { provider: "DeepSeek".into(), reseller: false },
+            Kind::ExfilService { service: "webhook.site".into() },
         ] {
             let (t, e, _) = explain(&k, &c);
             assert!(!t.is_empty() && !e.what.is_empty() && !e.why.is_empty() && !e.benign.is_empty() && !e.todo.is_empty());

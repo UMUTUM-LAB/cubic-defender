@@ -17,7 +17,13 @@
 //!
 //! Score ≥ 60 : alerte. Score ≥ 100 : blocage (arrêt du processus).
 
+pub mod agentic;
+pub mod aiconfig;
+pub mod decoy;
 pub mod exploit;
+pub mod logons;
+pub mod posture;
+pub mod promptguard;
 pub mod script;
 
 use serde::Serialize;

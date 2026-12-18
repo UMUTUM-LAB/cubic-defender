@@ -18,6 +18,7 @@
 //! Rien n'est envoyé en ligne : les réputations viennent des bases locales
 //! de `nguba-osint`. Le contenu des échanges n'est jamais lu.
 
+pub mod behavior_report;
 pub mod collect;
 pub mod domains;
 pub mod explain;
@@ -164,6 +165,10 @@ pub enum Kind {
     DgaDomain { score: u8 },
     DnsTunnel { subdomains: usize },
     DynDns,
+    /// Programme qui interroge un service d'IA (agent possible).
+    AiApi { provider: String, reseller: bool },
+    /// Service de collecte, de partage ou de tunnel public (exfiltration possible).
+    ExfilService { service: String },
 }
 
 impl Kind {
@@ -181,6 +186,8 @@ impl Kind {
             Kind::DgaDomain { .. } => "dga_domain",
             Kind::DnsTunnel { .. } => "dns_tunnel",
             Kind::DynDns => "dyndns",
+            Kind::AiApi { .. } => "ai_api",
+            Kind::ExfilService { .. } => "exfil_service",
         }
     }
 }
@@ -366,6 +373,73 @@ pub fn untrusted_place(exe: &str) -> Option<&'static str> {
     }
 }
 
+/// Services d'IA (API de modèles de langage) : (suffixe de domaine, nom, revendeur douteux).
+/// D'après l'alerte du FBI sur ARTEX (FLASH-20261113-001), les agents
+/// d'attaque appellent ces API ; xcai.pro est un revendeur cité comme indicateur.
+pub const AI_APIS: &[(&str, &str, bool)] = &[
+    ("api.anthropic.com", "Anthropic (Claude)", false),
+    ("api.openai.com", "OpenAI (GPT)", false),
+    ("api.deepseek.com", "DeepSeek", false),
+    ("open.bigmodel.cn", "Zhipu (GLM)", false),
+    ("api.x.ai", "xAI (Grok)", false),
+    ("api.moonshot.cn", "Moonshot (Kimi)", false),
+    ("api.moonshot.ai", "Moonshot (Kimi)", false),
+    ("generativelanguage.googleapis.com", "Google (Gemini)", false),
+    ("openrouter.ai", "OpenRouter", false),
+    ("api.mistral.ai", "Mistral", false),
+    ("api.groq.com", "Groq", false),
+    ("api.together.xyz", "Together AI", false),
+    ("dashscope.aliyuncs.com", "Alibaba (Qwen)", false),
+    ("dashscope-intl.aliyuncs.com", "Alibaba (Qwen)", false),
+    ("api.siliconflow.cn", "SiliconFlow", false),
+    ("api.fireworks.ai", "Fireworks AI", false),
+    ("xcai.pro", "xcai.pro (revendeur d'accès IA cité par le FBI)", true),
+];
+
+/// Services de collecte, partage de fichiers ou tunnels publics.
+pub const EXFIL_SERVICES: &[(&str, &str)] = &[
+    ("webhook.site", "webhook.site"),
+    ("pipedream.net", "Pipedream"),
+    ("requestbin.net", "RequestBin"),
+    ("interact.sh", "interactsh"),
+    ("oast.pro", "interactsh (OAST)"),
+    ("oast.fun", "interactsh (OAST)"),
+    ("oast.live", "interactsh (OAST)"),
+    ("oast.me", "interactsh (OAST)"),
+    ("burpcollaborator.net", "Burp Collaborator"),
+    ("ngrok.io", "ngrok"),
+    ("ngrok-free.app", "ngrok"),
+    ("ngrok.app", "ngrok"),
+    ("trycloudflare.com", "tunnel Cloudflare éphémère"),
+    ("transfer.sh", "transfer.sh"),
+    ("file.io", "file.io"),
+    ("gofile.io", "Gofile"),
+    ("temp.sh", "temp.sh"),
+    ("api.telegram.org", "robot Telegram"),
+];
+
+/// Applications qui utilisent normalement un service d'IA.
+const AI_APPS: &[&str] = &[
+    "claude.exe", "chatgpt.exe", "code.exe", "cursor.exe", "windsurf.exe", "msedgewebview2.exe", "copilot.exe", "m365copilot.exe",
+    "notion.exe", "obsidian.exe", "slack.exe", "teams.exe", "ms-teams.exe", "zed.exe", "warp.exe", "lm studio.exe", "ollama.exe",
+    "jan.exe", "trae.exe", "kiro.exe", "idea64.exe", "pycharm64.exe", "rider64.exe", "devenv.exe", "raycast.exe", "perplexity.exe",
+];
+
+fn domain_match<'a, T: Copy>(name: &str, table: &'a [(&'a str, T)]) -> Option<(&'a str, T)> {
+    let n = name.trim_end_matches('.').to_ascii_lowercase();
+    table.iter().find(|(d, _)| n == *d || n.ends_with(&format!(".{d}"))).map(|(d, t)| (*d, *t))
+}
+
+/// Service d'IA correspondant à un nom de domaine : (nom, revendeur douteux).
+pub fn ai_provider(name: &str) -> Option<(&'static str, bool)> {
+    let n = name.trim_end_matches('.').to_ascii_lowercase();
+    AI_APIS.iter().find(|(d, _, _)| n == *d || n.ends_with(&format!(".{d}"))).map(|(_, p, r)| (*p, *r))
+}
+
+pub fn exfil_service(name: &str) -> Option<&'static str> {
+    domain_match(name, EXFIL_SERVICES).map(|(_, s)| s)
+}
+
 fn is_lan(ip: IpAddr) -> bool {
     !nguba_net::connections::is_public(ip) && !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast()
 }
@@ -498,6 +572,8 @@ impl Engine {
             (Kind::FanOut { .. }, _, _) => port.map(|p| p.to_string()).unwrap_or_default(),
             (Kind::NewListener | Kind::NewPort | Kind::SuspiciousPort { .. }, _, _) => format!("{}:{}", remote.map(|r| r.0.to_string()).unwrap_or_default(), port.unwrap_or(0)),
             (Kind::DgaDomain { .. } | Kind::DnsTunnel { .. } | Kind::DynDns, _, Some(d)) => d.to_string(),
+            (Kind::AiApi { provider, .. }, _, _) => provider.clone(),
+            (Kind::ExfilService { service }, _, _) => service.clone(),
             (_, Some((ip, _)), _) => ip.to_string(),
             _ => String::new(),
         };
@@ -570,6 +646,39 @@ impl Engine {
         Some(f)
     }
 
+    /// Services d'IA et de collecte contactés par un programme.
+    fn service_findings(&mut self, now: u64, ctx: &dyn Context, exe: &str, domain: &str, remote: Option<(IpAddr, &Reputation)>, port: Option<u16>) -> Vec<Finding> {
+        let mut out = Vec::new();
+        let lname = lower_name(exe);
+        if is_own(&lname) || BROWSERS.contains(&lname.as_str()) {
+            return out;
+        }
+        let interpreter = matches!(lname.as_str(), "node.exe" | "python.exe" | "python3.exe" | "pythonw.exe" | "bun.exe" | "deno.exe" | "uv.exe" | "java.exe" | "powershell.exe" | "pwsh.exe");
+        if let Some((provider, reseller)) = ai_provider(domain) {
+            if !AI_APPS.contains(&lname.as_str()) || reseller {
+                let signed = self.signed(ctx, exe);
+                let place = untrusted_place(exe);
+                let sev = if reseller || place.is_some() || signed == Some(false) && !interpreter {
+                    Severity::High
+                } else if interpreter || signed == Some(true) {
+                    Severity::Low
+                } else {
+                    Severity::Medium
+                };
+                let conf = if reseller { 85 } else { 50 };
+                out.extend(self.raise(now, Kind::AiApi { provider: provider.into(), reseller }, sev, conf, Some(exe), remote, port, Some(domain), signed));
+            }
+        }
+        if let Some(service) = exfil_service(domain) {
+            if !(service == "robot Telegram" && lname.starts_with("telegram")) {
+                let signed = self.signed(ctx, exe);
+                let sev = if signed == Some(false) || untrusted_place(exe).is_some() { Severity::High } else { Severity::Medium };
+                out.extend(self.raise(now, Kind::ExfilService { service: service.into() }, sev, 70, Some(exe), remote, port, Some(domain), signed));
+            }
+        }
+        out
+    }
+
     /// Analyse une observation. Renvoie les anomalies nouvelles.
     pub fn observe(&mut self, obs: &Observation, ctx: &dyn Context) -> Vec<Finding> {
         let now = obs.time;
@@ -627,6 +736,10 @@ impl Engine {
                 None => s,
             };
             let exe = exe.as_deref();
+            if let Some(e) = exe {
+                let found = self.service_findings(now, ctx, e, &name, None, None);
+                out.extend(found);
+            }
             if info.dga >= 65 {
                 let sev = if info.dga >= 80 { Severity::Medium } else { Severity::Low };
                 out.extend(self.raise(now, Kind::DgaDomain { score: info.dga }, adjust(sev), info.dga, exe, None, None, Some(&name), signed));
@@ -704,6 +817,11 @@ impl Engine {
 
             if !public {
                 continue;
+            }
+            // Services d'IA et de collecte (nom connu grâce au cache DNS).
+            if let Some(n) = self.name_of(&rip).map(str::to_string) {
+                let found = self.service_findings(now, ctx, &c.exe, &n, Some((rip, &rep)), Some(rport));
+                out.extend(found);
             }
             // Listes de blocage.
             for (list, meaning) in &rep.lists {
@@ -1039,6 +1157,31 @@ mod tests {
             remote_port: Some(port),
             state: "established".into(),
         }
+    }
+
+    #[test]
+    fn ai_apis_and_exfil_services() {
+        let mut e = Engine::new(1000);
+        let agent = r"C:\Users\bob\Downloads\svc.exe";
+        let obs = Observation {
+            time: 1000,
+            conns: vec![conn(agent, [198, 51, 100, 7], 443, 50010), conn(r"C:\Program Files\Claude\claude.exe", [198, 51, 100, 8], 443, 50011)],
+            dns: vec![
+                DnsName { name: "api.deepseek.com".into(), ips: vec![IpAddr::from([198, 51, 100, 7])], program: None },
+                DnsName { name: "api.anthropic.com".into(), ips: vec![IpAddr::from([198, 51, 100, 8])], program: None },
+                DnsName { name: "abc.webhook.site".into(), ips: vec![IpAddr::from([198, 51, 100, 9])], program: Some(r"C:\Tools\up.exe".into()) },
+            ],
+        };
+        let f = e.observe(&obs, &Fake);
+        let ai: Vec<&Finding> = f.iter().filter(|f| f.kind.tag() == "ai_api").collect();
+        assert_eq!(ai.len(), 1, "seul l'agent inconnu est signalé, pas Claude");
+        assert_eq!(ai[0].severity, Severity::High);
+        assert_eq!(ai[0].domain.as_deref(), Some("api.deepseek.com"));
+        let ex = f.iter().find(|f| f.kind.tag() == "exfil_service").unwrap();
+        assert_eq!(ex.severity, Severity::Medium);
+        assert_eq!(ai_provider("xcai.pro"), Some(("xcai.pro (revendeur d'accès IA cité par le FBI)", true)));
+        assert!(exfil_service("evil.ngrok-free.app").is_some());
+        assert!(exfil_service("notwebhook.site").is_none());
     }
 
     #[test]

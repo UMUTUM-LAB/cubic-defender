@@ -78,6 +78,37 @@ pub(crate) fn to_dos(devices: &[(String, String)], p: &str) -> Option<String> {
 
 const SESSION: &str = "Nguba-KernelFile";
 
+/// Fichiers pièges surveillés (chemins DOS en minuscules) et file d'envoi
+/// des ouvertures (pid, chemin) vers le bouclier.
+type DecoyWatch = (std::sync::RwLock<std::collections::HashSet<String>>, Mutex<Option<std::sync::mpsc::Sender<(u32, String)>>>);
+static DECOYS: std::sync::OnceLock<DecoyWatch> = std::sync::OnceLock::new();
+
+fn decoy_watch() -> &'static DecoyWatch {
+    DECOYS.get_or_init(|| (Default::default(), Mutex::new(None)))
+}
+
+/// Remplace la liste des fichiers pièges surveillés.
+pub fn set_decoy_watch(paths: Vec<String>, tx: std::sync::mpsc::Sender<(u32, String)>) {
+    let w = decoy_watch();
+    *w.0.write().unwrap() = paths.into_iter().map(|p| p.to_lowercase()).collect();
+    *w.1.lock().unwrap() = Some(tx);
+}
+
+fn decoy_check(pid: u32, dos: &str) {
+    let w = decoy_watch();
+    let set = w.0.read().unwrap();
+    if set.is_empty() {
+        return;
+    }
+    let l = dos.to_lowercase();
+    if set.contains(&l) {
+        drop(set);
+        if let Some(tx) = w.1.lock().unwrap().as_ref() {
+            let _ = tx.send((pid, dos.to_string()));
+        }
+    }
+}
+
 /// Arrête une session ETW restée ouverte (service arrêté brutalement...).
 pub fn stop_session() {
     let _ = ferrisetw::trace::stop_trace_by_name(SESSION);
@@ -109,6 +140,7 @@ impl EtwAttribution {
                 EV_CREATE | EV_CREATE_NEW => {
                     if let (Some(o), Ok(name)) = (obj, parser.try_parse::<String>("FileName")) {
                         if let Some(dos) = to_dos(&devs, &name) {
+                            decoy_check(pid, &dos);
                             s.objects.insert(o, (pid, dos));
                             if id == EV_CREATE_NEW {
                                 let key = s.objects[&o].1.to_lowercase();

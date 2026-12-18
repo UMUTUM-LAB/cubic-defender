@@ -60,6 +60,7 @@ function show(view) {
   if (view === "advanced") loadAdvanced();
   if (view === "about") loadAbout();
   if (view === "bases" && window.loadBases) window.loadBases();
+  if (view === "shield" && window.loadShield) window.loadShield();
   if (view === "settings") { loadSettings(); checkAppUpdate(false); }
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
@@ -1640,6 +1641,10 @@ document.addEventListener("click", async (ev) => {
   }
 });
 function renderEvent(e) {
+  if (["decoy_touched", "logon_attack", "posture_changed", "learned"].includes(e.event) && window.shieldEventHtml) {
+    const h = window.shieldEventHtml(e);
+    return `<li><div class="when">${fmtDate(e.time)}</div><div class="what">${h.replace(/^<li[^>]*>/, "").replace(/<\/li>$/, "").replace(/<span class="when">[^<]*<\/span>/, "")}</div></li>`;
+  }
   if (e.event === "exploit_behavior" || e.event === "risky_file" || e.event === "files_restored" || e.event === "script_threat") {
     return `<li><div class="when">${fmtDate(e.time)}</div><div class="what">${advEventHtml(e)}</div></li>`;
   }
