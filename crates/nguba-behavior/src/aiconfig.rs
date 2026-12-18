@@ -270,8 +270,8 @@ pub fn inventory(home: &Path, appdata: &Path, now: u64) -> Inventory {
         }
         // Consignes cachées n'importe où dans le fichier.
         let a = promptguard::analyze(&text);
-        for s in inv.servers[before..].to_vec() {
-            server_risks(&s, None, &mut inv.risks);
+        for s in &inv.servers[before..] {
+            server_risks(s, None, &mut inv.risks);
         }
         if a.score >= promptguard::SUSPECT {
             risk(&mut inv.risks, "haute", app, "", &file, format!("le fichier contient des consignes cachées pour l'agent ({})", a.reasons.first().map(|r| r.text.as_str()).unwrap_or("")));

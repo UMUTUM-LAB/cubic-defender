@@ -388,7 +388,7 @@ impl Correlator {
         if !p.parent_image.is_empty() && !self.procs.contains_key(&p.parent_pid) {
             self.procs.insert(p.parent_pid, Proc { ppid: 0, image: p.parent_image.clone(), cmdline: String::new(), seen: now });
         }
-        if self.procs.len() % 256 == 0 {
+        if self.procs.len().is_multiple_of(256) {
             self.prune(now);
         }
         let mut out = Vec::new();
