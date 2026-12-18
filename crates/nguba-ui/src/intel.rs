@@ -121,3 +121,8 @@ pub async fn intel_apply(action: Action) -> Result<String, String> {
 pub async fn intel_active() -> Result<respond::Active, String> {
     background(respond::active).await
 }
+
+/// Vue d'ensemble actuelle (pour le rapport comportemental).
+pub fn overview_now() -> nguba_intel::Overview {
+    engine().lock().unwrap().overview(nguba_net::now_secs())
+}

@@ -22,6 +22,7 @@ use std::time::Duration;
 
 mod planner;
 mod selfprotect;
+mod shield;
 mod traffic;
 #[cfg(windows)]
 mod exploitguard;
@@ -120,6 +121,29 @@ enum Command {
         /// Bases de signatures communautaires (YARA Forge) : on ou off
         #[arg(long)]
         community_rules: Option<String>,
+        /// Garde contre les attaques automatisées (agents d'IA, ARTEX) : on ou off
+        #[arg(long)]
+        agent_guard: Option<String>,
+        /// Fichiers pièges dans les profils : on ou off
+        #[arg(long)]
+        decoys: Option<String>,
+        /// Surveillance des essais de mots de passe en rafale : on ou off
+        #[arg(long)]
+        logon_watch: Option<String>,
+        /// Blocage 24 h des adresses qui essaient des mots de passe en rafale : on ou off
+        #[arg(long)]
+        auto_block: Option<String>,
+        /// Posture adaptative et apprentissage : on ou off
+        #[arg(long)]
+        adaptive: Option<String>,
+    },
+    /// Oublie un indicateur appris (fausse alerte) : programme, empreinte ou adresse
+    Forget {
+        /// exe_path, exe_sha256, ip ou domain
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        value: String,
     },
     /// Installe une nouvelle version téléchargée par l'interface (administrateur)
     AppUpdate {
@@ -191,7 +215,7 @@ fn run(cli: Cli) -> Result<()> {
             monitor.stop();
             Ok(())
         }
-        Command::Configure { schedule, frequency, day, time, usb, new_apps, exfil_mb, exploit_guard, exploit_block, risk, risk_alert, risk_quarantine, vault, vault_gb, auto_restore, community_rules } => {
+        Command::Configure { schedule, frequency, day, time, usb, new_apps, exfil_mb, exploit_guard, exploit_block, risk, risk_alert, risk_quarantine, vault, vault_gb, auto_restore, community_rules, agent_guard, decoys, logon_watch, auto_block, adaptive } => {
             let mut cfg = Config::load_or_create(&cfg_path).with_context(|| format!("lecture de {}", cfg_path.display()))?;
             let s = &mut cfg.schedule;
             match schedule.as_deref() {
@@ -283,11 +307,54 @@ fn run(cli: Cli) -> Result<()> {
             if let Some(v) = auto_restore {
                 a.vault.auto_restore = onoff(&v, "auto-restore")?;
             }
+            if let Some(v) = agent_guard {
+                a.agent_guard = onoff(&v, "agent-guard")?;
+            }
+            if let Some(v) = decoys {
+                a.decoys = onoff(&v, "decoys")?;
+            }
+            if let Some(v) = logon_watch {
+                a.logon_watch = onoff(&v, "logon-watch")?;
+            }
+            if let Some(v) = auto_block {
+                a.auto_block_attackers = onoff(&v, "auto-block")?;
+            }
+            if let Some(v) = adaptive {
+                a.adaptive = onoff(&v, "adaptive")?;
+            }
             cfg.save(&cfg_path).with_context(|| format!("écriture de {}", cfg_path.display()))?;
             println!(
                 "Réglages enregistrés : {}",
                 serde_json::to_string(&serde_json::json!({ "schedule": cfg.schedule, "usb_autoscan": cfg.usb_autoscan, "privacy": cfg.privacy, "advanced": cfg.advanced }))?
             );
+            Ok(())
+        }
+        Command::Forget { kind, value } => {
+            anyhow::ensure!(["exe_path", "exe_sha256", "ip", "domain"].contains(&kind.as_str()), "--kind attend exe_path, exe_sha256, ip ou domain");
+            let f = shield::posture_file();
+            let mut p = nguba_behavior::posture::Posture::load(&f);
+            let removed = p.forget(&kind, &value);
+            // Un programme oublié : son empreinte aussi.
+            if kind == "exe_path" {
+                if let Ok(data) = std::fs::read(&value) {
+                    p.forget("exe_sha256", &nguba_engine::sha256_hex(&data));
+                }
+            }
+            p.save(&f).with_context(|| format!("écriture de {}", f.display()))?;
+            // Service en marche : il applique l'oubli à sa prochaine vérification (1 min).
+            let mut req = std::fs::read_to_string(shield::forget_file()).unwrap_or_default();
+            req.push_str(&format!("{kind}\t{}\n", value.trim().to_lowercase()));
+            if kind == "exe_path" {
+                if let Ok(data) = std::fs::read(&value) {
+                    req.push_str(&format!("exe_sha256\t{}\n", nguba_engine::sha256_hex(&data)));
+                }
+            }
+            let _ = std::fs::write(shield::forget_file(), req);
+            #[cfg(windows)]
+            if kind == "ip" {
+                let _ = shield::unblock_ip(&value);
+            }
+            println!("{}", if removed { "Indicateur oublié." } else { "Indicateur inconnu." });
             Ok(())
         }
         #[cfg(windows)]
@@ -326,6 +393,8 @@ pub struct Protection {
     guard: Option<exploitguard::ExploitGuard>,
     #[cfg(windows)]
     amsi: Option<amsiwatch::AmsiWatch>,
+    #[cfg(windows)]
+    logons: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Protection {
@@ -349,6 +418,9 @@ impl Protection {
             drop(self.guard.take());
             exploitguard::stop_session();
             drop(self.amsi.take());
+            if let Some(l) = self.logons.take() {
+                let _ = l.join();
+            }
             amsiwatch::stop_session();
             winetw::stop_session();
         }
@@ -450,6 +522,8 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
         }
     });
 
+    // Posture adaptative et apprentissage : chaque événement passe par le bouclier.
+    let sink = shield::wrap(sink, cfg.advanced.adaptive);
     let monitor = Arc::new(Mutex::new(Some(build_monitor(cfg, sink.clone())?)));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
@@ -513,6 +587,24 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
     let guard = exploitguard::start(&cfg.advanced, sink.clone());
     #[cfg(windows)]
     let amsi = amsiwatch::start(&cfg.advanced, cfg.extra_rules_dir.clone(), sink.clone());
+    // Fichiers pièges : création, puis surveillance des ouvertures (ETW Kernel-File).
+    shield::setup_decoys(cfg.advanced.decoys, &sink);
+    #[cfg(windows)]
+    if cfg.advanced.decoys {
+        let list = shield::global().decoys.read().unwrap().watch_list();
+        if !list.is_empty() && etw(&sink).is_some() {
+            let (tx, rx) = std::sync::mpsc::channel::<(u32, String)>();
+            winetw::set_decoy_watch(list, tx);
+            let sink = sink.clone();
+            let _ = std::thread::Builder::new().name("decoy-watch".into()).spawn(move || {
+                while let Ok((pid, path)) = rx.recv() {
+                    shield::on_decoy_open(pid, &path, &sink);
+                }
+            });
+        }
+    }
+    #[cfg(windows)]
+    let logons = (cfg.advanced.logon_watch || cfg.advanced.adaptive).then(|| shield::start_logon_watch(cfg.advanced.logon_watch, cfg.advanced.auto_block_attackers, sink.clone(), stop.clone()));
     Ok(Protection {
         monitor,
         stop,
@@ -523,6 +615,8 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
         guard,
         #[cfg(windows)]
         amsi,
+        #[cfg(windows)]
+        logons,
     })
 }
 
@@ -608,6 +702,22 @@ fn print_event(ev: &MonitorEvent) {
         MonitorEvent::VaultReady { files, bytes, seconds, .. } => {
             println!("COFFRE   première sauvegarde : {files} fichier(s), {} Mo en {seconds:.0} s", bytes / 1_048_576)
         }
+        MonitorEvent::DecoyTouched { image, path, title, actions, .. } => {
+            println!("PIÈGE    {title}");
+            println!("         {image} -> {}", path.display());
+            for a in actions {
+                println!("         -> {a}");
+            }
+        }
+        MonitorEvent::DecoysReady { created, total, .. } => println!("PIÈGES   {} créé(s), {total} en place", created.len()),
+        MonitorEvent::LogonAttack { finding, actions, .. } => {
+            println!("CONNEXIONS [{}] {}", finding.severity, finding.title);
+            for a in actions {
+                println!("         -> {a}");
+            }
+        }
+        MonitorEvent::PostureChanged { from, to, cause, .. } => println!("POSTURE  {} -> {} ({cause})", from.label(), to.label()),
+        MonitorEvent::Learned { kind, value, reason, .. } => println!("APPRIS   {kind} {value} ({reason})"),
         MonitorEvent::Stopped => println!("Protection arrêtée."),
     }
 }
