@@ -2714,7 +2714,7 @@ const RISK_GRADE = { faible: "A", moyen: "C", eleve: "E" };
 // Avis du modèle d'apprentissage : jauge de probabilité avec les deux seuils calibrés.
 const ML_ABOUT = {
   "EMBER2024": "1,2 million de programmes de 2023-2024",
-  "SOREL-20M": "1,2 million de programmes de 2017-2018, avec l’autorisation de Sophos",
+  "SOREL-20M": "1,2 million de programmes de 2017-2018 (Sophos-ReversingLabs)",
 };
 function mlBar(m) {
   const pct = Math.min(99, Math.floor(m.probability * 100));
