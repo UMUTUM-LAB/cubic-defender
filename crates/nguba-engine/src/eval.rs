@@ -215,7 +215,7 @@ fn run_corpus(engine: &Engine, roots: &[PathBuf], cancel: &AtomicBool, keep_hits
                     }
                     if o.level == "eleve" {
                         c.ml_high += 1;
-                        why.push(format!("modèle d'apprentissage : probabilité {:.3}", o.probability));
+                        why.push(format!("modèle d'apprentissage {} : probabilité {:.3}", o.model, o.probability));
                     }
                 }
                 if rr.score >= risk::HIGH {

@@ -939,6 +939,10 @@ main > .view { max-width: 1440px; margin-left: auto; margin-right: auto; }
 .ml-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: linear-gradient(90deg, var(--ok), var(--warn) 85%, var(--bad)); }
 .ml-bar em { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); opacity: .6; }
 .ml-gauge p { margin: 0; }
+.ml-model { margin-top: 8px; }
+.ml-model .ml-gauge-top strong { font-size: 14px; }
+.ml-model .ml-gauge-top small { font-size: 11px; margin-left: 6px; }
+.ml-gauge .ml-model.bad .ml-gauge-top strong { color: var(--bad); } .ml-gauge .ml-model.warn .ml-gauge-top strong { color: var(--warn); } .ml-gauge .ml-model.ok .ml-gauge-top strong { color: var(--ok); }
 .risk-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .risk-reasons li { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--panel-2) 70%, transparent); border: 1px solid var(--line); font-size: 13px; }
 .risk-reasons li b { flex: none; width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: var(--warn); }

@@ -11,9 +11,10 @@
 //! une signature valide en retire) : il est explicable (chaque point a une
 //! raison lisible). Score sur 100 : < 30 faible, 30-59 moyen, ≥ 60 élevé.
 //!
-//! Un des indices vient d'un modèle entraîné (crate `nguba-ml`, arbres de
-//! décision appris sur les caractéristiques publiques d'EMBER2024) : sa
-//! probabilité ajoute au plus 30 points, sans décider seule : un programme
+//! Un des indices vient de deux modèles entraînés (crate `nguba-ml`, arbres
+//! de décision appris sur les caractéristiques publiques d'EMBER2024, et sur
+//! celles de SOREL-20M avec l'autorisation écrite de Sophos Limited) : leur
+//! avis ajoute au plus 30 points, sans décider seul : un programme
 //! sain non signé jugé suspect par le modèle reste sous le seuil « élevé »
 //! s'il ne présente pas d'autre indice de comportement.
 //!
@@ -53,13 +54,32 @@ pub struct RiskReport {
     pub ml: Option<MlOpinion>,
 }
 
-/// Avis du modèle d'apprentissage sur un exécutable.
+/// Avis des modèles d'apprentissage sur un exécutable. `probability` et
+/// `level` sont ceux du modèle le plus inquiet ; `models` donne le détail.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct MlOpinion {
     /// Probabilité estimée d'être malveillant (0 à 1).
     pub probability: f64,
     /// `faible`, `moyen` ou `eleve` selon les seuils calibrés du modèle.
     pub level: &'static str,
+    /// Nom du modèle qui donne cet avis.
+    #[serde(default)]
+    pub model: String,
+    /// Avis de chaque modèle intégré.
+    #[serde(default)]
+    pub models: Vec<ModelOpinion>,
+}
+
+/// Avis d'un seul modèle.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ModelOpinion {
+    /// « EMBER2024 » ou « SOREL-20M ».
+    pub name: String,
+    pub probability: f64,
+    pub level: &'static str,
+    /// Seuils calibrés (0,1 % et 0,01 % de faux positifs).
+    pub threshold_medium: f64,
+    pub threshold_high: f64,
 }
 
 /// Points ajoutés quand le modèle juge le programme très suspect / suspect.
@@ -68,18 +88,43 @@ pub const ML_POINTS_MEDIUM: i32 = 15;
 /// Plafond commun aux indices de structure et au modèle d'apprentissage.
 pub const ML_STRUCT_CAP: i32 = 35;
 
-/// Avis du modèle intégré sur un contenu PE.
+fn level_rank(l: &str) -> u8 {
+    match l {
+        "eleve" => 2,
+        "moyen" => 1,
+        _ => 0,
+    }
+}
+
+/// Avis des modèles intégrés sur un contenu PE. Chaque modèle est calibré
+/// à 0,1 % (moyen) et 0,01 % (élevé) de faux positifs ; l'avis retenu est
+/// le plus inquiet des deux. Mesuré sur 2 435 programmes sains : aucun
+/// n'est signalé ; sur 1 099 programmes sains compressés par UPX, SOREL
+/// n'ajoute aucun signalement à ceux d'EMBER2024.
 pub fn ml_opinion(data: &[u8]) -> Option<MlOpinion> {
-    let m = nguba_ml::Model::embedded()?;
-    let p = m.score_bytes(data)?;
-    let level = if p >= m.meta.threshold_high {
-        "eleve"
-    } else if p >= m.meta.threshold_medium {
-        "moyen"
-    } else {
-        "faible"
-    };
-    Some(MlOpinion { probability: p, level })
+    let models: Vec<ModelOpinion> = nguba_ml::Model::embedded_all()
+        .into_iter()
+        .filter_map(|m| {
+            let p = m.score_bytes(data)?;
+            let level = if p >= m.meta.threshold_high {
+                "eleve"
+            } else if p >= m.meta.threshold_medium {
+                "moyen"
+            } else {
+                "faible"
+            };
+            let name = if m.meta.name.is_empty() { "EMBER2024".to_string() } else { m.meta.name.clone() };
+            Some(ModelOpinion { name, probability: p, level, threshold_medium: m.meta.threshold_medium, threshold_high: m.meta.threshold_high })
+        })
+        .collect();
+    // Le plus inquiet : niveau, puis position par rapport au seuil moyen.
+    let top = models.iter().max_by(|a, b| {
+        (level_rank(a.level), a.probability / a.threshold_medium)
+            .partial_cmp(&(level_rank(b.level), b.probability / b.threshold_medium))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    let (probability, level, model) = (top.probability, top.level, top.name.clone());
+    Some(MlOpinion { probability, level, model, models })
 }
 
 pub fn level_of(score: u32) -> &'static str {
@@ -266,9 +311,15 @@ pub fn assess_bytes(name: &str, location: &str, data: &[u8]) -> Option<RiskRepor
     let ml = ml_opinion(data);
     if let Some(o) = &ml {
         let pct = (o.probability * 100.0).floor().min(99.0);
+        let alarmed: Vec<&str> = o.models.iter().filter(|m| m.level != "faible").map(|m| m.name.as_str()).collect();
+        let who = match alarmed.len() {
+            0 | 1 => format!("le modèle d'apprentissage {}", o.model),
+            _ => format!("les modèles d'apprentissage {}", alarmed.join(" et ")),
+        };
+        let verb = if alarmed.len() > 1 { "jugent" } else { "juge" };
         let item = match o.level {
-            "eleve" => Some((ML_POINTS_HIGH, format!("le modèle d'apprentissage le juge très semblable aux logiciels malveillants connus (probabilité {pct:.0} %)"))),
-            "moyen" => Some((ML_POINTS_MEDIUM, format!("le modèle d'apprentissage le juge semblable à des logiciels malveillants connus (probabilité {pct:.0} %)"))),
+            "eleve" => Some((ML_POINTS_HIGH, format!("{who} le {verb} très semblable aux logiciels malveillants connus (probabilité {pct:.0} %)"))),
+            "moyen" => Some((ML_POINTS_MEDIUM, format!("{who} le {verb} semblable à des logiciels malveillants connus (probabilité {pct:.0} %)"))),
             _ => None,
         };
         if let Some((pts, text)) = item {

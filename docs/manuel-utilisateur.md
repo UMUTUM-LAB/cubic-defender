@@ -305,4 +305,4 @@ Nguba est créé par **METSIEM Éric Gabriel**, distribué sous licence Apache 2
 
 ![À propos](images/25-a-propos.jpg)
 
-Composants et données tiers : moteur YARA-X (VirusTotal, BSD-3-Clause), règles YARA de ReversingLabs (MIT), géolocalisation IP by DB-IP (CC BY 4.0), fond de carte Natural Earth (domaine public), liste Feodo Tracker d'abuse.ch (CC0), données de vulnérabilités du NVD (ce produit utilise l'API du NVD mais n'est ni approuvé ni certifié par le NVD) et catalogue KEV de la CISA.
+Composants et données tiers : moteur YARA-X (VirusTotal, BSD-3-Clause), règles YARA de ReversingLabs (MIT), données d'apprentissage EMBER2024 (Apache 2.0) et SOREL-20M (Sophos-ReversingLabs, utilisé avec l'autorisation écrite de Sophos Limited ; Sophos est une marque déposée de Sophos Limited), géolocalisation IP by DB-IP (CC BY 4.0), fond de carte Natural Earth (domaine public), liste Feodo Tracker d'abuse.ch (CC0), données de vulnérabilités du NVD (ce produit utilise l'API du NVD mais n'est ni approuvé ni certifié par le NVD) et catalogue KEV de la CISA.

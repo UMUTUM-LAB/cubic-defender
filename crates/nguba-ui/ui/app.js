@@ -2712,13 +2712,24 @@ $("#btn-exp-test").addEventListener("click", async () => {
 const RISK_TEXT = { faible: "Risque faible", moyen: "Risque moyen", eleve: "Risque élevé" };
 const RISK_GRADE = { faible: "A", moyen: "C", eleve: "E" };
 // Avis du modèle d'apprentissage : jauge de probabilité avec les deux seuils calibrés.
+const ML_ABOUT = {
+  "EMBER2024": "1,2 million de programmes de 2023-2024",
+  "SOREL-20M": "1,2 million de programmes de 2017-2018, avec l’autorisation de Sophos",
+};
+function mlBar(m) {
+  const pct = Math.min(99, Math.floor(m.probability * 100));
+  const cls = { eleve: "bad", moyen: "warn" }[m.level] || "ok";
+  const word = { eleve: "très suspect", moyen: "suspect" }[m.level] || "rassurant";
+  return `<div class="ml-model ${cls}"><div class="ml-gauge-top"><span>${esc(m.name)} <small class="muted">${esc(ML_ABOUT[m.name] || "")}</small></span><strong>${pct} % · ${word}</strong></div>
+    <div class="ml-bar"><i style="width:${Math.max(2, m.probability * 100).toFixed(1)}%"></i><em style="left:${(m.threshold_medium * 100).toFixed(1)}%" title="seuil « suspect »"></em><em style="left:${(m.threshold_high * 100).toFixed(1)}%" title="seuil « très suspect »"></em></div></div>`;
+}
 function mlGauge(ml) {
   if (!ml) return "";
-  const pct = Math.min(99, Math.floor(ml.probability * 100));
+  const models = ml.models && ml.models.length ? ml.models : [{ name: ml.model || "EMBER2024", probability: ml.probability, level: ml.level, threshold_medium: 0.967, threshold_high: 0.996 }];
   const lvl = { eleve: ["bad", "Très semblable à des logiciels malveillants connus"], moyen: ["warn", "Semblable à des logiciels malveillants connus"] }[ml.level] || ["ok", "Ne ressemble pas aux logiciels malveillants connus"];
-  return `<div class="ml-gauge ${lvl[0]}"><div class="ml-gauge-top"><span>Modèle d'apprentissage</span><strong>${pct} %</strong></div>
-    <div class="ml-bar"><i style="width:${Math.max(2, ml.probability * 100).toFixed(1)}%"></i><em style="left:96.7%" title="seuil « suspect »"></em><em style="left:99.6%" title="seuil « très suspect »"></em></div>
-    <p class="small-text">${lvl[1]}. Entraîné sur plus d’un million de programmes (EMBER2024), il se trompe environ 1 fois sur 1 000 avec les programmes sains au seuil « suspect ».</p></div>`;
+  return `<div class="ml-gauge ${lvl[0]}"><div class="ml-gauge-top"><span>Modèles d'apprentissage</span><strong>${lvl[1]}</strong></div>
+    ${models.map(mlBar).join("")}
+    <p class="small-text">Deux modèles entraînés sur des programmes différents. Chacun se trompe environ 1 fois sur 1 000 avec les programmes sains au seuil « suspect » ; l’avis retenu est le plus inquiet des deux.</p></div>`;
 }
 function renderRisk(path, r) {
   const out = $("#risk-out");

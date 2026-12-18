@@ -28,6 +28,15 @@ use std::sync::OnceLock;
 /// Seuils et mesures du modèle intégré.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelMeta {
+    /// Jeu de caractéristiques attendu : `ember2024` (vecteur [`vector`],
+    /// valeur par défaut) ou `ember2018` (vecteur EMBER v2 de [`ember18`],
+    /// celui de SOREL-20M).
+    #[serde(default = "default_features")]
+    pub features: String,
+    /// Nom court affiché (« EMBER2024 », « SOREL-20M »).
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
     pub layout_version: u32,
     /// Probabilité à partir de laquelle le fichier est jugé très suspect.
     pub threshold_high: f64,
@@ -40,6 +49,10 @@ pub struct ModelMeta {
     pub metrics: serde_json::Value,
 }
 
+fn default_features() -> String {
+    "ember2024".into()
+}
+
 pub struct Model {
     pub gbdt: gbdt::Gbdt,
     pub meta: ModelMeta,
@@ -47,15 +60,35 @@ pub struct Model {
 
 static MODEL_GZ: &[u8] = include_bytes!("../model/model.txt.gz");
 static META: &str = include_str!("../model/meta.json");
+/// Modèle entraîné sur SOREL-20M (Sophos-ReversingLabs), utilisé avec
+/// l'autorisation écrite de Sophos Limited.
+static SOREL_GZ: &[u8] = include_bytes!("../model/sorel.txt.gz");
+static SOREL_META: &str = include_str!("../model/sorel-meta.json");
+
+fn load_gz(gz: &[u8], meta: &str) -> Option<Model> {
+    if gz.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(gz).read_to_string(&mut text).ok()?;
+    Model::load(&text, meta).ok()
+}
 
 impl Model {
     pub fn load(model_text: &str, meta_json: &str) -> Result<Model, String> {
         let meta: ModelMeta = serde_json::from_str(meta_json).map_err(|e| e.to_string())?;
-        if meta.layout_version != vector::LAYOUT_VERSION {
-            return Err(format!("modèle prévu pour la disposition {} (attendu {})", meta.layout_version, vector::LAYOUT_VERSION));
-        }
+        let dim = match meta.features.as_str() {
+            "ember2024" => {
+                if meta.layout_version != vector::LAYOUT_VERSION {
+                    return Err(format!("modèle prévu pour la disposition {} (attendu {})", meta.layout_version, vector::LAYOUT_VERSION));
+                }
+                vector::DIM
+            }
+            "ember2018" => ember18::DIM,
+            f => return Err(format!("jeu de caractéristiques inconnu : {f}")),
+        };
         let gbdt = gbdt::Gbdt::parse(model_text)?;
-        if gbdt.max_feature_idx + 1 > vector::DIM {
+        if gbdt.max_feature_idx + 1 > dim {
             return Err("modèle incompatible avec le vecteur".into());
         }
         Ok(Model { gbdt, meta })
@@ -65,20 +98,29 @@ impl Model {
     /// incompatible : l'analyse continue alors sans lui).
     pub fn embedded() -> Option<&'static Model> {
         static M: OnceLock<Option<Model>> = OnceLock::new();
-        M.get_or_init(|| {
-            if MODEL_GZ.is_empty() {
-                return None;
-            }
-            let mut text = String::new();
-            flate2::read::GzDecoder::new(MODEL_GZ).read_to_string(&mut text).ok()?;
-            Model::load(&text, META).ok()
-        })
-        .as_ref()
+        M.get_or_init(|| load_gz(MODEL_GZ, META)).as_ref()
+    }
+
+    /// Second modèle intégré, entraîné sur SOREL-20M (programmes de 2017 à
+    /// 2019, complète EMBER2024 qui couvre 2023-2024).
+    pub fn embedded_sorel() -> Option<&'static Model> {
+        static M: OnceLock<Option<Model>> = OnceLock::new();
+        M.get_or_init(|| load_gz(SOREL_GZ, SOREL_META)).as_ref()
+    }
+
+    /// Tous les modèles intégrés utilisables.
+    pub fn embedded_all() -> Vec<&'static Model> {
+        [Model::embedded(), Model::embedded_sorel()].into_iter().flatten().collect()
     }
 
     /// Probabilité (0 à 1) qu'un exécutable PE soit malveillant ; `None`
     /// si le contenu n'est pas un PE lisible.
     pub fn score_bytes(&self, data: &[u8]) -> Option<f64> {
+        if self.meta.features == "ember2018" {
+            // Mêmes fichiers que pour EMBER2024 : seulement les PE lisibles.
+            pe::Pe::parse(data).ok()?;
+            return Some(self.gbdt.predict(&ember18::vector(data)));
+        }
         let raw = raw::RawFeatures::from_bytes(data)?;
         if !raw.is_pe() {
             return None;
@@ -137,6 +179,17 @@ mod tests {
         assert_eq!(r.strings.string_counts.get("base64string"), Some(&1.0));
         assert_eq!(r.strings.string_counts.get("url"), Some(&1.0));
         assert_eq!(r.strings.string_counts.get("registry_key"), Some(&1.0));
+    }
+
+    #[test]
+    fn modele_sorel_integre_charge() {
+        let m = Model::embedded_sorel().expect("modèle SOREL intégré");
+        assert_eq!(m.meta.features, "ember2018");
+        assert_eq!(m.meta.name, "SOREL-20M");
+        assert!(m.gbdt.num_trees() > 100);
+        assert!(m.meta.threshold_high >= m.meta.threshold_medium);
+        assert!(m.score_bytes(b"pas un programme").is_none());
+        assert_eq!(Model::embedded_all().len(), 2);
     }
 
     #[test]

@@ -19,6 +19,13 @@ Composants et données tiers :
   https://github.com/FutureComputing4AI/EMBER2024), licence Apache 2.0. Aucun
   exécutable n'a été utilisé : seulement les caractéristiques publiées. Le format des
   caractéristiques et les expressions recherchées dans les chaînes reprennent EMBER.
+- Comprend un modèle entraîné sur le jeu de données SOREL-20M (Sophos-ReversingLabs,
+  https://github.com/sophos/SOREL-20M), utilisé avec l'autorisation écrite de Sophos
+  Limited (crates/nguba-ml/model/sorel.txt.gz). Seules les caractéristiques publiées
+  ont été utilisées, aucun exécutable. Sophos est une marque déposée de Sophos Limited.
+  Le calcul des caractéristiques (crates/nguba-ml/src/ember18.rs) reproduit EMBER v2 et
+  la bibliothèque LIEF 0.10.1 ; les tables de numéros d'ordre (lief_ord.rs) viennent de
+  LIEF (Quarkslab), licence Apache 2.0.
 - Table des fonctions importées par numéro d'ordre (oleaut32, ws2_32, wsock32) et
   règles de lecture du format PE reprises de pefile (Ero Carrera), licence MIT.
 - IP Geolocation by DB-IP (https://db-ip.com), licence CC BY 4.0.
