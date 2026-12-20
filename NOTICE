@@ -28,6 +28,12 @@ Composants et données tiers :
   LIEF (Quarkslab), licence Apache 2.0.
 - Table des fonctions importées par numéro d'ordre (oleaut32, ws2_32, wsock32) et
   règles de lecture du format PE reprises de pefile (Ero Carrera), licence MIT.
+- Assistant vocal (téléchargés à son activation, jamais inclus dans l'installateur) :
+  whisper.cpp (Georgi Gerganov et contributeurs, https://github.com/ggml-org/whisper.cpp)
+  et les poids du modèle Whisper d'OpenAI, licence MIT, via whisper-rs (Unlicense) ;
+  modèle d'empreinte vocale WeSpeaker ResNet34-LM (projet WeSpeaker,
+  https://github.com/wenet-e2e/wespeaker, entraîné sur VoxCeleb2), licence CC BY 4.0,
+  exécuté avec tract (Sonos, MIT/Apache 2.0) ; capture du micro avec cpal (Apache 2.0).
 - IP Geolocation by DB-IP (https://db-ip.com), licence CC BY 4.0.
 - Fond de carte Natural Earth (https://www.naturalearthdata.com), domaine public.
 - Ce produit utilise l'API du NVD mais n'est ni approuvé ni certifié par le NVD.

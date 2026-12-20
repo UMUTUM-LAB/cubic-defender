@@ -23,6 +23,21 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum OwnerVoiceAction {
+    /// Enregistre l'empreinte vocale du propriétaire (produite par l'interface).
+    /// Il n'existe pas de commande pour la supprimer.
+    Definir {
+        /// Profil encodé par l'interface
+        profil: String,
+        /// Remplace l'empreinte existante (nouvel enregistrement de la voix)
+        #[arg(long)]
+        remplacer: bool,
+    },
+    /// Indique si une voix de propriétaire est enregistrée
+    Etat,
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Analyse des fichiers ou dossiers
     Scan {
@@ -109,6 +124,12 @@ enum Command {
     Firewall {
         #[command(subcommand)]
         action: FirewallAction,
+    },
+    /// Voix du propriétaire (super admin de l'assistant vocal), en administrateur
+    #[command(name = "voix-proprietaire")]
+    OwnerVoice {
+        #[command(subcommand)]
+        action: OwnerVoiceAction,
     },
     /// Protection avancée : score de risque, garde anti-exploit, coffre anti-rançongiciel
     Protect {
@@ -725,6 +746,27 @@ fn run() -> Result<ExitCode> {
         Command::Privacy { action } => run_privacy(action),
         Command::Firewall { action } => run_firewall(action),
         Command::Protect { action } => run_protect(action),
+
+        Command::OwnerVoice { action } => {
+            let dir = nguba_engine::data_dir();
+            let path = nguba_voice::owner::path(&dir);
+            match action {
+                OwnerVoiceAction::Etat => match nguba_voice::owner::load(&dir) {
+                    Some(p) => println!("Voix du propriétaire enregistrée : {} ({} phrases, qualité {:.2}).", p.name, p.phrases, p.quality),
+                    None => println!("Aucune voix de propriétaire enregistrée."),
+                },
+                OwnerVoiceAction::Definir { profil, remplacer } => {
+                    let p = nguba_voice::owner::OwnerProfile::decode(&profil).map_err(|e| anyhow::anyhow!(e))?;
+                    if path.exists() && !remplacer {
+                        anyhow::bail!("Une voix de propriétaire est déjà enregistrée ; utilisez --remplacer pour la réenregistrer.");
+                    }
+                    nguba_engine::safefs::create_dirs_no_links(&dir)?;
+                    nguba_engine::safefs::write_verified(&path, &serde_json::to_vec_pretty(&p)?, true)?;
+                    println!("Voix du propriétaire enregistrée : {}.", p.name);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
 
         Command::Quarantine { action } => {
             let vault = Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?;
