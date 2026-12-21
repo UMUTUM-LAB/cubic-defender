@@ -20,7 +20,7 @@ fn read_wav(p: &std::path::Path) -> Vec<f32> {
         let id = &b[i..i + 4];
         let len = u32::from_le_bytes(b[i + 4..i + 8].try_into().unwrap()) as usize;
         if id == b"data" {
-            return b[i + 8..(i + 8 + len).min(b.len())].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+            return b[i + 8..(i + 8 + len).min(b.len())].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect();
         }
         i += 8 + len + (len & 1);
     }
