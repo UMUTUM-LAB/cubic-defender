@@ -19,6 +19,7 @@ nguba-privacy = { path = "../nguba-privacy" }
 nguba-monitor = { path = "../nguba-monitor" }
 nguba-behavior = { path = "../nguba-behavior" }
 nguba-intel = { path = "../nguba-intel" }
+nguba-voice = { path = "../nguba-voice" }
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

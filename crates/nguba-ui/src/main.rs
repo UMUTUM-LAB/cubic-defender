@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod assistant;
 mod background;
 mod elevate;
 mod intel;
@@ -999,6 +1000,8 @@ async fn open_about_link(id: String) -> Result<(), String> {
         "tauri" => "https://tauri.app",
         "ember" => "https://github.com/FutureComputing4AI/EMBER2024",
         "sorel" => "https://github.com/sophos/SOREL-20M",
+        "whisper" => "https://github.com/ggml-org/whisper.cpp",
+        "wespeaker" => "https://github.com/wenet-e2e/wespeaker",
         _ => return Err("adresse refusée".into()),
     };
     std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -1271,6 +1274,7 @@ fn main() {
         });
     }
     let intel_osint = state.osint.clone();
+    let assistant_engine = state.engine.clone();
     let start_hidden = std::env::args().any(|a| a == "--background");
     if std::env::args().any(|a| a == "--after-update") {
         // Laisse l'ancienne version se fermer (une seule interface à la fois).
@@ -1303,6 +1307,7 @@ fn main() {
             start_notifier(app.handle().clone());
             intel::start(app.handle().clone(), intel_osint.clone());
             shield::start(app.handle().clone());
+            assistant::init(app.handle().clone(), assistant_engine.clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1392,7 +1397,17 @@ fn main() {
             vault_list,
             vault_restore,
             risk_analyze,
-            exploit_check
+            exploit_check,
+            assistant::assistant_overview,
+            assistant::assistant_save,
+            assistant::assistant_download,
+            assistant::assistant_ask,
+            assistant::assistant_resolve,
+            assistant::assistant_wake,
+            assistant::assistant_speaking,
+            assistant::assistant_enroll_start,
+            assistant::assistant_enroll_cancel,
+            assistant::assistant_enroll_finish
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer l'interface");

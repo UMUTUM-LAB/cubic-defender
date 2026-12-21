@@ -61,7 +61,8 @@ function show(view) {
   if (view === "about") loadAbout();
   if (view === "bases" && window.loadBases) window.loadBases();
   if (view === "shield" && window.loadShield) window.loadShield();
-  if (view === "settings") { loadSettings(); checkAppUpdate(false); }
+  if (view === "assistant" && window.loadAssistant) window.loadAssistant();
+  if (view === "settings") { loadSettings(); checkAppUpdate(false); if (window.loadVoiceSettings) window.loadVoiceSettings(); }
 }
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 $("#side-credit").addEventListener("click", () => show("about"));
@@ -644,6 +645,7 @@ T.event.listen("scan-progress", (ev) => {
 });
 
 function renderResult(r, error) {
+  if (window.onScanResult) window.onScanResult(r, error);
   const banner = $("#result-banner");
   const table = $("#result-table");
   $("#scan-result").hidden = false;

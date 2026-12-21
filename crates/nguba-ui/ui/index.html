@@ -9,9 +9,12 @@
   <link rel="stylesheet" href="shield.css">
   <link rel="stylesheet" href="bases.css">
   <link rel="stylesheet" href="netmap.css">
+  <link rel="stylesheet" href="assistant.css">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
@@ -55,6 +58,7 @@
       <button class="nav" data-view="privacy" title="Confidentialité"><svg><use href="#i-eye"/></svg><span class="nav-label">Confidentialité</span><span class="badge" id="nav-priv" hidden></span></button>
       <button class="nav" data-view="advanced" title="Protection avancée"><svg><use href="#i-lock"/></svg><span class="nav-label">Protection avancée</span><span class="badge" id="nav-adv" hidden></span></button>
       <button class="nav" data-view="shield" title="Bouclier contre les attaques par agents d'IA (ARTEX)"><svg><use href="#i-brain"/></svg><span class="nav-label">Bouclier IA</span><span class="badge" id="nav-shield" hidden></span></button>
+      <button class="nav" data-view="assistant" title="Assistant vocal : posez vos questions à voix haute"><svg><use href="#i-mic"/></svg><span class="nav-label">Assistant vocal</span><span class="va-dot" id="nav-va" hidden></span></button>
       <button class="nav" data-view="bases" title="Bases de signatures et mises à jour"><svg><use href="#i-db"/></svg><span class="nav-label">Bases de signatures</span><span class="badge" id="nav-bases" hidden></span></button>
       <button class="nav" data-view="journal" title="Journal"><svg><use href="#i-log"/></svg><span class="nav-label">Journal</span></button>
       <button class="nav nav-settings" data-view="settings" title="Réglages"><svg><use href="#i-gear"/></svg><span class="nav-label">Réglages</span></button>
@@ -945,6 +949,59 @@
     </section>
 
     <!-- JOURNAL -->
+    <!-- ASSISTANT VOCAL -->
+    <section class="view" id="view-assistant">
+      <h1 class="title">Assistant vocal</h1>
+      <p class="muted">Parlez à NGUBA comme à un assistant : « Nguba, état de la protection », « Nguba, explique la dernière alerte », puis « détails » pour tout savoir. Vous pouvez aussi écrire vos questions ci-dessous.</p>
+      <p class="msg" id="va-msg" hidden></p>
+      <div class="card va-off" id="va-off" hidden>
+        <svg><use href="#i-mic"/></svg>
+        <div><strong>L'assistant vocal est désactivé</strong><p class="muted">Activez-le dans les Réglages pour lui parler. Vous pouvez déjà lui écrire ci-dessous.</p></div>
+        <button class="btn primary" id="va-go-settings">Activer dans les Réglages</button>
+      </div>
+      <div class="va-top">
+        <div class="card va-core" id="va-core" data-state="idle">
+          <div class="va-orb" id="va-orb">
+            <i class="r1"></i><i class="r2"></i><i class="r3"></i>
+            <div class="va-ring"><svg viewBox="0 0 200 200"><circle class="arc a1" cx="100" cy="100" r="88"/><circle class="arc a2" cx="100" cy="100" r="74"/><circle class="arc a3" cx="100" cy="100" r="60"/></svg></div>
+            <button class="va-mic" id="va-mic" title="Cliquer puis parler (sans dire « Nguba »)"><svg><use href="#i-mic"/></svg></button>
+          </div>
+          <strong id="va-state">Prêt</strong>
+          <p class="muted small-text" id="va-hint">Dites « Nguba » puis votre question, ou cliquez sur le micro.</p>
+        </div>
+        <div class="card va-chat">
+          <div class="va-log" id="va-log">
+            <div class="va-msg bot"><b>NGUBA</b><p>Bonjour ! Demandez-moi l'état de la protection, une analyse, ou de vous expliquer une alerte. Après chaque réponse, dites « détails » pour avoir toute l'information.</p></div>
+          </div>
+          <div class="va-confirm" id="va-confirm" hidden>
+            <span id="va-confirm-txt"></span>
+            <button class="btn primary small" id="va-yes">Confirmer</button>
+            <button class="btn small" id="va-no">Annuler</button>
+          </div>
+          <div class="va-chips" id="va-chips">
+            <button class="chip">État de la protection</button>
+            <button class="chip">Dernières alertes</button>
+            <button class="chip">Explique la dernière alerte</button>
+            <button class="chip va-detail">Détails</button>
+            <button class="chip">Qu'y a-t-il en quarantaine ?</button>
+            <button class="chip">Qui est connecté à Internet ?</button>
+            <button class="chip">Y a-t-il une attaque ?</button>
+            <button class="chip">Que sais-tu faire ?</button>
+          </div>
+          <form class="va-input" id="va-form">
+            <input type="text" id="va-text" placeholder="Écrivez une question, par exemple « explique la dernière alerte en détail »" autocomplete="off">
+            <button class="btn primary" type="submit" title="Envoyer"><svg><use href="#i-send"/></svg></button>
+          </form>
+        </div>
+      </div>
+      <div class="va-notes">
+        <div class="card"><strong>Votre voix reste chez vous</strong><p class="muted">Le son est transcrit sur cet ordinateur par whisper.cpp ; il n'est jamais enregistré ni envoyé sur Internet. Seul le modèle de transcription est téléchargé une fois, et vérifié.</p></div>
+        <div class="card"><strong>Votre voix est le super admin</strong><p class="muted">Une fois votre voix enregistrée (Réglages), seul vous pouvez tout demander, même désactiver la protection : Windows demande alors votre autorisation administrateur à l'écran, car une voix peut être imitée. Les autres voix n'obtiennent que des réponses simples.</p></div>
+        <div class="card"><strong>Les actions fortes demandent votre accord</strong><p class="muted">Isoler un programme, couper Internet ou lancer une analyse complète : l'assistant explique ce qu'il va faire et attend « confirme » ou un clic.</p></div>
+      </div>
+    </section>
+
+    <!-- BOUCLIER IA -->
     <section class="view" id="view-shield">
       <h1 class="title">Bouclier IA</h1>
       <p class="muted">Protection contre les attaques menées par des agents d'intelligence artificielle, comme ARTEX (alerte du FBI du 13 novembre 2026, analyses de Microsoft). Ces agents enchaînent les attaques à vitesse de machine, fouillent les mots de passe et réessaient sans relâche ; NGUBA repère ce rythme, leur tend des pièges, protège vos propres agents d'IA et durcit seul sa défense pendant une attaque.</p>
@@ -1207,6 +1264,8 @@
               <tr><td><button class="link" data-link="yaraforge">YARA Forge</button></td><td>règles communautaires (Florian Roth, ESET, Mandiant, Volexity, Malpedia…) ; auteur affiché avec chaque détection</td><td>DRL 1.1, BSD, MIT, Apache 2.0, CC BY / BY-SA 4.0</td></tr>
               <tr><td><button class="link" data-link="ember">EMBER2024</button></td><td>données d'entraînement du premier modèle d'apprentissage (CrowdStrike / FutureComputing4AI)</td><td>Apache 2.0</td></tr>
               <tr><td><button class="link" data-link="sorel">SOREL-20M</button></td><td>données d'entraînement du second modèle d'apprentissage (Sophos-ReversingLabs)</td><td>autorisation écrite de Sophos</td></tr>
+              <tr><td><button class="link" data-link="whisper">whisper.cpp et Whisper</button></td><td>transcription de la voix sur l'ordinateur (assistant vocal ; Georgi Gerganov, OpenAI)</td><td>MIT</td></tr>
+              <tr><td><button class="link" data-link="wespeaker">WeSpeaker ResNet34-LM</button></td><td>empreinte vocale du propriétaire (assistant vocal ; projet WeSpeaker, VoxCeleb2)</td><td>CC BY 4.0</td></tr>
               <tr><td><button class="link" data-link="tauri">Tauri</button></td><td>interface</td><td>MIT / Apache 2.0</td></tr>
               <tr><td><button class="link" data-link="dbip">DB-IP</button></td><td>IP Geolocation by DB-IP</td><td>CC BY 4.0</td></tr>
               <tr><td><button class="link" data-link="ne">Natural Earth</button></td><td>fond de carte</td><td>domaine public</td></tr>
@@ -1252,6 +1311,30 @@
           <div class="set-head"><span class="kpi-ic"><svg><use href="#i-eye"/></svg></span><h2>Apparence et accueil</h2></div>
           <div class="set-row"><span><strong>Thème</strong><small>Aussi disponible en bas du menu.</small></span><span class="themes set-themes"><button class="swatch" data-theme="cobalt" title="Cobalt"></button><button class="swatch" data-theme="violet" title="Graphite et violet"></button><button class="swatch" data-theme="clair" title="Clair"></button></span></div>
           <div class="set-row"><span><strong>Assistant de premier lancement</strong><small>Revoir les étapes de mise en route.</small></span><button class="btn small" id="btn-rerun-wizard">Relancer</button></div>
+        </div>
+        <div class="card set-card set-wide va-set" id="va-set">
+          <div class="set-head"><span class="kpi-ic"><svg><use href="#i-mic"/></svg></span><h2>Assistant vocal</h2><span class="verdict" id="va-verdict" data-v="idle">Désactivé</span></div>
+          <label class="set-row"><span><strong>Activer l'assistant vocal</strong><small>Parlez à NGUBA comme à un assistant. Tout est traité sur cet ordinateur : rien n'est enregistré ni envoyé.</small></span><span class="switch"><input type="checkbox" data-va="enabled"><span></span></span></label>
+          <label class="set-row"><span><strong>Écouter le mot « Nguba »</strong><small>Le micro reste ouvert et l'assistant répond quand vous dites « Nguba ». Désactivé : il n'écoute qu'après un clic sur le micro.</small></span><span class="switch"><input type="checkbox" data-va="wake_word"><span></span></span></label>
+          <div class="set-row va-models-row"><span><strong>Modèle de transcription</strong><small>Téléchargé une fois depuis le dépôt officiel de whisper.cpp, puis vérifié à chaque chargement.</small></span></div>
+          <div class="va-models" id="va-models"></div>
+          <div class="bar" id="va-dl-bar" hidden><span></span></div>
+          <label class="set-row"><span><strong>Réponses à voix haute</strong><small>Avec une voix française installée sur Windows.</small></span><span class="switch"><input type="checkbox" data-va="speak"><span></span></span></label>
+          <div class="set-row"><span><strong>Voix</strong><small id="va-voice-note">Voix de Windows, sur l'ordinateur.</small></span><span class="va-voice"><select id="va-voice"></select><input type="range" id="va-rate" min="0.6" max="1.6" step="0.1" title="Vitesse"><button class="btn small" id="va-test-voice">Écouter</button></span></div>
+          <div class="set-row"><span><strong>Micro</strong><small>Celui de Windows par défaut, ou un autre.</small></span><select id="va-mic-sel"><option value="">Micro par défaut</option></select></div>
+          <div class="va-owner" id="va-owner">
+            <div class="set-row"><span><strong>Voix du propriétaire (super admin)</strong><small id="va-owner-txt">Enregistrez votre voix : vous seul pourrez tout demander à l'assistant ; les actions qui affaiblissent la protection passeront toujours par l'autorisation administrateur de Windows. Les autres voix n'obtiendront que des réponses simples.</small></span><span class="va-owner-act"><button class="btn small" id="va-spk-dl" hidden>Télécharger l'empreinte vocale (27 Mo)</button><button class="btn small primary" id="va-enroll" hidden>Enregistrer ma voix</button></span></div>
+            <div class="va-enroll" id="va-enroll-box" hidden>
+              <p class="muted small-text">Lisez chaque phrase à voix haute, normalement, dans un endroit calme. Elle passe à la suivante quand elle a été entendue.</p>
+              <div class="va-phrase" id="va-phrase">…</div>
+              <div class="va-steps" id="va-steps"></div>
+              <p class="small-text" id="va-enroll-heard">&nbsp;</p>
+              <div class="va-enroll-end" id="va-enroll-end" hidden><input type="text" id="va-owner-name" maxlength="40" placeholder="Votre prénom (pour vous saluer)"><button class="btn primary small" id="va-enroll-save">Enregistrer (autorisation Windows)</button></div>
+              <button class="btn ghost small" id="va-enroll-cancel">Annuler</button>
+            </div>
+            <p class="muted small-text">L'empreinte (une suite de nombres, pas un enregistrement de votre voix) est gardée dans le dossier protégé de NGUBA : aucun programme ni aucune personne sans droits administrateur ne peut la modifier ou l'effacer, et aucune commande ne la retire. Elle reste même après une désinstallation. Seul un nouvel enregistrement, avec l'accord de Windows, la remplace.</p>
+          </div>
+          <p class="muted small-text" id="va-set-state">–</p>
         </div>
         <div class="card set-card set-wide">
           <div class="set-head"><span class="kpi-ic"><svg><use href="#i-up"/></svg></span><h2>Mise à jour de l'application</h2><span class="verdict" id="upd-verdict" data-v="idle">…</span></div>
@@ -1301,6 +1384,7 @@
       </div>
     </div>
 </main>
+  <div class="va-float" id="va-float" hidden><div class="va-float-orb"></div><div><small id="va-float-heard"></small><p id="va-float-say"></p></div></div>
 
   <div class="in-modal" id="in-modal" hidden>
     <div class="in-modal-box card" role="dialog" aria-modal="true" aria-labelledby="in-m-title">
@@ -1320,5 +1404,6 @@
   <script src="bases.js"></script>
   <script src="netmap.js"></script>
   <script src="shield.js"></script>
+  <script src="assistant.js"></script>
 </body>
 </html>
