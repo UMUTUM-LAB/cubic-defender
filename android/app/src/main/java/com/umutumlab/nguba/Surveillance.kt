@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/** Surveillance permanente : applications installées, fichiers téléchargés et comportements. */
+/** Surveillance permanente : applications installées, fichiers téléchargés, comportements et réseau. */
 class GardeService : Service() {
     private var dossier: FileObserver? = null
     private val releves = Executors.newSingleThreadScheduledExecutor()
@@ -55,6 +55,8 @@ class GardeService : Service() {
         else startForeground(Alertes.GARDE, n)
         active = true
         surveillerTelechargements()
+        Reseau.surveiller()
+        GardeReseau.appliquer(this)
         if (Memoire.comportements) Comportements.demarrer(this) else Comportements.arreter()
         return START_STICKY
     }
@@ -104,6 +106,8 @@ class GardeService : Service() {
         dossier?.stopWatching()
         releves.shutdownNow()
         Comportements.arreter()
+        Reseau.arreter()
+        GardeReseau.appliquer(this)
         unregisterReceiver(paquets)
         super.onDestroy()
     }

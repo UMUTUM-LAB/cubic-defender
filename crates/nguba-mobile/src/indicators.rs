@@ -172,16 +172,23 @@ impl Indicators {
 
     /// Serveur d'une famille connue cité dans `text` (sous-domaines compris).
     pub fn domain_in(&self, text: &str) -> Option<(&str, &Known)> {
-        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')).filter(|t| t.contains('.')).find_map(|host| {
-            let host = host.trim_matches('.').to_ascii_lowercase();
-            let mut h = host.as_str();
-            loop {
-                if let Some((d, f)) = self.domains.get_key_value(h) {
-                    return Some((d.as_str(), &**f));
-                }
-                h = h.split_once('.')?.1;
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')).filter(|t| t.contains('.')).find_map(|host| self.server(host))
+    }
+
+    /// Famille connue du serveur `host` ou d'un de ses domaines parents.
+    pub fn domain(&self, host: &str) -> Option<&Known> {
+        self.server(host).map(|x| x.1)
+    }
+
+    fn server(&self, host: &str) -> Option<(&str, &Known)> {
+        let host = host.trim_matches('.').to_ascii_lowercase();
+        let mut h = host.as_str();
+        loop {
+            if let Some((d, f)) = self.domains.get_key_value(h) {
+                return Some((d.as_str(), &**f));
             }
-        })
+            h = h.split_once('.')?.1;
+        }
     }
 }
 

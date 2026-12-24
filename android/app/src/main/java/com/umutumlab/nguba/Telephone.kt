@@ -10,7 +10,6 @@ import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.security.KeyStore
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -36,13 +35,50 @@ object Telephone {
             .put("developer", essai { global(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED) == 1 })
             .put("rooted", essai { debride() })
             .put("patch_days", essai { ChronoUnit.DAYS.between(LocalDate.parse(Build.VERSION.SECURITY_PATCH), LocalDate.now()) })
-            .put("user_cas", essai {
-                KeyStore.getInstance("AndroidCAStore").apply { load(null) }.aliases().asSequence().count { it.startsWith("user:") }
-            })
+            .put("user_cas", essai(Reseau::certificatsAjoutes))
             .put("play_protect", essai { when (global("package_verifier_user_consent")) { 1 -> true; -1 -> false; else -> null } })
             .put("accessibility", noms(droits.accessibilite))
             .put("admins", noms(droits.administrateurs))
             .put("installers", noms(installateurs()))
+    }
+
+    /** Réunit tout ce que Nguba sait déjà pour « Suis-je sur écoute ? ». */
+    fun ecoute(): JSONObject {
+        val droits = Analyse.Droits()
+        val pm = ctx.packageManager
+        val maintenant = System.currentTimeMillis()
+        val derniere = Memoire.derniereAnalyse.ifEmpty { null }?.let { JSONObject(it).getLong("date") }
+        val suspectes = Memoire.rapports().filter { it.getString("level") != "sain" && it.getString("package") !in Memoire.confiance }
+        fun genre(r: JSONObject): String {
+            val t = r.getJSONArray("threats")
+            // « signature » : code d'un virus reconnu par une règle.
+            val genres = (0 until t.length()).map { t.getJSONObject(it).getString("kind") }.map { if (it == "signature") "maliciel" else it }
+            return listOf("espion", "maliciel", "suivi").firstOrNull { it in genres }
+                ?: if ("peut suivre ce téléphone" in r.getJSONArray("reasons").toString()) "suivi" else ""
+        }
+        val releves = Memoire.comportementsReleves()
+        val utilisations = (0 until releves.length()).map(releves::getJSONObject)
+            .filter { it.getString("genre") in setOf("camera", "micro") && maintenant - it.getLong("date") < 7 * 86_400_000L }
+            .filter { c -> c.getJSONArray("packages").let { l -> l.length() == 0 || (0 until l.length()).any { l.getString(it) !in Memoire.confiance } } }
+        val ajoutees = pm.getInstalledPackages(PackageManager.GET_PERMISSIONS).filter { it.packageName != ctx.packageName && !Analyse.systeme(it.applicationInfo) }
+        val lecteurs = Comportements.composants("enabled_notification_listeners") + droits.accessibilite + droits.administrateurs
+        fun acteurs(l: List<String>) = JSONArray(l.map(Comportements::acteur))
+        val faits = JSONObject()
+            .put("scan_hours", derniere?.let { (maintenant - it) / 3_600_000 } ?: JSONObject.NULL)
+            .put("apps", JSONArray(suspectes.map { JSONObject().put("label", it.getString("label")).put("level", it.getString("level")).put("kind", genre(it)) }))
+            .put("watch", GardeService.active && Memoire.comportements)
+            .put("names", Build.VERSION.SDK_INT >= 29 && Comportements.accesUtilisation())
+            .put("uses", JSONArray(utilisations.map { JSONObject().put("level", it.getString("level")).put("title", it.getString("title")) }))
+            .put("controls", acteurs(ajoutees.map { it.packageName }.filter { it in lecteurs }))
+            .put("hidden_mic", acteurs(ajoutees.filter { pm.checkPermission(android.Manifest.permission.RECORD_AUDIO, it.packageName) == PackageManager.PERMISSION_GRANTED }
+                .map { it.packageName }.filterNot(Analyse::icone)))
+            .put("network", GardeReseau.active)
+            .put("contacts", Reseau.contactsConnus())
+            .put("rooted", essai { debride() })
+            .put("adb_wifi", essai { global("adb_wifi_enabled") == 1 })
+            .put("user_cas", essai(Reseau::certificatsAjoutes))
+            .put("proxy", essai(Reseau::relais))
+        return Noyau.objet(Noyau.ecoute(faits.toString())).put("date", derniere ?: 0)
     }
 
     private fun debride() = Build.TAGS?.contains("test-keys") == true ||

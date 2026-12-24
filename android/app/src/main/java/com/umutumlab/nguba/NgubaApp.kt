@@ -7,7 +7,10 @@ import java.util.concurrent.FutureTask
 
 class NgubaApp : Application() {
     /** Chargement des règles (quelques secondes la première fois), hors du fil d'affichage. */
-    private val chargement = FutureTask { Noyau.objet(Noyau.demarrer(filesDir.path)) }
+    private val chargement = object : FutureTask<JSONObject>({ Noyau.objet(Noyau.demarrer(filesDir.path)) }) {
+        // La protection réseau attendait le noyau.
+        override fun done() = GardeReseau.appliquer(this@NgubaApp)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -35,6 +38,6 @@ class NgubaApp : Application() {
             Analyse.revoir()
         }
 
-        val noyauPret get() = instance.chargement.isDone
+        val noyauPret get() = instance.chargement.isDone && runCatching { noyau() }.isSuccess
     }
 }

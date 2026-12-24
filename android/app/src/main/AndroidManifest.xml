@@ -2,10 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Mises à jour des signatures (seul usage d'Internet). -->
+    <!-- Mises à jour des signatures, et questions DNS transmises par la protection réseau. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Exigée depuis Android 14 pour une tâche quotidienne qui attend une connexion. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Savoir si le Wi-Fi utilisé est protégé par un mot de passe. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Voir les applications à analyser, et les fichiers du téléphone. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -55,6 +57,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Antivirus : analyse chaque application dès son installation, les fichiers téléchargés et l'usage de la caméra et du micro" />
+        </service>
+
+        <!-- Protection réseau : VPN local, seul Android peut s'y relier. -->
+        <service
+            android:name=".GardeReseau"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
         </service>
 
         <service

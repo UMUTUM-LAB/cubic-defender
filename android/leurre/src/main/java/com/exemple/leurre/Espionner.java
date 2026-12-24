@@ -31,8 +31,24 @@ public class Espionner extends Service {
             fil.postDelayed(() -> { micro.stop(); micro.release(); }, 8000);
         }, 4000);
         fil.postDelayed(this::camera, 15000);
+        new Thread(this::reseau).start();
         fil.postDelayed(this::stopSelf, 28000);
         return START_NOT_STICKY;
+    }
+
+    /** Un site ordinaire, puis le nom d'un serveur d'espion connu : Nguba doit le refuser. */
+    private void reseau() {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("example.com", 443), 15000);
+            Log.i("leurre", "reseau normal=ok");
+        } catch (Exception e) {
+            Log.e("leurre", "reseau normal=" + e);
+        }
+        try {
+            Log.i("leurre", "reseau espion=" + java.net.InetAddress.getByName("cp.spystealth.com"));
+        } catch (Exception e) {
+            Log.i("leurre", "reseau espion=refus");
+        }
     }
 
     @SuppressLint("MissingPermission")

@@ -13,6 +13,8 @@ pub mod indicators;
 #[cfg(target_os = "android")]
 mod jni_api;
 pub mod manifest;
+pub mod network;
+pub mod wiretap;
 
 use app::{AppReport, Context};
 use indicators::Indicators;
@@ -111,6 +113,11 @@ impl Core {
     pub fn analyze_app(&self, paths: &[PathBuf], ctx: &Context) -> io::Result<AppReport> {
         let l = self.get();
         app::analyze(paths, ctx, &l.engine, &l.indicators)
+    }
+
+    /// Question DNS contenue dans un paquet du VPN local.
+    pub fn dns_query(&self, packet: &[u8]) -> Option<network::Query> {
+        network::query(packet, &self.get().indicators)
     }
 
     /// Analyse un fichier ; `None` s'il est sain.

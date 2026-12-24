@@ -1,6 +1,6 @@
 {
 "format": 1,
-"version": 2026122403,
+"version": 2026122404,
 "source": "Echap (CC BY 4.0), ESET (BSD), MVT (MIT), Amnesty International (CC BY 2.0), PRODAFT (MIT)",
 "families": [
 {
@@ -463,7 +463,6 @@
 "F25D72FCCB84BAF7F73467FC9571024B7E274CA3"
 ],
 "domains": [
-"alog.umeng.com",
 "app-api.phonedata.me",
 "app-api.spyzie.com",
 "app.api.spyzie.wondershare.cn",
@@ -562,9 +561,7 @@
 "sandbox97.logger.mobi",
 "sandbox97.seniorsafetyapp.com",
 "senior-safety-189010.firebaseio.com",
-"servicesloggermobi.azurewebsites.net",
-"waws-prod-blu-247-e7b3.eastus.cloudapp.azure.com",
-"waws-prod-blu-247.sip.azurewebsites.windows.net"
+"servicesloggermobi.azurewebsites.net"
 ],
 "hashes": []
 },
@@ -2441,7 +2438,6 @@
 "FD84821C80C1499A2446F6F7E13BF8BDA6A66402"
 ],
 "domains": [
-"apprtc.appspot.com",
 "d.tispy.net",
 "freespyapp.com",
 "kidsshield.net",
@@ -2591,8 +2587,7 @@
 "spy2mobile-bb441.firebaseio.com",
 "spy2mobile.com",
 "spytomobile.com",
-"tagdps.ru",
-"tfk7r22klf8vtd8g90jq8qno1tpqhmpe.apps.googleusercontent.com"
+"tagdps.ru"
 ],
 "hashes": []
 },
@@ -3965,7 +3960,6 @@
 "packages": [],
 "certs": [],
 "domains": [
-"3.tcp.ngrok.io",
 "chitchat.ngrok.io",
 "letchitchat.info",
 "phpdownload.ngrok.io",

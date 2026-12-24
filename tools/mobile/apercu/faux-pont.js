@@ -26,6 +26,16 @@ const donnees = {
     { genre: 'droits', level: 'attention', date: T - 5e6, title: 'Mise à jour système peut maintenant lire l\'écran et agir à votre place', detail: 'Si ce n\'est pas vous qui l\'avez accordé, retirez ce droit ou désinstallez l\'application.', packages: ['com.exemple.maj'] },
     { genre: 'micro', level: 'info', date: T - 3e6, fois: 3, duree: 95e3, title: 'Micro utilisé par un assistant vocal', detail: '', packages: [] },
     { genre: 'micro', level: 'danger', date: T - 3e5, duree: 754e3, title: 'Sync Services utilise le micro en cachette', detail: 'Application jugée dangereuse ou suspecte par Nguba, active sans être à l\'écran.', packages: ['com.exemple.espion'] }] },
+  reseau: { active: true, obstacle: null, autorisee: true, liaison: { level: 'attention', title: 'Wi-Fi ouvert, sans mot de passe', detail: 'Ce réseau n\'a pas de mot de passe : une personne proche peut voir quels sites vous visitez, ou imiter ce réseau. Pour la banque et le mobile money, préférez les données mobiles.' }, applications: [
+    { package: 'com.exemple.espion', label: 'Sync Services', date: T - 6e4, serveurs: [{ nom: 'panel.espion.example', fois: 14, date: T - 6e4, bloque: true, famille: { family: 'Exemple', kind: 'espion', du: 'du logiciel espion Exemple' } }, { nom: 'cdn.exemple.net', fois: 2, date: T - 9e5, bloque: false }] },
+    { package: 'com.exemple.meteo', label: 'Météo', date: T - 3e5, serveurs: ['api.meteo.example', 'images.meteo.example', 'pub.exemple.net'].map((nom, i) => ({ nom, fois: 9 - i, date: T - 3e5, bloque: false })) },
+    { package: '', label: '', date: T - 5e5, serveurs: [{ nom: 'heure.exemple.net', fois: 1, date: T - 5e5, bloque: false }] }] },
+  ecoute: { level: 'danger', title: 'Ce téléphone est peut-être surveillé', summary: 'Regardez les points en rouge. Avant de supprimer quoi que ce soit, pensez à votre sécurité : la personne qui surveille peut s\'en rendre compte.', date: T - 2e5, checks: [
+    { id: 'applications', state: 'danger', title: 'Logiciel espion reconnu : Sync Services', detail: 'Il peut lire vos messages, écouter le micro ou suivre votre position.' },
+    { id: 'micro', state: 'danger', title: 'Micro ou caméra utilisés en cachette', detail: 'Sync Services utilise le micro en cachette' },
+    { id: 'reseau', state: 'attention', title: 'Un serveur d\'espion ou de virus a été contacté', detail: 'Par : Sync Services. Serveur : panel.espion.example. Connexion bloquée. Un lien ouvert par erreur peut l\'expliquer.' },
+    { id: 'controle', state: 'info', title: 'Applications qui peuvent lire l\'écran ou les notifications', detail: 'Montre. Normal pour une montre connectée, un lanceur ou un gestionnaire de mots de passe que vous avez choisi.' },
+    { id: 'invisibles', state: 'ok', title: 'Aucune application invisible n\'a droit au micro', detail: '' }, { id: 'systeme', state: 'ok', title: 'Aucune porte ouverte dans les réglages', detail: 'Ni root, ni pilotage à distance, ni certificat ajouté.' }] },
   bilan: { score: 70, grade: 'C', checks: [
     { id: 'correctifs', state: 'attention', title: 'Correctifs de sécurité vieux de 9 mois', advice: 'Cherchez une mise à jour du système. Si le fabricant n\'en propose plus, évitez les applications hors magasin.' },
     { id: 'adb', state: 'attention', title: 'Débogage USB activé', advice: 'Désactivez-le dans les options pour les développeurs : un ordinateur branché pourrait installer des applications.' },
@@ -35,11 +45,18 @@ const donnees = {
 const q = new URLSearchParams(location.search);
 const cas = q.get('cas') || 'ok';
 if (cas === 'ok') { donnees.applications = donnees.applications.filter(a => a.level === 'sain'); donnees.journal = donnees.journal.filter(j => j.gravite === 'ok'); }
+if (cas === 'ok') {
+  Object.assign(donnees.reseau, { active: false, applications: [], liaison: { level: 'ok', title: 'Wi-Fi protégé par un mot de passe', detail: '' } });
+  Object.assign(donnees.ecoute, { level: 'ok', title: 'Aucun signe d\'écoute sur ce téléphone', summary: 'Aucun logiciel espion connu dans vos applications. Un point n\'a pas pu être vérifié.', checks: [
+    { id: 'applications', state: 'ok', title: 'Aucun logiciel espion connu', detail: 'Toutes vos applications ont été comparées aux familles connues.' },
+    { id: 'micro', state: 'ok', title: 'Aucune utilisation cachée du micro ni de la caméra', detail: 'Sur les 7 derniers jours, tant que la surveillance était active.' },
+    { id: 'reseau', state: 'inconnu', title: 'Connexions non vérifiées', detail: 'Activez la protection réseau pour voir qui contacte quel serveur.' }, ...donnees.ecoute.checks.slice(4)] });
+}
 const etatFictif = {
-  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402 }, version: '0.25.0', derniereMaj: T - 9e6, gardeActive: true,
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402 }, version: '0.26.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
   derniereAnalyse: { date: T - 2e5, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
-  reglages: { garde: true, telechargements: true, comportements: true, majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
+  reglages: { garde: true, telechargements: true, comportements: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
 };
 window.Pont = { appeler(id, nom, args) {
   const a = JSON.parse(args);

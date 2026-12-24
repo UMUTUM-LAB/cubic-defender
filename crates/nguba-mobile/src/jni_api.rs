@@ -1,9 +1,9 @@
 //! Pont JNI : `com.umutumlab.nguba.Noyau`. Tout passe en JSON ; une erreur ou
 //! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
 
-use crate::{app::Context, behavior, device, Core};
+use crate::{app::Context, behavior, device, network, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jint, jstring};
+use jni::sys::{jbyteArray, jint, jstring};
 use jni::JNIEnv;
 use serde::Serialize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -78,9 +78,52 @@ export!(Java_com_umutumlab_nguba_Noyau_comportement(env, kind: JString<'l>, fact
         "acces" => Ok(Some(behavior::access(&serde_json::from_str(&f).map_err(err)?))),
         "droits" => Ok(behavior::rights(&serde_json::from_str(&f).map_err(err)?)),
         "envoi" => Ok(behavior::upload(&serde_json::from_str(&f).map_err(err)?)),
+        "contact" => Ok(behavior::contact(&serde_json::from_str(&f).map_err(err)?)),
         k => Err(format!("comportement inconnu : {k}")),
     }
 });
+
+export!(Java_com_umutumlab_nguba_Noyau_ecoute(env, facts: JString<'l>) {
+    let f: wiretap::Facts = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    Ok(wiretap::assess(&f))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_liaison(env, facts: JString<'l>) {
+    let l: network::Link = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    Ok(network::link(&l))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_dnsLire(env, packet: JByteArray<'l>) {
+    let p = env.convert_byte_array(&packet).map_err(err)?;
+    Ok(core()?.dns_query(&p))
+});
+
+/// Paquet à renvoyer dans le tunnel, ou `null`.
+fn packet<'l>(env: JNIEnv<'l>, p: &JByteArray<'l>, f: impl FnOnce(&JNIEnv<'l>, &[u8]) -> Option<Vec<u8>>) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let r = f(&env, &env.convert_byte_array(p).ok()?)?;
+        Some(env.byte_array_from_slice(&r).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Question bloquée (`code` 3) ou sans réponse (2).
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_dnsRefuser<'l>(env: JNIEnv<'l>, _: JClass<'l>, p: JByteArray<'l>, code: jint) -> jbyteArray {
+    packet(env, &p, |_, b| network::refuse(b, code as u8 & 15))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_dnsRepondre<'l>(env: JNIEnv<'l>, _: JClass<'l>, p: JByteArray<'l>, reply: JByteArray<'l>) -> jbyteArray {
+    packet(env, &p, |e, b| network::answer(b, &e.convert_byte_array(&reply).ok()?))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_tcpRefuser<'l>(env: JNIEnv<'l>, _: JClass<'l>, p: JByteArray<'l>) -> jbyteArray {
+    packet(env, &p, |_, b| network::reset(b))
+}
 
 export!(Java_com_umutumlab_nguba_Noyau_installerRegles(env, bytes: JByteArray<'l>, sig: JString<'l>) {
     let b = env.convert_byte_array(&bytes).map_err(err)?;

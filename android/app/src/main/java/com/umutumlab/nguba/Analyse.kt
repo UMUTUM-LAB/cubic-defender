@@ -128,7 +128,7 @@ object Analyse {
         null
     } ?: ""
 
-    private fun icone(paquet: String) = pm.getLaunchIntentForPackage(paquet) != null || pm.getLeanbackLaunchIntentForPackage(paquet) != null
+    fun icone(paquet: String) = pm.getLaunchIntentForPackage(paquet) != null || pm.getLeanbackLaunchIntentForPackage(paquet) != null
 
     /** Analyse une application, ou reprend le résultat si rien n'a changé. */
     private fun application(p: PackageInfo, empreinte: String, droits: Droits): JSONObject? {

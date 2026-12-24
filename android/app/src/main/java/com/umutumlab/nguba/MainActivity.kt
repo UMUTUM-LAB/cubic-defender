@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -98,6 +99,7 @@ class MainActivity : Activity() {
         i.getStringExtra("vue")?.let { envoyer("vue", it) }
         // Version d'essai seulement : analyse complète lancée par adb.
         if (i.getBooleanExtra("essai_analyse", false) && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Analyse.lancer(true)
+        if (i.getBooleanExtra("essai_reseau", false) && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) activerReseau()
         if (i.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
             (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let(::verifier)
@@ -118,6 +120,9 @@ class MainActivity : Activity() {
     override fun onActivityResult(code: Int, resultat: Int, data: Intent?) {
         super.onActivityResult(code, resultat, data)
         if (code == CHOISIR && resultat == RESULT_OK) data?.data?.let(::verifier)
+        if (code == ACCORD_VPN) {
+            if (resultat == RESULT_OK) reseauAccorde() else envoyer("bulle", "Sans votre accord, la protection réseau reste arrêtée")
+        }
     }
 
     /** Envoie un évènement à l'interface (gardé jusqu'à ce qu'elle soit prête). */
@@ -181,6 +186,10 @@ class MainActivity : Activity() {
             "fichiers" -> return Memoire.fichiersSignales()
             "bilan" -> { NgubaApp.noyau(); return Telephone.bilan() }
             "comportements" -> return Comportements.resume()
+            "reseau" -> { NgubaApp.noyau(); return Reseau.resume() }
+            "effacerReseau" -> Reseau.effacer()
+            "ecoute" -> { NgubaApp.noyau(); return Telephone.ecoute() }
+            "composer" -> runOnUiThread { composer(a.getString("code")) }
             "journal" -> return Memoire.lignesJournal()
             "confiance" -> Memoire.faireConfiance(paquet(), a.getBoolean("oui"))
             "desinstaller" -> runOnUiThread { runCatching { startActivity(Analyse.intentionDesinstaller(paquet())) } }
@@ -218,10 +227,46 @@ class MainActivity : Activity() {
             "garde" -> { Memoire.garde = v as Boolean; Memoire.journal(if (v) "ok" else "attention", if (v) "Surveillance activée" else "Surveillance désactivée") }
             "telechargements" -> Memoire.telechargements = v as Boolean
             "comportements" -> Memoire.comportements = v as Boolean
+            "reseau" -> { if (v as Boolean) runOnUiThread(::activerReseau) else couperReseau(); return }
             "majAuto" -> Memoire.majAuto = v as Boolean
             "theme" -> { Memoire.theme = v as String; runOnUiThread { couleurs(v) }; return }
         }
         runOnUiThread { GardeService.appliquer(this) }
+    }
+
+    /** Demande l'accord d'Android (« Demande de connexion ») s'il n'a pas encore été donné. */
+    private fun activerReseau() {
+        val accord = try {
+            VpnService.prepare(this)
+        } catch (e: Exception) {
+            null
+        }
+        if (accord == null) reseauAccorde() else runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(accord, ACCORD_VPN)
+        }.onFailure { envoyer("bulle", "Ce téléphone ne permet pas la protection réseau") }
+    }
+
+    private fun reseauAccorde() {
+        Memoire.reseau = true
+        // La protection réseau vit avec la surveillance permanente.
+        Memoire.garde = true
+        Memoire.journal("ok", "Protection réseau activée", "Les serveurs d'espions et de virus connus sont bloqués.")
+        GardeService.appliquer(this)
+        envoyer("retour")
+    }
+
+    private fun couperReseau() {
+        Memoire.reseau = false
+        Memoire.journal("attention", "Protection réseau désactivée")
+        runOnUiThread { GardeService.appliquer(this) }
+    }
+
+    /** Ouvre le clavier d'appel avec un code prêt : c'est l'utilisateur qui appelle. */
+    private fun composer(code: String) {
+        require(code in CODES) { "code inconnu" }
+        runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", code, null))) }
+            .onFailure { envoyer("bulle", "Aucune application de téléphone") }
     }
 
     private fun etat(): JSONObject {
@@ -233,9 +278,9 @@ class MainActivity : Activity() {
             .put("derniereAnalyse", Memoire.derniereAnalyse.ifEmpty { null }?.let(::JSONObject) ?: JSONObject.NULL)
             .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
             .put("derniereMaj", Memoire.derniereMaj)
-            .put("gardeActive", GardeService.active)
+            .put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
             .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
-                .put("comportements", Memoire.comportements).put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
+                .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
             .put("autorisations", JSONObject()
                 .put("fichiers", Analyse.accesFichiers()).put("utilisation", Comportements.accesUtilisation())
                 .put("notifications", getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
@@ -282,6 +327,10 @@ class MainActivity : Activity() {
             "adb", "adb_wifi", "developpeur" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
             "confidentialite" -> if (Build.VERSION.SDK_INT >= 29) Settings.ACTION_PRIVACY_SETTINGS else Settings.ACTION_SETTINGS
             "accessibilite" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "reseau" -> Settings.ACTION_WIRELESS_SETTINGS
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "mobile" -> Settings.ACTION_NETWORK_OPERATOR_SETTINGS
+            "vpn" -> Settings.ACTION_VPN_SETTINGS
             "sources" -> Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
             else -> Settings.ACTION_SETTINGS
         }
@@ -289,5 +338,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val CHOISIR = 7
+        private const val ACCORD_VPN = 8
+        /** Renvoi d'appel : voir s'il existe, puis tout annuler. */
+        private val CODES = setOf("*#21#", "*#62#", "##002#")
     }
 }

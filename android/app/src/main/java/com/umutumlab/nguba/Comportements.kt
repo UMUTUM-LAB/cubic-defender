@@ -52,7 +52,7 @@ object Comportements {
     private var camera: Usage? = null
     private val micros = mutableMapOf<Int, Usage>()
     /** Dernière alerte par sujet, pour ne pas répéter. */
-    private val prevenus = mutableMapOf<String, Long>()
+    private val prevenus = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val ecouteCamera = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(id: String) {
@@ -192,7 +192,7 @@ object Comportements {
         return devant?.first to services.map { it.first }.toSet()
     }
 
-    private fun acteur(paquet: String): JSONObject {
+    fun acteur(paquet: String): JSONObject {
         val a = runCatching { pm.getApplicationInfo(paquet, 0) }.getOrNull()
         val r = Memoire.rapport(paquet)?.optJSONObject("rapport")
         return JSONObject().put("package", paquet)
@@ -204,7 +204,7 @@ object Comportements {
     }
 
     /** Garde le comportement et prévient si besoin, au plus une fois par `repos` et par sujet. */
-    private fun noter(v: JSONObject, repos: Long) {
+    fun noter(v: JSONObject, repos: Long, vue: String = "comportements") {
         val maintenant = System.currentTimeMillis()
         v.put("date", maintenant)
         Memoire.noterComportement(v)
@@ -212,7 +212,7 @@ object Comportements {
         if (!v.getBoolean("notify") || maintenant - (prevenus[titre] ?: 0) < repos) return
         prevenus[titre] = maintenant
         Memoire.journal(v.getString("level"), titre, v.getString("detail"))
-        Alertes.prevenir(ctx, titre, titre, v.getString("detail"), "comportements")
+        Alertes.prevenir(ctx, titre, titre, v.getString("detail"), vue)
     }
 
     /* ---------- droits et envois, relevés régulièrement ---------- */
@@ -237,8 +237,6 @@ object Comportements {
         val avant = Memoire.droitsConnus()
         val apres = JSONObject()
         val speciaux = Analyse.Droits()
-        fun composants(reglage: String) = runCatching { Settings.Secure.getString(ctx.contentResolver, reglage) }.getOrNull()
-            .orEmpty().split(':').map { it.substringBefore('/') }.toSet()
         val notifications = composants("enabled_notification_listeners")
         val clavier = composants(Settings.Secure.DEFAULT_INPUT_METHOD)
         val sms = runCatching { Telephony.Sms.getDefaultSmsPackage(ctx) }.getOrNull()
@@ -263,6 +261,10 @@ object Comportements {
         }
         if (avant?.toString() != apres.toString()) Memoire.retenirDroits(apres)
     }
+
+    /** Applications inscrites dans un réglage du système (« paquet/service:paquet/service »). */
+    fun composants(reglage: String): Set<String> = runCatching { Settings.Secure.getString(ctx.contentResolver, reglage) }.getOrNull()
+        .orEmpty().split(':').map { it.substringBefore('/') }.toSet()
 
     private fun demande(p: PackageInfo, droit: String) = p.requestedPermissions?.contains(droit) == true
 

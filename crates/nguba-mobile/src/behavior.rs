@@ -1,7 +1,8 @@
 //! Comportements relevés pendant que le téléphone fonctionne : caméra, micro,
-//! nouveaux droits et envois de données. L'application Android observe, ce
+//! nouveaux droits, envois de données et serveurs contactés. L'application Android observe, ce
 //! module décide de ce qui est normal, douteux ou dangereux.
 
+use crate::network::KnownServer;
 use serde::{Deserialize, Serialize};
 
 /// Application mise en cause.
@@ -162,6 +163,40 @@ pub fn upload(u: &Upload) -> Option<Verdict> {
     Some(verdict(level, title, "En 24 heures, sans être à l'écran.", &[&u.app]))
 }
 
+/// Serveur connu (espion, virus ou outil de suivi) contacté par une application.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Contact {
+    /// `None` : Android n'a pas dit qui.
+    pub app: Option<Actor>,
+    /// L'application est un navigateur : c'est un site ouvert, pas elle qui espionne.
+    pub browser: bool,
+    pub domain: String,
+    pub blocked: bool,
+    pub known: Option<KnownServer>,
+}
+
+pub fn contact(c: &Contact) -> Option<Verdict> {
+    let k = c.known.as_ref()?;
+    let what = &k.du;
+    let end = if c.blocked { "Connexion bloquée." } else { "Connexion laissée passer : cet outil peut avoir été installé volontairement." };
+    let detail = |more: &str| format!("Serveur {}. {end}{more}", c.domain);
+    let Some(a) = &c.app else {
+        return Some(verdict("attention", format!("Un serveur {what} a été contacté"), &detail(" Android n'a pas dit par quelle application."), &[]));
+    };
+    if c.browser {
+        return Some(verdict("attention", format!("{} : site {what}", a.label), &detail(" Fermez cette page et n'installez rien qu'elle propose."), &[a]));
+    }
+    if k.kind == "suivi" {
+        let level = if a.trusted { "info" } else { "attention" };
+        return Some(verdict(level, format!("{} utilise un serveur {what}", a.label), &detail(" Si ce n'est pas vous qui l'avez installé, quelqu'un suit peut-être ce téléphone."), &[a]));
+    }
+    // Une messagerie connue peut contacter un serveur dangereux à cause d'un simple lien reçu.
+    let level = if a.bad() || a.external && !a.trusted { "danger" } else { "attention" };
+    let more = if level == "danger" { " Vérifiez cette application." } else { " Un lien reçu ou une publicité peut suffire à l'expliquer." };
+    Some(verdict(level, format!("{} a voulu joindre un serveur {what}", a.label), &detail(more), &[a]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +255,20 @@ mod tests {
         assert_eq!(up(true, "sain", 60), Some("attention"));
         assert_eq!(up(true, "suspect", 6), Some("danger"));
         assert_eq!(up(true, "sain", 6), None);
+    }
+
+    #[test]
+    fn known_servers() {
+        let k = |kind: &str| Some(KnownServer { family: "X".into(), kind: kind.into(), du: "du logiciel espion X".into() });
+        let c = |a: Option<Actor>, browser, kind| contact(&Contact { app: a, browser, domain: "x.example".into(), blocked: kind != "suivi", known: k(kind) }).unwrap();
+        assert_eq!(c(Some(app("A", "sain")), false, "espion").level, "attention");
+        assert_eq!(c(Some(Actor { external: true, ..app("A", "sain") }), false, "espion").level, "danger");
+        assert_eq!(c(Some(app("A", "suspect")), false, "maliciel").level, "danger");
+        assert_eq!(c(Some(Actor { external: true, ..app("Navigateur", "sain") }), true, "espion").level, "attention");
+        assert_eq!(c(Some(Actor { trusted: true, ..app("Traccar", "sain") }), false, "suivi").level, "info");
+        let v = c(None, false, "espion");
+        assert_eq!(v.title, "Un serveur du logiciel espion X a été contacté");
+        assert!(v.detail.contains("Connexion bloquée"));
+        assert!(contact(&Contact::default()).is_none());
     }
 }

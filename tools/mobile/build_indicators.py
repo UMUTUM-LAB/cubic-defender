@@ -37,6 +37,9 @@ SHARED_HOSTS = re.compile(
     r"\.(com|org|net|me|io|ly|lab\.ca|ca|be)$")
 # Hébergeurs : un sous-domaine précis est une preuve, pas le domaine entier.
 HOSTING = {"firebaseio.com", "ngrok.io", "herokuapp.com", "blogspot.com", "weebly.com", "duckdns.org", "web.app", "appspot.com"}
+# Serveurs partagés avec des applications saines (mesure d'audience, démonstration
+# de Google, tunnels et machines loués à tous) : les bloquer gênerait tout le monde.
+COMMON = re.compile(r"(^|\.)umeng\.com$|^apprtc\.appspot\.com$|^\d+\.tcp\.ngrok\.io$|^waws-prod-|\.apps\.googleusercontent\.com$")
 HOST = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z]$")
 # Vraies applications dont un logiciel espion a copié l'identifiant.
 COPIED_PACKAGES = {"yogaworkouts.dailyyoga.yogafitness", "com.dev4playapps.whatsdeleted"}
@@ -52,7 +55,7 @@ def add(name, kind, packages=(), certs=(), domains=(), hashes=()):
     f["certs"] |= {c.strip().upper().replace(":", "") for c in certs} - SHARED_CERTS
     for d in domains:
         d = d.strip().lower().replace("[.]", ".").strip(".")
-        if HOST.match(d) and not SHARED_HOSTS.search(d) and d not in HOSTING:
+        if HOST.match(d) and not SHARED_HOSTS.search(d) and not COMMON.search(d) and d not in HOSTING:
             f["domains"].add(d)
     f["hashes"] |= {h.lower() for h in hashes if re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", h)}
 

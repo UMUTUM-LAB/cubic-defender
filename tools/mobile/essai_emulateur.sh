@@ -60,10 +60,36 @@ attendre 60 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Télécha
 # Notre propre installateur, gardé sur le téléphone, ne doit jamais être pris pour un virus.
 adb push "$1" /sdcard/Download/nguba.apk
 
+# Protection réseau : VPN local, accord donné d'avance.
+adb shell appops set $P ACTIVATE_VPN allow
+adb shell am start -W -n $P/.MainActivity --ez essai_reseau true
+attendre 30 journal.json "Protection réseau activée" "protection réseau demandée"
+for i in $(seq 40); do adb shell ip addr show 2>/dev/null | grep -q 10.111.222.1 && break; sleep 1; [ "$i" -lt 40 ] || rate "ÉCHEC : le VPN local ne démarre pas"; done
+note "OK : VPN local actif"
+capture 2b-reseau
+if [ "$API" -ge 31 ]; then
+  # Le Wi-Fi des émulateurs n'a pas de mot de passe.
+  attendre 30 journal.json "Wi-Fi ouvert" "Wi-Fi sans mot de passe signalé"
+fi
+
 # 3. L'application factice disparaît de l'écran et allume le micro puis la caméra.
 adb shell pm grant com.exemple.leurre android.permission.RECORD_AUDIO
 adb shell pm grant com.exemple.leurre android.permission.CAMERA
 adb shell am start -W -n com.exemple.leurre/.Ouvrir
+attendre 60 reseau.json 'cp.spystealth.com' "serveur d'espion relevé par la protection réseau"
+sleep 2
+adb logcat -d -s leurre | grep reseau || true
+adb logcat -d -s leurre | grep -q "reseau normal=ok" || rate "ÉCHEC : la protection réseau coupe Internet ($(adb logcat -d -s leurre | grep -m1 normal=))"
+adb logcat -d -s leurre | grep -q "reseau espion=refus" || rate "ÉCHEC : le serveur d'espion n'est pas bloqué"
+note "OK : site ordinaire joignable, serveur d'espion refusé"
+lire reseau.json > /tmp/reseau.json
+QUI=$(python3 -I -c "
+import json
+r = json.load(open('/tmp/reseau.json'))
+print(','.join(p or 'inconnue' for p, l in r.items() if l.get('cp.spystealth.com', {}).get('bloque')))")
+note "Serveur d'espion attribué à : $QUI ; applications relevées : $(python3 -I -c "import json; print(len(json.load(open('/tmp/reseau.json'))))")"
+[ "$API" -lt 29 ] || [ "$QUI" = com.exemple.leurre ] || rate "ÉCHEC : application non reconnue"
+attendre 20 journal.json "serveur du logiciel espion SpyStealth" "alerte serveur d'espion"
 if [ "$API" -ge 29 ]; then
   attendre 40 comportements.json "WhatsApp utilise le micro en cachette" "micro utilisé en arrière-plan attribué à l'application factice"
   attendre 40 comportements.json "WhatsApp utilise la caméra en cachette" "caméra utilisée en arrière-plan attribuée à l'application factice"

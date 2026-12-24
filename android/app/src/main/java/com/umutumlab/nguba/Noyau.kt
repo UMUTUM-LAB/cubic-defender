@@ -19,6 +19,12 @@ object Noyau {
     @JvmStatic external fun annuler()
     @JvmStatic external fun bilan(etat: String): String
     @JvmStatic external fun comportement(genre: String, faits: String): String
+    @JvmStatic external fun ecoute(faits: String): String
+    @JvmStatic external fun liaison(faits: String): String
+    @JvmStatic external fun dnsLire(paquet: ByteArray): String
+    @JvmStatic external fun dnsRefuser(paquet: ByteArray, code: Int): ByteArray?
+    @JvmStatic external fun dnsRepondre(paquet: ByteArray, reponse: ByteArray): ByteArray?
+    @JvmStatic external fun tcpRefuser(paquet: ByteArray): ByteArray?
     @JvmStatic external fun installerRegles(contenu: ByteArray, signature: String): String
     @JvmStatic external fun installerIndicateurs(contenu: ByteArray, signature: String): String
     @JvmStatic external fun quarantaineAjouter(chemin: String, motif: String): String

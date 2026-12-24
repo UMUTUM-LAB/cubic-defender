@@ -21,6 +21,10 @@ object Memoire {
     var comportements: Boolean
         get() = prefs.getBoolean("comportements", true)
         set(v) = prefs.edit().putBoolean("comportements", v).apply()
+    /** Protection réseau (VPN local) : demande un accord d'Android, donc jamais activée d'office. */
+    var reseau: Boolean
+        get() = prefs.getBoolean("reseau", false)
+        set(v) = prefs.edit().putBoolean("reseau", v).apply()
     var majAuto: Boolean
         get() = prefs.getBoolean("majAuto", true)
         set(v) = prefs.edit().putBoolean("majAuto", v).apply()
@@ -41,6 +45,14 @@ object Memoire {
         val s = confiance.toMutableSet()
         if (oui) s.add(paquet) else s.remove(paquet)
         prefs.edit().putStringSet("confiance", s).apply()
+    }
+
+    /** Vrai si [sujet] n'a pas été signalé depuis [repos] ms, même après un redémarrage. */
+    fun nouvelleAlerte(sujet: String, repos: Long): Boolean {
+        val maintenant = System.currentTimeMillis()
+        if (maintenant - prefs.getLong("alerte-$sujet", 0) in 0 until repos) return false
+        prefs.edit().putLong("alerte-$sujet", maintenant).apply()
+        return true
     }
 
     fun signature(nom: String) = prefs.getString("sig-$nom", "")!!
@@ -140,6 +152,10 @@ object Memoire {
     /** Droits de chaque application au dernier relevé ; `null` la première fois. */
     fun droitsConnus(): JSONObject? = lire("droits.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun retenirDroits(d: JSONObject) = ecrire("droits.json", d.toString())
+
+    /** Serveurs contactés par application (voir [Reseau]). */
+    fun reseauConnu(): JSONObject? = lire("reseau.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
+    fun retenirReseau(r: JSONObject) = ecrire("reseau.json", r.toString())
 
     private val lignes: JSONArray by lazy { lire("journal.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray() }
 
