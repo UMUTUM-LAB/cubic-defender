@@ -118,3 +118,45 @@ fn preallocated_extraction_is_quiet() {
     });
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// Mêmes réglages, vraies destructions de fichiers : elles restent arrêtées.
+fn attack(work: impl Fn(&Path, u32)) -> Vec<String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = tmp.path().join("Documents");
+    fs::create_dir(&watched).unwrap();
+    let docs: Vec<PathBuf> = (0..80).map(|i| watched.join(format!("rapport{i}.docx"))).collect();
+    for (i, d) in docs.iter().enumerate() {
+        let mut data = b"PK\x03\x04".to_vec();
+        data.extend(noise(i as u32 + 1, 20_000));
+        fs::write(d, data).unwrap();
+    }
+    behaviors(&watched, || {
+        for (i, d) in docs.iter().enumerate() {
+            work(d, i as u32 + 500);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    })
+}
+
+fn assert_blocked(found: Vec<String>) {
+    assert!(found.iter().any(|f| f.starts_with("Block")), "{found:#?}");
+}
+
+#[test]
+fn encrypted_copies_moved_over_originals_are_blocked() {
+    assert_blocked(attack(|d, seed| {
+        let tmp = d.with_extension("tmp");
+        fs::write(&tmp, noise(seed, 20_000)).unwrap();
+        fs::rename(&tmp, d).unwrap();
+    }));
+}
+
+#[test]
+fn documents_wiped_with_zeros_are_blocked() {
+    assert_blocked(attack(|d, _| fs::write(d, vec![0u8; 20_000]).unwrap()));
+}
+
+#[test]
+fn documents_encrypted_in_place_are_blocked() {
+    assert_blocked(attack(|d, seed| fs::write(d, noise(seed, 20_000)).unwrap()));
+}

@@ -75,6 +75,9 @@ pub struct Probe {
     pub entropy: f64,
     /// L'en-tête ne correspond pas au format annoncé par l'extension.
     pub magic_mismatch: bool,
+    /// En-tête absent, mais remplacé par des zéros ou du texte lisible : normal
+    /// pour un fichier neuf en cours d'écriture, pas pour un document existant.
+    pub blanked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -126,6 +129,9 @@ pub struct Analyzer {
     canaries: HashSet<PathBuf>,
     /// Fichiers neufs : créateur et dernière opération.
     created: HashMap<PathBuf, (Actor, Instant)>,
+    /// Fichiers existants effacés depuis peu, par n'importe quel programme : une
+    /// attaque peut partager le travail entre plusieurs processus.
+    gone: HashMap<PathBuf, Instant>,
 }
 
 /// Extensions de fichiers « texte » : leur contenu n'est jamais aléatoire.
@@ -165,7 +171,7 @@ pub fn is_ransom_note(path: &Path) -> bool {
 
 impl Analyzer {
     pub fn new() -> Self {
-        Self { actors: HashMap::new(), canaries: HashSet::new(), created: HashMap::new() }
+        Self { actors: HashMap::new(), canaries: HashSet::new(), created: HashMap::new(), gone: HashMap::new() }
     }
 
     /// Déclare des fichiers-pièges : personne ne doit jamais y toucher.
@@ -210,6 +216,12 @@ impl Analyzer {
             FileOp::Delete => {
                 let new = mine(self, &a.path);
                 self.created.remove(&a.path);
+                if !new {
+                    if self.gone.len() >= MAX_NEW_FILES {
+                        self.gone.clear();
+                    }
+                    self.gone.insert(a.path.clone(), a.at);
+                }
                 !new
             }
             FileOp::Rename { from } => {
@@ -254,7 +266,7 @@ impl Analyzer {
         }
 
         st.canary = st.canary.max(canary_hit);
-        let (score, reasons) = score(st, st.canary);
+        let (score, reasons) = score(st, st.canary, &self.gone);
         let level = if score >= BLOCK_SCORE {
             Level::Block
         } else if score >= ALERT_SCORE {
@@ -276,10 +288,11 @@ impl Analyzer {
     pub fn prune(&mut self, now: Instant) {
         self.actors.retain(|_, s| s.events.back().is_some_and(|e| now.saturating_duration_since(e.at) <= WINDOW * 4));
         self.created.retain(|_, (_, t)| now.saturating_duration_since(*t) <= NEW_FILE_TTL);
+        self.gone.retain(|_, t| now.saturating_duration_since(*t) <= WINDOW);
     }
 }
 
-fn score(st: &ActorState, canary_hit: u32) -> (u32, Vec<String>) {
+fn score(st: &ActorState, canary_hit: u32, gone: &HashMap<PathBuf, Instant>) -> (u32, Vec<String>) {
     let mut score = 0u32;
     let mut reasons = Vec::new();
 
@@ -287,6 +300,10 @@ fn score(st: &ActorState, canary_hit: u32) -> (u32, Vec<String>) {
         score += canary_hit;
         reasons.push(if canary_hit >= 100 { "fichier-piège modifié".into() } else { "fichier-piège supprimé".into() });
     }
+
+    // Effacé il y a peu, par ce programme ou par un complice.
+    let latest = st.events.back().map(|e| e.at);
+    let is_gone = |p: &Path| gone.get(p).is_some_and(|t| latest.is_some_and(|l| l.saturating_duration_since(*t) <= WINDOW));
 
     // Fichiers existants touchés (les fichiers neufs de l'acteur ne comptent pas).
     let mut victims: HashSet<&Path> = HashSet::new();
@@ -301,6 +318,13 @@ fn score(st: &ActorState, canary_hit: u32) -> (u32, Vec<String>) {
                 deleted.insert(&e.path);
             }
             _ => {}
+        }
+    }
+    // Fichier neuf déplacé sous un nom de document sans en avoir le contenu :
+    // c'est l'original, écrasé par sa copie chiffrée, qui est la victime.
+    for e in st.events.iter().filter(|e| !e.existing && matches!(e.op, FileOp::Rename { .. })) {
+        if e.probe.is_some_and(|p| p.magic_mismatch) {
+            victims.insert(&e.path);
         }
     }
     // Un renommage touche un seul fichier, connu sous deux noms.
@@ -323,21 +347,23 @@ fn score(st: &ActorState, canary_hit: u32) -> (u32, Vec<String>) {
     // Copie chiffrée `facture.pdf.xyz` d'un original effacé `facture.pdf`.
     let copy_ext = |p: &Path| -> Option<String> {
         let e = ext_of(p)?;
-        (deleted.contains(p.with_extension("").as_path()) && !COMMON_EXT.contains(&e.as_str()) && !ARCHIVE_EXT.contains(&e.as_str())).then_some(e)
+        (is_gone(&p.with_extension("")) && !COMMON_EXT.contains(&e.as_str()) && !ARCHIVE_EXT.contains(&e.as_str())).then_some(e)
     };
-    let (mut hit, mut fresh) = (0usize, 0usize);
+    let (mut hit, mut paired, mut fresh) = (0usize, 0usize, 0usize);
     for (p, (op, pr)) in &last {
         if victims.contains(p) {
             // `notes.txt` devenu `notes.txt.xyz` au contenu aléatoire.
             let was_text = matches!(op, FileOp::Rename { from } if pr.entropy > 7.2 && ext_of(from).is_some_and(|e| LOW_ENTROPY_EXT.contains(&e.as_str())) && !ext_of(p).is_some_and(|e| ARCHIVE_EXT.contains(&e.as_str())));
             // Le même fichier sous son ancien nom ne compte qu'une fois.
             let counted = matches!(op, FileOp::Rename { from } if last.get(from.as_path()).is_some_and(|(_, b)| odd(from, b)));
-            hit += (!counted && (odd(p, pr) || was_text)) as usize;
-        } else if odd(p, pr) || (pr.entropy > 7.2 && copy_ext(p).is_some()) {
+            hit += (!counted && (odd(p, pr) || pr.blanked || was_text)) as usize;
+        } else if (odd(p, pr) && is_gone(p)) || (pr.entropy > 7.2 && copy_ext(p).is_some()) {
+            paired += 1;
+        } else if odd(p, pr) {
             fresh += 1;
         }
     }
-    let suspicious = hit + fresh.min(deleted.len());
+    let suspicious = hit + paired + fresh.min(deleted.len().saturating_sub(paired));
     if suspicious > 0 {
         score += (suspicious as u32 * 6).min(60);
         reasons.push(format!("{suspicious} fichier(s) au contenu chiffré"));
@@ -367,7 +393,7 @@ fn score(st: &ActorState, canary_hit: u32) -> (u32, Vec<String>) {
             FileOp::Create | FileOp::Write => {
                 // `Cargo.lock` ou `yarn.lock` sont banals ; `facture.pdf.lock` ne l'est pas.
                 let original = ev.path.with_extension("");
-                if ransom && ext_of(&original).is_some_and(|x| is_known_format(&x)) && (victims.contains(ev.path.as_path()) || victims.contains(original.as_path())) {
+                if ransom && ext_of(&original).is_some_and(|x| is_known_format(&x)) && (victims.contains(ev.path.as_path()) || victims.contains(original.as_path()) || is_gone(&original)) {
                     ransom_exts.insert(e.clone());
                 }
                 if copy_ext(&ev.path).is_some() {
@@ -458,17 +484,26 @@ pub fn magic_matches(ext: &str, head: &[u8]) -> Option<bool> {
     Some(sig.iter().any(|s| head.starts_with(s)))
 }
 
-/// L'en-tête contredit-il l'extension ? Deux cas ne prouvent rien :
+/// L'en-tête contredit-il l'extension ? Renvoie (contredit, seulement absent).
+/// Deux cas ne prouvent rien pour un fichier neuf :
 /// - en-tête à zéro : fichier réservé à sa taille finale mais pas encore écrit
 ///   (7-Zip, navigateurs et logiciels de téléchargement font ainsi) ;
 /// - texte lisible : beaucoup de `.doc` ou `.xls` sont du RTF, du HTML ou du CSV.
-fn header_mismatch(ext: &str, head: &[u8]) -> bool {
-    if magic_matches(ext, head) != Some(false) || head.iter().take(16).all(|b| *b == 0) {
-        return false;
+///
+/// Un document existant dont l'en-tête disparaît ainsi a en revanche été détruit.
+fn header_mismatch(ext: &str, head: &[u8]) -> (bool, bool) {
+    if magic_matches(ext, head) != Some(false) {
+        return (false, false);
+    }
+    if head.iter().take(16).all(|b| *b == 0) {
+        return (false, true);
     }
     let start = &head[..head.len().min(512)];
     let printable = start.iter().filter(|b| matches!(**b, 9 | 10 | 13 | 32..=126)).count();
-    printable * 100 < start.len() * 95
+    if printable * 100 < start.len() * 95 {
+        return (true, false);
+    }
+    (false, !matches!(ext, "doc" | "xls" | "ppt" | "msg"))
 }
 
 /// Lit le début d'un fichier et calcule les indices de contenu.
@@ -482,7 +517,8 @@ pub fn probe_file(path: &Path) -> Option<Probe> {
         return None;
     }
     let ext = ext_of(path).unwrap_or_default();
-    Some(Probe { entropy: entropy(&buf), magic_mismatch: header_mismatch(&ext, &buf) })
+    let (magic_mismatch, blanked) = header_mismatch(&ext, &buf);
+    Some(Probe { entropy: entropy(&buf), magic_mismatch, blanked })
 }
 
 #[cfg(test)]
@@ -492,8 +528,8 @@ mod tests {
     fn act(pid: u32, op: FileOp, path: &str, at: Instant) -> FileActivity {
         FileActivity { pid: Some(pid), image: Some("C:/evil.exe".into()), op, path: path.into(), at }
     }
-    const RANDOM: Probe = Probe { entropy: 7.9, magic_mismatch: true };
-    const NORMAL: Probe = Probe { entropy: 4.5, magic_mismatch: false };
+    const RANDOM: Probe = Probe { entropy: 7.9, magic_mismatch: true, blanked: false };
+    const NORMAL: Probe = Probe { entropy: 4.5, magic_mismatch: false, blanked: false };
 
     #[test]
     fn entropy_and_magic() {
@@ -546,7 +582,7 @@ mod tests {
         let mut a = Analyzer::new();
         let t = Instant::now();
         for i in 0..200 {
-            let v = a.observe(act(9, FileOp::Create, &format!("D:/Photos/img{i}.jpg"), t), Some(Probe { entropy: 7.95, magic_mismatch: false }));
+            let v = a.observe(act(9, FileOp::Create, &format!("D:/Photos/img{i}.jpg"), t), Some(Probe { entropy: 7.95, magic_mismatch: false, blanked: false }));
             assert!(v.as_ref().is_none_or(|v| v.level < Level::Block), "{v:?}");
         }
     }
@@ -555,7 +591,7 @@ mod tests {
         let t = Instant::now();
         ops.into_iter().filter_map(|(op, p, pr)| a.observe(act(11, op, &p, t), pr)).collect()
     }
-    const ODD: Probe = Probe { entropy: 7.9, magic_mismatch: true };
+    const ODD: Probe = Probe { entropy: 7.9, magic_mismatch: true, blanked: false };
 
     #[test]
     fn archive_extraction_is_quiet() {
@@ -575,7 +611,7 @@ mod tests {
         let mut a = Analyzer::new();
         let v = run(&mut a, (0..300).flat_map(|i| {
             let p = format!("C:/Users/x/projet/{i}.jpg");
-            [(FileOp::Delete, p.clone(), None), (FileOp::Create, p.clone(), None), (FileOp::Write, p, Some(Probe { entropy: 7.9, magic_mismatch: false }))]
+            [(FileOp::Delete, p.clone(), None), (FileOp::Create, p.clone(), None), (FileOp::Write, p, Some(Probe { entropy: 7.9, magic_mismatch: false, blanked: false }))]
         }));
         assert!(v.is_empty(), "{v:?}");
     }
@@ -585,11 +621,11 @@ mod tests {
         let mut a = Analyzer::new();
         let v = run(&mut a, (0..100).flat_map(|i| {
             let p = format!("C:/logs/{i}.log");
-            [(FileOp::Create, format!("{p}.gz"), Some(Probe { entropy: 7.9, magic_mismatch: false })), (FileOp::Delete, p, None)]
+            [(FileOp::Create, format!("{p}.gz"), Some(Probe { entropy: 7.9, magic_mismatch: false, blanked: false })), (FileOp::Delete, p, None)]
         }));
         assert!(v.is_empty(), "{v:?}");
         let mut a = Analyzer::new();
-        let v = run(&mut a, (0..100).map(|i| (FileOp::Rename { from: format!("C:/p/{i}.jpeg").into() }, format!("C:/p/{i}.jpg"), Some(Probe { entropy: 7.9, magic_mismatch: false }))));
+        let v = run(&mut a, (0..100).map(|i| (FileOp::Rename { from: format!("C:/p/{i}.jpeg").into() }, format!("C:/p/{i}.jpg"), Some(Probe { entropy: 7.9, magic_mismatch: false, blanked: false }))));
         assert!(v.is_empty(), "{v:?}");
     }
 
@@ -615,7 +651,7 @@ mod tests {
         assert!(blocked(run(&mut Analyzer::new(), ops)));
         // Copie chiffrée d'extension inconnue puis suppression de l'original.
         assert!(blocked(run(&mut Analyzer::new(), (0..60).flat_map(|i| [
-            (FileOp::Create, format!("{}.qzx9", doc(i)), Some(Probe { entropy: 7.9, magic_mismatch: false })),
+            (FileOp::Create, format!("{}.qzx9", doc(i)), Some(Probe { entropy: 7.9, magic_mismatch: false, blanked: false })),
             (FileOp::Delete, doc(i), None),
         ]))));
         // Original supprimé puis recréé chiffré sous le même nom, puis renommé.
