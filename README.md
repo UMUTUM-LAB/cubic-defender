@@ -14,6 +14,47 @@ journal, réglages) et retire l'ancien service Windows.
 > temps réel (analyse des nouveaux fichiers, sans pilote noyau pour l'instant).
 > Les exécutables ne sont pas signés : testez-les dans une machine virtuelle.
 
+## Aperçu des interfaces
+
+![Accueil de NGUBA : niveau de sécurité, menaces arrêtées et communications en direct](docs/images/interfaces/accueil.jpg)
+
+Captures de la version 0.24. Cliquez sur une image pour l'agrandir. Les programmes, adresses et alertes visibles sont des données d'exemple.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/analyse.jpg"><img src="docs/images/interfaces/analyse.jpg" alt="Analyse"></a><br><b>Analyse</b><br>Analyse rapide, complète ou personnalisée, analyses planifiées et contrôle des clés USB.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/protection-avancee.jpg"><img src="docs/images/interfaces/protection-avancee.jpg" alt="Protection avancée"></a><br><b>Protection avancée</b><br>Couches de défense et interventions récentes : documents piégés, rançongiciels, programmes à risque.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/coffre.jpg"><img src="docs/images/interfaces/coffre.jpg" alt="Coffre de documents"></a><br><b>Coffre de documents</b><br>Copies de vos documents, à restaurer après une attaque.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/score.jpg"><img src="docs/images/interfaces/score.jpg" alt="Analyser un programme"></a><br><b>Analyser un programme</b><br>Score de risque expliqué, avec l'avis des deux modèles d'apprentissage.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/bouclier-ia.jpg"><img src="docs/images/interfaces/bouclier-ia.jpg" alt="Bouclier IA"></a><br><b>Bouclier IA</b><br>Défense contre les attaques menées par des agents d'IA : pièges, posture adaptative, mots de passe essayés en rafale.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/assistant.jpg"><img src="docs/images/interfaces/assistant.jpg" alt="Assistant vocal"></a><br><b>Assistant vocal</b><br>Dites « Nguba » puis votre question. La voix est traitée sur l'ordinateur.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/reseau.jpg"><img src="docs/images/interfaces/reseau.jpg" alt="Réseau"></a><br><b>Réseau</b><br>Découverte des appareils et profils de scan, dans le périmètre que vous déclarez.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/reseau-bilan.jpg"><img src="docs/images/interfaces/reseau-bilan.jpg" alt="Bilan de sécurité"></a><br><b>Bilan de sécurité</b><br>Note de A à E, services trouvés, constats et corrections.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/relations.jpg"><img src="docs/images/interfaces/relations.jpg" alt="Relations entre appareils"></a><br><b>Relations entre appareils</b><br>Qui parle à qui sur le réseau local.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/carte.jpg"><img src="docs/images/interfaces/carte.jpg" alt="Carte des menaces"></a><br><b>Carte des menaces</b><br>Pays contactés et adresses présentes dans les listes de blocage.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/intelligence.jpg"><img src="docs/images/interfaces/intelligence.jpg" alt="Intelligence réseau"></a><br><b>Intelligence réseau</b><br>Comportement habituel des programmes et anomalies à examiner.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/anomalie.jpg"><img src="docs/images/interfaces/anomalie.jpg" alt="Anomalie expliquée"></a><br><b>Anomalie expliquée</b><br>Ce qui se passe, pourquoi c'est suspect et que faire.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/confidentialite.jpg"><img src="docs/images/interfaces/confidentialite.jpg" alt="Confidentialité"></a><br><b>Confidentialité</b><br>Trafic par programme, démarrage, caméra et micro.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/bases.jpg"><img src="docs/images/interfaces/bases.jpg" alt="Bases de signatures"></a><br><b>Bases de signatures</b><br>Origine, licence, version et date de chaque base.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/theme-violet.jpg"><img src="docs/images/interfaces/theme-violet.jpg" alt="Thème Graphite et violet"></a><br><b>Thème Graphite et violet</b><br>Un des trois thèmes, à choisir en bas du menu.</td>
+    <td width="50%" valign="top"><a href="docs/images/interfaces/theme-clair.jpg"><img src="docs/images/interfaces/theme-clair.jpg" alt="Thème clair"></a><br><b>Thème clair</b><br>Le troisième thème est Cobalt, utilisé sur les autres captures.</td>
+  </tr>
+</table>
+
 ## Installation
 
 Téléchargez `Nguba-Setup-x.y.z.exe` depuis la page des releases et lancez-le.
