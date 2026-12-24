@@ -8,6 +8,7 @@
 pub mod apk;
 pub mod behavior;
 pub mod app;
+pub mod calls;
 pub mod device;
 pub mod guard;
 pub mod indicators;
@@ -18,6 +19,7 @@ pub mod message;
 pub mod network;
 pub mod qr;
 pub mod sites;
+pub mod sms;
 pub mod vault;
 pub mod wiretap;
 

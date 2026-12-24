@@ -114,6 +114,10 @@ class MainActivity : Activity() {
             if (i.getBooleanExtra("essai_analyse", false)) Analyse.lancer(true)
             if (i.getBooleanExtra("essai_reseau", false)) activerReseau()
             if (i.getBooleanExtra("essai_alarme", false)) AlarmeService.demarrer(this)
+            if (i.getBooleanExtra("essai_simulation", false)) { Memoire.photoVoleur = true; AlarmeService.demarrer(this, simulation = true) }
+            if (i.getBooleanExtra("essai_photo", false)) Memoire.photoVoleur = true
+            i.getStringExtra("essai_secret")?.let { Memoire.secret = it }
+            i.getStringExtra("essai_refus")?.let { FiltreAppels.lister("blocked", it, true) }
             if (i.getBooleanExtra("essai_ecoute", false)) appels.execute {
                 NgubaApp.noyau()
                 val r = runCatching { "ecoute ${Telephone.ecoute()}\nreseau ${Reseau.resume().getJSONObject("liaison")}\ncomptes ${Comportements.comptes()}\nmaj ${MisesAJour.chercher()}\npiege ${Piege.tester(Reseau.reseauReel()!!)} ${Piege.tester(Reseau.reseauReel()!!, listOf("self-signed.badssl.com"))} ${Piege.tester(Reseau.reseauReel()!!, listOf("expired.badssl.com"))}\ncoffre ${essaiCoffre()}\nmessage ${Noyau.message(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")}" }
@@ -207,8 +211,23 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, droits: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, droits, r)
+        if (code == CAMERA_AVANT && r.isNotEmpty()) {
+            if (r[0] == PackageManager.PERMISSION_GRANTED) reglerPhoto(true) else envoyer("bulle", "Sans l'appareil photo, l'alarme sonnera sans prendre de photo")
+        }
         if (code != CAMERA || r.isEmpty()) return
         if (r[0] == PackageManager.PERMISSION_GRANTED) scanner() else envoyer("bulle", "Sans l'appareil photo, choisissez une image du QR code")
+    }
+
+    private fun reglerPhoto(oui: Boolean) {
+        if (oui && !Photo.permise(this)) return requestPermissions(arrayOf(android.Manifest.permission.CAMERA), CAMERA_AVANT)
+        Memoire.photoVoleur = oui
+        envoyer("retour")
+    }
+
+    private fun activerAppels() {
+        val i = FiltreAppels.demande(this) ?: return envoyer("bulle", "Le filtrage des appels demande Android 10")
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(i, ROLE_APPELS) }.onFailure { ouvrir(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) }
     }
 
     private fun choisir(type: String, code: Int, plusieurs: Boolean = false) {
@@ -318,7 +337,27 @@ class MainActivity : Activity() {
             "coffreSupprimer" -> Coffre.supprimer(a.getString("id"))
             "coffreSauvegarder" -> return Coffre.sauvegarder()
             "coffreReprendre" -> Coffre.reprendre()
-            "alarme" -> return JSONObject().put("phase", AlarmeService.phase).put("verrouillage", AlarmeService.verrouillage(this))
+            "alarme" -> return JSONObject().put("phase", AlarmeService.etat).put("verrouillage", AlarmeService.verrouillage(this))
+                .put("photo", Memoire.photoVoleur && Photo.permise(this)).put("photos", Photo.liste())
+            "alarmeSimuler" -> runOnUiThread { AlarmeService.demarrer(this, simulation = true) }
+            "photoVoleur" -> runOnUiThread { reglerPhoto(a.getBoolean("oui")) }
+            "photosSupprimer" -> Photo.supprimer()
+            "localiser" -> runOnUiThread { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/android/find"))) }.onFailure { envoyer("bulle", "Aucun navigateur") } }
+            "appels" -> return FiltreAppels.etat(this)
+            "appelsActiver" -> runOnUiThread { activerAppels() }
+            "appelsRegler" -> FiltreAppels.regler(a.getString("cle"), a.getBoolean("oui"))
+            "appelsLister" -> FiltreAppels.lister(a.getString("liste"), a.getString("numero"), a.getBoolean("ajouter"))
+            "sms" -> return Distance.etat()
+            "smsAlertes" -> Memoire.smsAlertes = a.getBoolean("oui")
+            "secret" -> {
+                val m = a.getString("mot").trim()
+                require(m.isEmpty() || Noyau.lire(Noyau.bonSecret(m)) == true) { "Choisissez un seul mot d'au moins 8 caractères, avec des lettres et des chiffres" }
+                Memoire.secret = m
+                Memoire.journal(if (m.isEmpty()) "attention" else "ok", if (m.isEmpty()) "Ordres par SMS désactivés" else "Mot secret enregistré")
+                // La sirène à distance a besoin que Nguba reste éveillé.
+                if (m.isNotEmpty()) { Memoire.garde = true; runOnUiThread { GardeService.appliquer(this) } }
+            }
+            "ouvrirModule" -> runOnUiThread { runCatching { startActivity(Intent().setClassName(Distance.MODULE, "${Distance.MODULE}.SmsActivity")) }.onFailure { envoyer("bulle", "Nguba SMS n'est pas installé") } }
             "alarmeActiver" -> runOnUiThread { if (a.getBoolean("oui")) AlarmeService.demarrer(this) else AlarmeService.arreter(this) }
             "journal" -> return Memoire.lignesJournal()
             "confiance" -> Memoire.faireConfiance(paquet(), a.getBoolean("oui"))
@@ -405,7 +444,7 @@ class MainActivity : Activity() {
             .put("derniereAnalyse", Memoire.derniereAnalyse.ifEmpty { null }?.let(::JSONObject) ?: JSONObject.NULL)
             .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
             .put("derniereMaj", Memoire.derniereMaj)
-            .put("coffreOuvert", Coffre.ouvert).put("alarme", AlarmeService.phase).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
+            .put("coffreOuvert", Coffre.ouvert).put("alarme", AlarmeService.etat).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
             .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
                 .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
             .put("autorisations", JSONObject()
@@ -484,6 +523,8 @@ class MainActivity : Activity() {
         private const val IMAGE_QR = 10
         private const val AJOUTER = 11
         private const val CAMERA = 12
+        private const val CAMERA_AVANT = 13
+        private const val ROLE_APPELS = 14
         /** Renvoi d'appel : voir s'il existe, puis tout annuler. */
         private val CODES = setOf("*#21#", "*#62#", "##002#")
     }

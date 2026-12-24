@@ -204,8 +204,10 @@ VUES.accueil = async () => {
       ligne({ icone: 'qr', nom: 'QR code', detail: 'Voir où il mène avant de l\'ouvrir', clic: () => aller('qr') }),
       ligne({ icone: 'cadenas', ton: etat.coffreOuvert ? 'attention' : '', nom: 'Coffre', detail: etat.coffreOuvert ? 'Ouvert' : 'Photos et documents chiffrés', clic: () => aller('coffre') }),
       ligne({ icone: 'cloche', ton: etat.alarme ? 'ok' : '', nom: 'Alarme antivol', detail: etat.alarme ? 'En marche' : 'Sonne si on prend votre téléphone', clic: () => aller('alarme') }),
+      ligne({ icone: 'message', nom: 'SMS et téléphone perdu', detail: 'Alerte sur les SMS suspects, ordres par SMS secret', clic: () => aller('sms') }),
+      ligne({ icone: 'appel', nom: 'Appels', detail: 'Refuser les numéros indésirables', clic: () => aller('appels') }),
       ligne({ icone: 'cle', nom: 'Mes comptes', detail: 'Qui peut lire vos codes, vos SMS ou votre écran', clic: () => aller('comptes') }),
-      ligne({ icone: 'reseau', ton: etat.reseauActif ? 'ok' : '', nom: 'Réseau', detail: etat.reseauActif ? 'Espions, virus et sites d\'arnaque connus bloqués' : 'Bloquer les espions et les sites d\'arnaque', clic: () => aller('reseau') }),
+      ligne({ icone: 'reseau', ton: etat.reseauActif ? 'ok' : '', nom: 'Réseau', detail: etat.reseauActif ? 'Espions, virus et sites d\'arnaque bloqués' : 'Bloquer les espions et les sites d\'arnaque', clic: () => aller('reseau') }),
       ligne({ icone: 'base', nom: 'Signatures', detail: etat.noyau ? `Version du ${versionDate(etat.noyau.rules_version)}` : 'Chargement', clic: () => aller('reglages') }),
       ligne({ icone: 'applications', nom: 'Dernière analyse', detail: der ? `${quand(der.date)} · ${pluriel(der.applications, 'application')}, ${pluriel(der.fichiers, 'fichier')}` : 'Aucune pour le moment', clic: () => aller('applications') }),
       ligne({ icone: 'coffre', nom: 'Quarantaine', detail: 'Fichiers dangereux mis de côté', clic: () => aller('quarantaine') })),
@@ -297,7 +299,7 @@ VUES.reseau = async () => {
   return [
     titre('Réseau'),
     r.active ? h('section', { class: 'carte' },
-      h('div', { class: 'cote' }, h('span', { class: 'vignette ok' }, icone('ok')), h('div', {}, h('h2', {}, 'Protection réseau active'), h('p', { class: 'muet' }, 'Les espions, les virus et les sites d\'arnaque connus sont bloqués.'))),
+      h('div', { class: 'cote' }, h('span', { class: 'vignette ok' }, icone('ok')), h('div', {}, h('h2', {}, 'Protection réseau active'), h('p', { class: 'muet' }, 'Les espions, les virus, les sites d\'arnaque connus et les faux sites de banques et d\'opérateurs sont bloqués.'))),
       h('button', { class: 'btn', clic: () => reglerReseau(false) }, 'Désactiver'))
     : voulu && r.obstacle ? h('section', { class: 'carte avis' }, h('h2', {}, icone('alerte'), 'Protection réseau en pause'), h('p', {}, DNS_PRIVE),
       h('button', { class: 'btn', clic: () => appel('ouvrirReglage', { id: 'reseau' }).catch(echec) }, 'Ouvrir les réglages'))
@@ -451,9 +453,84 @@ VUES.alarme = async () => {
       : [vide('cloche', 'Au café, au marché, en charge', 'Posez votre téléphone : s\'il est déplacé ou débranché, une sirène sonne au maximum.'),
         !a.verrouillage && h('section', { class: 'carte avis' }, h('h2', {}, icone('alerte'), 'Pas de code sur ce téléphone'), h('p', {}, 'Sans code ni empreinte, le voleur peut arrêter l\'alarme lui-même.'),
           h('button', { class: 'btn', clic: () => appel('autoriser', { quoi: 'verrouillage' }).catch(echec) }, 'Choisir un code')),
-        h('button', { class: 'btn fort', clic: () => agir(true) }, 'Activer l\'alarme')],
+        h('button', { class: 'btn fort', clic: () => agir(true) }, 'Activer l\'alarme'),
+        h('button', { class: 'btn', clic: () => appel('alarmeSimuler').then(() => { bulle('Posez le téléphone 5 secondes, puis prenez-le en main'); setTimeout(() => rafraichir().catch(echec), 400); }, echec) }, 'Essayer sans la sirène')],
+    h('section', { class: 'liste' },
+      bascule(a.photo, 'Photo du voleur', 'La caméra avant prend trois photos quand la sirène sonne. Elles restent dans Nguba.', oui => appel('photoVoleur', { oui }))),
+    a.photos.length > 0 && h('h2', {}, 'Photos prises pendant l\'alarme'),
+    a.photos.length > 0 && h('div', { class: 'photos' }, a.photos.map(p => h('figure', {}, h('img', { src: p.image, alt: 'Photo prise par la caméra avant' }), h('figcaption', { class: 'muet' }, quand(p.date))))),
+    a.photos.length > 0 && confirmer('Supprimer ces photos', 'Confirmer la suppression', () => appel('photosSupprimer'), 'Photos supprimées', 'danger'),
     h('section', { class: 'carte' }, h('h2', {}, 'À savoir'),
       h('p', { class: 'muet' }, 'Vous avez 10 secondes pour le poser, puis 5 secondes pour le déverrouiller quand vous le reprenez. L\'alarme use un peu plus de batterie et s\'arrête après 12 heures. Un voleur peut encore éteindre le téléphone.')),
+  ];
+};
+
+/** Interrupteur qui attend la réponse d'Android. */
+const bascule = (actif, nom, detail, action) => h('button', { class: 'ligne', role: 'switch', 'aria-checked': String(!!actif), clic: async () => {
+  await action(!actif).catch(echec);
+  await rafraichir();
+} }, h('span', { class: 'texte' }, h('div', { class: 'nom' }, nom), h('div', { class: 'muet' }, detail)), h('span', { class: 'inter' }));
+
+/* ---------- SMS et téléphone perdu ---------- */
+VUES.sms = async () => {
+  const s = await appel('sms');
+  const mot = h('input', { type: 'text', placeholder: 'Votre mot secret', 'aria-label': 'Mot secret', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const garder = async m => { await appel('secret', { mot: m }); return m ? 'Mot secret enregistré' : 'Ordres par SMS désactivés'; };
+  const ordre = (nom, detail) => h('div', {}, h('p', { class: 'nom' }, nom), h('p', { class: 'muet' }, detail));
+  return [
+    titre('SMS et téléphone perdu'),
+    !s.installe ? h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Installez le module Nguba SMS'),
+      h('p', {}, 'Lire les SMS demande un module séparé, livré avec Nguba : le fichier « nguba-sms ». Il n\'a pas accès à Internet.'),
+      h('p', { class: 'muet' }, 'Google peut refuser d\'installer une application venue d\'Internet qui lit les SMS. Si c\'est le cas, tout le reste de Nguba continue de marcher.'))
+    : !s.recevoir ? h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Autorisez Nguba SMS'), h('p', {}, 'Le module est installé, mais il ne peut pas encore recevoir les SMS.'),
+      h('button', { class: 'btn fort', clic: () => appel('ouvrirModule').catch(echec) }, 'Ouvrir Nguba SMS'))
+    : h('section', { class: 'liste' }, bascule(s.alertes, 'Alerter sur les SMS suspects', 'Chaque SMS est vérifié à son arrivée, sans être gardé ni envoyé', oui => appel('smsAlertes', { oui }))),
+    h('h2', {}, 'Si vous perdez votre téléphone'),
+    h('section', { class: 'carte' }, h('h2', {}, 'Mot secret'),
+      h('p', {}, s.secret ? 'Un mot secret est enregistré. Envoyez-le depuis un autre téléphone, suivi d\'un ordre :' : 'Choisissez un mot que vous seul connaissez, d\'au moins 8 caractères avec des lettres et des chiffres. Envoyé depuis un autre téléphone, il commande celui-ci :'),
+      ordre('Mot secret + alarme', 'La sirène sonne au maximum, même en silencieux, jusqu\'au déverrouillage ou 10 minutes.'),
+      ordre('Mot secret + position', s.installe && !s.position ? 'Le droit de lire la position manque dans Nguba SMS.' : 'Le téléphone répond par un SMS avec sa position sur une carte. Cinq réponses par heure au plus.'),
+      ordre('Mot secret + stop', 'Arrête la sirène.'),
+      h('div', { class: 'champs' }, mot, patient(s.secret ? 'Changer le mot secret' : 'Enregistrer', 'Enregistrement', () => garder(mot.value.trim()), 'fort')),
+      s.secret && confirmer('Supprimer le mot secret', 'Confirmer', () => garder(''), 'Ordres par SMS désactivés', 'danger')),
+    h('button', { class: 'btn', clic: () => appel('localiser').catch(echec) }, 'Localiser avec Google'),
+    s.installe && h('button', { class: 'btn', clic: () => appel('ouvrirModule').catch(echec) }, 'Autorisations de Nguba SMS'),
+    h('section', { class: 'carte' }, h('h2', {}, 'À savoir'),
+      h('p', { class: 'muet' }, 'Toute personne qui connaît le mot secret peut demander votre position : ne le donnez qu\'à un proche de confiance, et changez-le après usage. Le SMS qui le contient reste visible dans vos messages.'),
+      h('p', { class: 'muet' }, 'Ces ordres ne marchent plus si le voleur éteint le téléphone, retire la carte SIM, ou si le téléphone a redémarré sans être déverrouillé. Le service de Google passe par Internet : gardez les deux.')),
+  ];
+};
+
+/* ---------- appels ---------- */
+VUES.appels = async () => {
+  const a = await appel('appels'), r = a.regles;
+  const lister = (liste, numero, ajouter) => appel('appelsLister', { liste, numero, ajouter });
+  const regle = (cle, nom, detail) => bascule(r[cle], nom, detail, oui => appel('appelsRegler', { cle, oui }));
+  const carte = (liste, nom, detail, exemple) => {
+    const champ = h('input', { type: 'tel', placeholder: exemple, 'aria-label': nom, autocomplete: 'off' });
+    return h('section', { class: 'carte' }, h('h2', {}, nom), h('p', { class: 'muet' }, detail),
+      r[liste].map(n => h('div', { class: 'cote' }, h('p', {}, n), h('button', { class: 'btn retirer', 'aria-label': `Retirer ${n}`, clic: () => lister(liste, n, false).then(() => dessiner(), echec) }, 'Retirer'))),
+      h('div', { class: 'champs' }, champ, patient('Ajouter', 'Ajout', () => lister(liste, champ.value, true))));
+  };
+  if (!a.possible) return [titre('Appels'), vide('appel', 'Il faut Android 10', 'Avant Android 10, une application ne peut pas filtrer les appels sans remplacer celle du téléphone. Votre application Téléphone permet sans doute de bloquer un numéro : touchez-le dans le journal d\'appels.')];
+  return [
+    titre('Appels'),
+    a.actif ? h('section', { class: 'carte' }, h('div', { class: 'cote' }, h('span', { class: 'vignette ok' }, icone('ok')), h('div', {}, h('h2', {}, 'Filtrage actif'), h('p', { class: 'muet' }, 'Vos contacts passent toujours. Les numéros courts aussi, comme les secours.'))))
+      : h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Filtrage arrêté'), h('p', {}, 'Android va vous demander de choisir Nguba pour identifier les appels indésirables. Nguba ne lit ni vos contacts, ni votre journal d\'appels.'),
+        h('button', { class: 'btn fort', clic: () => appel('appelsActiver').catch(echec) }, 'Activer')),
+    h('h2', {}, 'Refuser'),
+    h('section', { class: 'liste' },
+      regle('hidden', 'Les numéros masqués', 'Ceux qui cachent leur numéro'),
+      regle('foreign', 'Les numéros d\'un autre pays', 'Sauf vos contacts et votre liste blanche'),
+      regle('unknown', 'Tous les inconnus', 'Attention : un livreur ou un hôpital absent de vos contacts sera aussi refusé')),
+    carte('blocked', 'Liste noire', 'Toujours refusés.', '677 00 00 00'),
+    carte('prefixes', 'Débuts de numéro', 'Refuse tous les numéros qui commencent ainsi, par exemple +234 pour un pays.', '+234'),
+    carte('allowed', 'Liste blanche', 'Toujours acceptés, même si une autre règle les refuse.', '699 00 00 00'),
+    a.refuses.length > 0 && h('h2', {}, 'Derniers appels refusés'),
+    a.refuses.length > 0 && h('section', { class: 'liste' }, a.refuses.slice(-20).reverse().map(x => h('div', { class: 'ligne' },
+      h('span', { class: 'texte' }, h('div', { class: 'nom' }, x.numero || 'Numéro masqué'), h('div', { class: 'muet' }, `${x.raison} · ${quand(x.date)}`)),
+      x.numero && h('button', { class: 'btn retirer', 'aria-label': `Accepter ${x.numero}`, clic: () => lister('allowed', x.numero, true).then(() => { bulle('Ajouté à la liste blanche'); dessiner(); }, echec) }, 'Accepter')))),
+    h('section', { class: 'carte' }, h('h2', {}, 'À savoir'), h('p', { class: 'muet' }, 'Un numéro bloqué dans la liste noire mais enregistré dans vos contacts passera : Android ne demande pas l\'avis de Nguba pour un contact. Un escroc peut aussi afficher un faux numéro.')),
   ];
 };
 

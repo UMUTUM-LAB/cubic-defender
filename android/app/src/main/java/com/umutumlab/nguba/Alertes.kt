@@ -12,11 +12,13 @@ object Alertes {
     const val ALARME = 3
     private const val CANAL_GARDE = "garde"
     private const val CANAL_ALERTES = "alertes"
+    private const val CANAL_APPELS = "appels"
 
     fun creerCanaux(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CANAL_GARDE, "Protection active", NotificationManager.IMPORTANCE_MIN))
         nm.createNotificationChannel(NotificationChannel(CANAL_ALERTES, "Alertes de sécurité", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CANAL_APPELS, "Appels refusés", NotificationManager.IMPORTANCE_LOW))
     }
 
     private fun base(c: Context, canal: String, vue: String) = Notification.Builder(c, canal)
@@ -38,6 +40,10 @@ object Alertes {
     /** Sans bouton « Arrêter » : il serait utilisable par le voleur sur l'écran verrouillé. */
     fun alarme(c: Context, titre: String, texte: String): Notification = base(c, CANAL_GARDE, "alarme")
         .setContentTitle(titre).setContentText(texte).setOngoing(true).build()
+
+    /** Discrète : ni son, ni vibration. */
+    fun appelRefuse(c: Context, numero: String, raison: String) = c.getSystemService(NotificationManager::class.java)
+        .notify("appel $numero", 2, base(c, CANAL_APPELS, "appels").setContentTitle("Appel refusé : $numero").setContentText(raison).setAutoCancel(true).build())
 
     /** Une alerte par sujet : la suivante sur le même sujet la remplace. */
     fun prevenir(c: Context, sujet: String, titre: String, texte: String, vue: String = "applications") {

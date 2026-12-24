@@ -124,6 +124,50 @@ fn imitated(host: &str) -> Option<&'static str> {
 /// Mots collés à une marque dans les fausses adresses.
 const MIX: &[&str] = &["money", "bank", "pay", "login", "secure", "support", "service", "services", "promo", "gift", "bonus", "cadeau", "client", "clients", "compte", "verify", "colis", "suivi", "track", "tracking", "cameroun", "cameroon", "africa", "mobile", "momo", "online", "info"];
 
+/// Noms surveillés à l'ouverture d'un site : banques, opérateurs, transferts et grands services.
+const WATCHED: &[(&str, &str)] = &[
+    ("orange", "Orange"), ("mtn", "MTN"), ("mtnmomo", "MTN Mobile Money"), ("camtel", "Camtel"), ("nexttel", "Nexttel"), ("airtel", "Airtel"), ("moov", "Moov"),
+    ("ecobank", "Ecobank"), ("afriland", "Afriland First Bank"), ("afrilandfirst", "Afriland First Bank"), ("bicec", "BICEC"), ("uba", "UBA"), ("bgfi", "BGFIBank"),
+    ("societegenerale", "Société Générale"), ("scbcameroun", "SCB Cameroun"), ("attijariwafa", "Attijariwafa bank"), ("cca", "CCA-Bank"), ("expressunion", "Express Union"), ("campost", "Campost"),
+    ("creditagricole", "Crédit Agricole"), ("bnpparibas", "BNP Paribas"), ("labanquepostale", "La Banque Postale"), ("caissedepargne", "Caisse d'Épargne"), ("boursorama", "Boursorama"),
+    ("westernunion", "Western Union"), ("moneygram", "MoneyGram"), ("paypal", "PayPal"), ("binance", "Binance"), ("whatsapp", "WhatsApp"), ("facebook", "Facebook"), ("telegram", "Telegram"),
+    ("instagram", "Instagram"), ("tiktok", "TikTok"), ("google", "Google"), ("gmail", "Gmail"), ("apple", "Apple"), ("icloud", "iCloud"), ("microsoft", "Microsoft"), ("amazon", "Amazon"),
+    ("netflix", "Netflix"), ("dhl", "DHL"), ("chronopost", "Chronopost"), ("colissimo", "Colissimo"), ("laposte", "La Poste"), ("ameli", "l'Assurance maladie"),
+];
+
+/// Suites normales d'un nom de marque : « orangemoney », « mtn-mobile ».
+const TAIL: &[&str] = &["money", "bank", "banque", "pay", "momo", "mobile", "cameroun", "cameroon", "cm"];
+
+/// Mots des pièges. Ceux que les vraies marques emploient (« support », « mobile »…) n'y sont pas.
+const BAIT: &[&str] = &["login", "secure", "secur", "securite", "promo", "gift", "bonus", "cadeau", "cadeaux", "compte", "verify", "verif", "verification", "suivi", "colis", "gain", "gains", "gagner", "win", "free", "gratuit", "confirm", "confirmation", "update", "code", "connexion", "activation", "recharge", "remboursement", "signin", "livraison", "tombola"];
+
+/// Vrais sites qui ressemblent à des pièges (relevés parmi le million de sites les plus visités).
+const REAL: &[&str] = &["googlecode.com", "netflix-code.com", "orange-money.com"];
+
+/// Marque imitée par le nom de ce site, assez nettement pour bloquer avant l'ouverture :
+/// une marque et un mot de piège (« orange-money-cadeau »), ou des lettres déguisées (« paypa1 »).
+pub fn fake(host: &str) -> Option<&'static str> {
+    if BRANDS.iter().any(|b| b.2.iter().any(|d| is_or_under(host, d))) || REAL.iter().any(|d| is_or_under(host, d)) {
+        return None;
+    }
+    let l: Vec<&str> = host.split('.').collect();
+    // « site.co.cm » : le nom choisi par le propriétaire est avant « co ».
+    let back = if l.len() > 2 && l[l.len() - 1].len() == 2 && ["co", "com", "org", "net", "gov", "gouv", "ac", "edu"].contains(&l[l.len() - 2]) { 3 } else { 2 };
+    let name = l.get(l.len().checked_sub(back)?)?;
+    let words: Vec<&str> = name.split(['-', '_']).filter(|w| !w.is_empty()).collect();
+    let is = |w: &str, k: &str| w.strip_prefix(k).is_some_and(|r| r.is_empty() || TAIL.contains(&r));
+    WATCHED.iter().find(|(k, _)| {
+        words.iter().enumerate().any(|(i, w)| {
+            let p = plain_letters(w);
+            let disguised = p != **w && is(&p, k);
+            let bait_beside = (is(w, k) || is(&p, k)) && words.iter().enumerate().any(|(j, x)| j != i && BAIT.contains(x));
+            // Collé, un nom court se trouve par hasard dans d'autres mots.
+            let glued = k.len() >= 5 && BAIT.iter().any(|b| w.strip_suffix(b).is_some_and(|r| is(r, k)) || w.strip_prefix(b).is_some_and(|r| is(r, k)));
+            disguised && k.len() >= 5 || bait_beside || glued
+        })
+    }).map(|w| w.1)
+}
+
 /// Tournures d'arnaque : tous les mots d'un groupe séparés par « + » doivent être là.
 const PHRASES: &[(&[&str], &str, &str)] = &[
     (&["envoyez+code", "envoie+code", "envoyer+code", "communiquez+code", "donnez+code", "donne+code", "code+par erreur", "share+code", "send+code", "transmettre+code"], "danger", "Il vous demande un code reçu. Ne le donnez à personne : il sert à voler votre compte."),
@@ -134,6 +178,13 @@ const PHRASES: &[(&[&str], &str, &str)] = &[
     (&["colis+frais", "colis+payer", "colis+livraison+confirm", "colis+attente", "colis+adresse", "parcel+fee", "package+fee"], "attention", "Il parle d'un colis à débloquer, un prétexte très utilisé."),
     (&["investi+gain", "investi+jour", "doublez votre", "revenu+par jour", "gagnez+par jour", "gagner+par jour", "crypto+profit", "crypto+gain"], "attention", "Il promet un gain rapide, la méthode des faux placements."),
 ];
+
+/// Minuscules sans accents : beaucoup de SMS sont écrits sans accents.
+fn fold(s: &str) -> String {
+    s.to_lowercase().chars().map(|c| match c {
+        '’' => '\'', 'à' | 'â' | 'ä' => 'a', 'é' | 'è' | 'ê' | 'ë' => 'e', 'î' | 'ï' => 'i', 'ô' | 'ö' => 'o', 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c', c => c,
+    }).collect()
+}
 
 pub fn check(text: &str, sites: &Sites, known: &Indicators) -> MessageReport {
     // Un message n'a jamais cette longueur : le reste ne serait pas lu par une personne.
@@ -156,7 +207,9 @@ pub fn check(text: &str, sites: &Sites, known: &Indicators) -> MessageReport {
         if l.disguised {
             add("danger", format!("L'adresse est déguisée : elle mène en réalité à {h}."));
         }
-        if let Some(b) = imitated(h) {
+        if let Some(b) = fake(h) {
+            add("danger", format!("{h} imite {b} : ce n'est pas une adresse connue de {b}."));
+        } else if let Some(b) = imitated(h) {
             add("attention", format!("{h} contient le nom de {b}, mais ce n'est pas une adresse connue de {b}."));
         }
         if h.split('.').any(|p| p.starts_with("xn--")) || !h.is_ascii() {
@@ -175,14 +228,13 @@ pub fn check(text: &str, sites: &Sites, known: &Indicators) -> MessageReport {
             add("info", format!("{h} n'est pas chiffré : n'y tapez aucun mot de passe."));
         }
     }
-    let low = text.to_lowercase().replace('’', "'");
+    let low = fold(&text);
+    // Un vrai service rappelle de NE PAS donner son code.
+    let warning = ["ne partagez", "ne communiquez", "ne donnez", "ne divulguez", "ne transmettez", "ne l'envoyez", "ne le donnez", "ne le partagez", "ne le communiquez", "do not share", "don't share", "never share", "do not give", "never give"].iter().any(|w| low.contains(w));
     for (groups, level, why) in PHRASES {
-        if groups.iter().any(|g| g.split('+').all(|w| low.contains(w))) {
-            // Un vrai service rappelle de NE PAS donner son code.
-            let warning = low.contains("ne partagez") || low.contains("ne communiquez") || low.contains("ne donnez") || low.contains("do not share") || low.contains("never share");
-            if !(warning && links.is_empty() && *level != "info" && why.contains("code")) {
-                add(level, why.to_string());
-            }
+        let found = groups.iter().any(|g| g.split('+').all(|w| low.contains(&fold(w))));
+        if found && !(warning && links.is_empty() && why.contains("code")) {
+            add(level, why.to_string());
         }
     }
     if text.contains('*') && text.split_whitespace().any(|w| w.starts_with(['*', '#']) && w.trim_end_matches(['.', ',']).ends_with('#') && w.chars().filter(char::is_ascii_digit).count() >= 2) {
@@ -252,7 +304,7 @@ mod tests {
 
     #[test]
     fn scams_are_recognised() {
-        assert_eq!(level("Orange Money : gagnez vite sur http://orange-money-promo.xyz"), "attention");
+        assert_eq!(level("Orange Money : gagnez vite sur http://orange-money-promo.xyz"), "danger");
         assert_eq!(level("Je t'ai envoyé un code par erreur, envoie-moi le code stp"), "danger");
         assert_eq!(level("Vous avez reçu 50000 FCFA envoyé par erreur, merci de renvoyer"), "attention");
         assert_eq!(level("https://www.paypal.com@evil.example/login"), "danger");
@@ -271,6 +323,25 @@ mod tests {
         for h in ["www.orange.cm", "web.whatsapp.com", "arrangement.fr", "orangerie.fr", "momondo.com", "pineapple.com", "camelia.org", "hamtnet.org", "e.org"] {
             assert_eq!(imitated(h), None, "{h}");
         }
+    }
+
+    #[test]
+    fn fakes_blocked_before_opening() {
+        for h in ["orange-money-cadeau.com", "www.mtn-promo.xyz", "orangemoneygain.info", "paypa1.com", "0range-money.com", "ecobank-verification.co.cm", "login-whatsapp.top", "suivi-dhl.site", "bicec-connexion.net"] {
+            assert!(fake(h).is_some(), "{h}");
+        }
+        for h in ["orange.cm", "www.orange-money.com", "orangemoney.cm", "mtn-mobile.cm", "ecobank.com", "apple-dns.net", "googlevideo.com", "amazon-adsystem.com", "orange-county.gov", "cuba-win.com", "example.com", "com", "", ".", "a..b", "free.fr", "wave-code.org"] {
+            assert_eq!(fake(h), None, "{h}");
+        }
+    }
+
+    /// Fausses alertes sur les sites les plus visités : `TOP1M=top-1m.csv cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn popular_sites_are_not_called_fake() {
+        let l = std::fs::read_to_string(std::env::var("TOP1M").unwrap()).unwrap();
+        let f: Vec<&str> = l.lines().filter_map(|l| l.trim().split_once(',')).map(|x| x.1).filter(|h| fake(h).is_some()).collect();
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]

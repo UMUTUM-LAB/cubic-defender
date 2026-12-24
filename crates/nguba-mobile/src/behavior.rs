@@ -181,6 +181,11 @@ pub fn contact(c: &Contact) -> Option<Verdict> {
     let what = &k.du;
     let end = if c.blocked { "Connexion bloquée." } else { "Connexion laissée passer : cet outil peut avoir été installé volontairement." };
     let detail = |more: &str| format!("Serveur {}. {end}{more}", c.domain);
+    if let Some(brand) = k.family.strip_prefix(crate::network::FAKE) {
+        let by = c.app.as_ref().map(|a| format!(" Demandé par {}.", a.label)).unwrap_or_default();
+        let apps: Vec<&Actor> = c.app.iter().collect();
+        return Some(verdict("attention", format!("Faux site bloqué : {}", c.domain), &format!("Son nom imite {brand}, mais ce n'est pas une adresse connue de {brand}.{by} S'il s'agit d'une erreur, vous pouvez le rouvrir."), &apps));
+    }
     if k.kind == "arnaque" && c.app.is_none() {
         return Some(verdict("attention", format!("Site d'arnaque bloqué : {}", c.domain), "N'y donnez ni code, ni mot de passe, ni numéro de carte.", &[]));
     }
@@ -275,6 +280,8 @@ mod tests {
         assert_eq!(c(Some(Actor { trusted: true, ..app("Traccar", "sain") }), false, "suivi").level, "info");
         assert_eq!(c(Some(app("Chrome", "sain")), true, "arnaque").title, "Site d'arnaque bloqué : x.example");
         assert_eq!(c(None, false, "arnaque").level, "attention");
+        let known = crate::network::KnownServer { family: format!("{}Orange", crate::network::FAKE), kind: "arnaque".into(), du: String::new() };
+        assert_eq!(contact(&Contact { domain: "orange-promo.example".into(), blocked: true, known: Some(known), ..Default::default() }).unwrap().title, "Faux site bloqué : orange-promo.example");
         let v = c(None, false, "espion");
         assert_eq!(v.title, "Un serveur du logiciel espion X a été contacté");
         assert!(v.detail.contains("Connexion bloquée"));

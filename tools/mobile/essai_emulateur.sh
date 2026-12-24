@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Essai de bout en bout sur un émulateur ou un téléphone branché (adb).
-# Usage : essai_emulateur.sh APP_DEBUG.apk LEURRE.apk [DOSSIER_CAPTURES]
+# Usage : essai_emulateur.sh APP_DEBUG.apk LEURRE.apk [DOSSIER_CAPTURES] [NGUBA_SMS.apk]
 set -euo pipefail
 P=com.umutumlab.nguba
 CAP=${3:-/tmp/captures}; mkdir -p "$CAP"
@@ -30,6 +30,7 @@ capture() { sleep 3; adb exec-out screencap -p > "$CAP/$1.png"; }
 adb wait-for-device
 API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 adb uninstall $P >/dev/null 2>&1 || true
+adb uninstall $P.sms >/dev/null 2>&1 || true
 adb uninstall com.exemple.leurre >/dev/null 2>&1 || true
 adb logcat -c || true
 adb install -g "$1"
@@ -171,6 +172,66 @@ capture 6-alarme
 adb emu sensor set acceleration 6:4:6
 attendre 30 journal.json "Alarme antivol déclenchée" "sirène après un mouvement"
 adb shell dumpsys audio | grep -A3 "AudioPlaybackConfiguration" | grep -q "USAGE_ALARM.*state:started\|state:started.*USAGE_ALARM" && note "OK : la sirène sonne" || note "Son de la sirène non relevé"
+adb shell am force-stop $P
+
+# 7. Simulation de l'alarme, avec la photo par la caméra avant.
+adb emu sensor set acceleration 0:0:9.81 || true
+sleep 1
+adb shell am start -W -n $P/.MainActivity --ez essai_simulation true --es vue alarme
+attendre 30 journal.json "Simulation de l'alarme antivol" "simulation démarrée"
+sleep 3
+adb emu sensor set acceleration 6:4:6
+attendre 30 journal.json "Simulation réussie" "simulation : pas de sirène, avis affiché"
+if adb shell dumpsys media.camera 2>/dev/null | grep -qi "Facing: *Front"; then attendre 30 journal.json "photos\? prise" "photo prise par la caméra avant"
+else note "Pas de caméra avant sur cet émulateur : photo non essayée"; fi
+lire comportements.json | grep -q "Nguba utilise" && rate "ÉCHEC : Nguba signale sa propre photo"
+
+# 8. Module SMS : message suspect signalé, message ordinaire ignoré, ordres secrets.
+if [ -n "${4:-}" ]; then
+  adb install -g "$4"
+  # Sur un émulateur, Android 10 et plus demande un accord séparé pour la position en arrière-plan.
+  [ "$API" -lt 29 ] || adb shell pm grant $P.sms android.permission.ACCESS_BACKGROUND_LOCATION || true
+  adb shell am start -W -n $P.sms/.SmsActivity
+  capture 7-module-sms
+  adb shell am start -W -n $P/.MainActivity --es essai_secret Baobab2047 --es essai_refus 5550199
+  adb emu geo fix 9.70432 4.05123 || true
+  sleep 3
+  adb shell input keyevent KEYCODE_HOME
+  adb emu sms send 5550101 "Bonsoir, je suis bien rentre, a demain"
+  adb emu sms send 5550102 "Votre compte Orange Money est suspendu. Confirmez votre code secret sur http://orange-money-verif.xyz"
+  attendre 40 journal.json "SMS suspect de.*5550102" "SMS d'arnaque signalé à son arrivée"
+  lire journal.json | grep -q "SMS suspect de.*5550101" && rate "ÉCHEC : SMS ordinaire signalé"
+  capture 8-alerte-sms
+  adb emu sms send 5550103 "Mauvais2047 alarme"
+  sleep 4
+  lire journal.json | grep -q "Sirène déclenchée par SMS" && rate "ÉCHEC : sirène avec un mauvais mot secret"
+  adb emu sms send 5550103 "baobab2047 alarme"
+  attendre 30 journal.json "Sirène déclenchée par SMS" "sirène commandée par SMS"
+  sleep 2
+  adb shell dumpsys audio | grep -A3 "AudioPlaybackConfiguration" | grep -q "USAGE_ALARM.*state:started\|state:started.*USAGE_ALARM" && note "OK : la sirène à distance sonne" || note "Son de la sirène à distance non relevé"
+  adb emu sms send 5550103 "baobab2047 stop"
+  attendre 30 journal.json "Sirène à distance arrêtée" "sirène arrêtée par SMS"
+  adb emu geo fix 9.70432 4.05123 || true
+  adb emu sms send 5550103 "baobab2047 position"
+  attendre 80 journal.json "Position envoyée par SMS" "réponse à une demande de position"
+  note "Réponse : $(lire journal.json | grep -o 'Au [^"]*Batterie[^"]*' | tail -1)"
+  adb shell dumpsys package $P.sms | grep -q "android.permission.INTERNET" && rate "ÉCHEC : le module SMS a accès à Internet"
+  note "OK : le module SMS n'a pas accès à Internet"
+fi
+
+# 9. Appels : le numéro de la liste noire est refusé, un autre passe.
+if [ "$API" -ge 29 ]; then
+  adb shell cmd role add-role-holder android.app.role.CALL_SCREENING $P 2>&1 || true
+  adb emu gsm call 5550199
+  attendre 30 journal.json "Appel refusé" "appel de la liste noire refusé"
+  adb emu gsm cancel 5550199 || true
+  adb emu gsm call 5550104
+  sleep 5
+  SONNE=$(adb shell dumpsys telephony.registry | grep -m1 -o "mCallState=[0-9]")
+  [ "$SONNE" = "mCallState=1" ] || rate "ÉCHEC : un appel ordinaire ne sonne pas ($SONNE)"
+  note "OK : un autre numéro sonne normalement"
+  adb emu gsm cancel 5550104 || true
+fi
 adb shell am force-stop $P
 
 lire fichiers.json | grep -q nguba.apk && { lire fichiers.json | cut -c1-900; rate "ÉCHEC : Nguba se prend pour un virus"; }

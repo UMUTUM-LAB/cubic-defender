@@ -29,6 +29,10 @@ object Noyau {
     @JvmStatic external fun installerIndicateurs(contenu: ByteArray, signature: String): String
     @JvmStatic external fun installerSites(contenu: ByteArray, signature: String): String
     @JvmStatic external fun message(texte: String): String
+    @JvmStatic external fun appel(faits: String): String
+    @JvmStatic external fun ordre(texte: String, secret: String): String
+    @JvmStatic external fun bonSecret(secret: String): String
+    @JvmStatic external fun smsSuspect(texte: String): String
     @JvmStatic external fun comptes(applications: String): String
     @JvmStatic external fun qrLire(gris: ByteArray, largeur: Int, hauteur: Int, pas: Int): String
     @JvmStatic external fun qrVerifier(contenu: String): String

@@ -57,7 +57,7 @@ object Comportements {
     private val ecouteCamera = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(id: String) {
             cameras.add(id)
-            if (camera == null && !QrActivity.active) camera = Usage(System.currentTimeMillis()).also { plusTard(it, true, false) }
+            if (camera == null && !QrActivity.active && !Photo.active) camera = Usage(System.currentTimeMillis()).also { plusTard(it, true, false) }
         }
 
         override fun onCameraAvailable(id: String) {
@@ -155,7 +155,7 @@ object Comportements {
     private fun juger(u: Usage, camera: Boolean, assistant: Boolean) {
         val droit = if (camera) Manifest.permission.CAMERA else Manifest.permission.RECORD_AUDIO
         val (devant, derriere) = actives()
-        fun autorisee(p: String) = p != ctx.packageName && pm.checkPermission(droit, p) == PackageManager.PERMISSION_GRANTED
+        fun autorisee(p: String) = !Analyse.nous(p) && pm.checkPermission(droit, p) == PackageManager.PERMISSION_GRANTED
         val mode = ctx.getSystemService(AudioManager::class.java).mode
         val faits = JSONObject()
             .put("camera", camera)
@@ -242,7 +242,7 @@ object Comportements {
         val sms = runCatching { Telephony.Sms.getDefaultSmsPackage(ctx) }.getOrNull()
         for (p in pm.getInstalledPackages(PackageManager.GET_PERMISSIONS)) {
             val a = p.applicationInfo ?: continue
-            if (Analyse.systeme(a) || p.packageName == ctx.packageName) continue
+            if (Analyse.systeme(a) || Analyse.nous(p.packageName)) continue
             val n = p.packageName
             r.put(n, JSONArray(buildList {
                 if (n in speciaux.accessibilite) add("accessibilite")

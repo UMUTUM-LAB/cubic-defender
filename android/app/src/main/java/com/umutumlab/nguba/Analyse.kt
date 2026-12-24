@@ -62,7 +62,7 @@ object Analyse {
     private fun tout(complete: Boolean, automatique: Boolean) {
         val debut = System.currentTimeMillis()
         val empreinte = NgubaApp.noyau().getString("fingerprint")
-        val installees = pm.getInstalledPackages(0).filter { it.packageName != ctx.packageName }
+        val installees = pm.getInstalledPackages(0).filterNot { nous(it.packageName) }
         Memoire.garderSeulement(installees.map { it.packageName }.toSet())
         val aFaire = installees.filter { complete || !systeme(it.applicationInfo) }
         total = aFaire.size
@@ -117,6 +117,9 @@ object Analyse {
             .activeAdmins.orEmpty().map { it.packageName }.toSet()
     }
 
+    /** Nguba et son module SMS : même identifiant et même signature, qu'une autre application ne peut pas avoir. */
+    fun nous(paquet: String) = paquet == ctx.packageName || paquet == Distance.MODULE && pm.checkSignatures(ctx.packageName, paquet) == PackageManager.SIGNATURE_MATCH
+
     fun systeme(a: ApplicationInfo?) = a != null && a.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
 
     fun nom(p: PackageInfo) = p.applicationInfo?.loadLabel(pm)?.toString() ?: p.packageName
@@ -150,7 +153,7 @@ object Analyse {
 
     /** Application installée ou mise à jour à l'instant. */
     fun nouvelleApplication(paquet: String, miseAJour: Boolean) {
-        if (paquet == ctx.packageName) return
+        if (nous(paquet)) return
         NgubaApp.fond.execute {
             try {
                 val empreinte = NgubaApp.noyau().getString("fingerprint")

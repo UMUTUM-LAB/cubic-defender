@@ -11,20 +11,14 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.os.VibrationEffect
 import android.os.Vibrator
 import kotlin.math.PI
 import kotlin.math.acos
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -34,8 +28,8 @@ import kotlin.math.sqrt
 class AlarmeService : Service(), SensorEventListener {
     private val h = Handler(Looper.getMainLooper())
     private var veille: PowerManager.WakeLock? = null
-    private var son: AudioTrack? = null
-    private var volumeAvant = -1
+    /** Même déroulement, avec un son court à la place de la sirène. */
+    private var simulation = false
     /** Position de repos, puis nombre de mesures récentes qui s'en écartent. */
     private var repos: FloatArray? = null
     private var ecarts = 0
@@ -52,14 +46,19 @@ class AlarmeService : Service(), SensorEventListener {
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val n = Alertes.alarme(this, "Alarme antivol", "Déverrouillez le téléphone pour l'arrêter")
-        if (Build.VERSION.SDK_INT >= 34) startForeground(Alertes.ALARME, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        // La caméra n'est annoncée à Android que si l'utilisateur a accepté la photo.
+        val photo = Memoire.photoVoleur && Photo.permise(this)
+        val camera = if (photo && Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
+        if (Build.VERSION.SDK_INT >= 34) startForeground(Alertes.ALARME, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or camera)
+        else if (camera != 0) startForeground(Alertes.ALARME, n, camera)
         else startForeground(Alertes.ALARME, n)
         if (phase != "") return START_NOT_STICKY
         phase = "attente"
+        simulation = i?.getBooleanExtra(SIMULATION, false) == true
         registerReceiver(evenements, IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_POWER_DISCONNECTED) })
         // Sans cela, le capteur s'arrête avec l'écran.
         veille = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nguba:alarme").apply { acquire(DUREE_MAX) }
-        h.postDelayed(::armer, DELAI)
+        h.postDelayed(::armer, if (simulation) DELAI_SIMULATION else DELAI)
         h.postDelayed({ if (phase == "armee") { Memoire.journal("info", "Alarme antivol arrêtée après 12 heures"); stopSelf() } }, DUREE_MAX)
         return START_NOT_STICKY
     }
@@ -72,8 +71,8 @@ class AlarmeService : Service(), SensorEventListener {
             return stopSelf()
         }
         phase = "armee"
-        vibrer(longArrayOf(0, 120))
-        Memoire.journal("ok", "Alarme antivol armée")
+        Sirene.vibrer(longArrayOf(0, 120))
+        Memoire.journal("ok", if (simulation) "Simulation de l'alarme antivol" else "Alarme antivol armée")
     }
 
     override fun onAccuracyChanged(s: Sensor, precision: Int) {}
@@ -94,50 +93,34 @@ class AlarmeService : Service(), SensorEventListener {
     /** Quelques secondes de vibration pour que le propriétaire déverrouille, puis la sirène. */
     private fun alerter(motif: String) {
         phase = "alerte"
-        vibrer(longArrayOf(0, 300, 200), 0)
+        Sirene.vibrer(longArrayOf(0, 300, 200), 0)
         h.postDelayed({
             if (phase != "alerte") return@postDelayed
+            if (simulation) return@postDelayed simuler(motif)
             phase = "sirene"
             Memoire.journal("danger", "Alarme antivol déclenchée", motif)
-            hurler()
+            if (Memoire.photoVoleur) Photo.prendre(this)
+            Sirene.sonner()
         }, GRACE)
     }
 
-    private fun hurler() {
-        val am = getSystemService(AudioManager::class.java)
-        if (volumeAvant < 0) volumeAvant = am.getStreamVolume(AudioManager.STREAM_ALARM)
-        son = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(FREQUENCE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(2 * FREQUENCE).build().apply {
-                write(sirene(), 0, FREQUENCE)
-                setLoopPoints(0, FREQUENCE, -1)
-                play()
-            }
-        val fort = object : Runnable {
-            override fun run() {
-                if (phase != "sirene") return
-                // Le voleur peut baisser le son : il remonte aussitôt.
-                runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
-                h.postDelayed(this, 700)
-            }
-        }
-        fort.run()
+    private fun simuler(motif: String) {
+        getSystemService(Vibrator::class.java).cancel()
+        Sirene.essai()
+        if (Memoire.photoVoleur) Photo.prendre(this)
+        Memoire.journal("ok", "Simulation réussie", "$motif : la sirène aurait sonné.")
+        Alertes.prevenir(this, "simulation", "Simulation réussie", "$motif : la vraie alarme aurait fait sonner la sirène.", "alarme")
+        // La photo d'essai a besoin de quelques secondes.
+        h.postDelayed(::stopSelf, if (Memoire.photoVoleur) 9000 else 1000)
     }
 
-    @Suppress("DEPRECATION")
-    private fun vibrer(rythme: LongArray, reprise: Int = -1) =
-        getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createWaveform(rythme, reprise),
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
-
     override fun onDestroy() {
-        if (phase == "sirene" || phase == "alerte") Memoire.journal("ok", "Alarme antivol arrêtée")
+        if (!simulation && (phase == "sirene" || phase == "alerte")) Memoire.journal("ok", "Alarme antivol arrêtée")
         phase = ""
         h.removeCallbacksAndMessages(null)
         getSystemService(SensorManager::class.java).unregisterListener(this)
         getSystemService(Vibrator::class.java).cancel()
-        son?.release()
-        if (volumeAvant >= 0) runCatching { getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, volumeAvant, 0) }
+        Sirene.taire()
         runCatching { unregisterReceiver(evenements) }
         veille?.let { if (it.isHeld) it.release() }
         super.onDestroy()
@@ -150,7 +133,8 @@ class AlarmeService : Service(), SensorEventListener {
         private const val DELAI = 10_000L
         private const val GRACE = 5_000L
         private const val DUREE_MAX = 12 * 3_600_000L
-        private const val FREQUENCE = 22_050
+        private const val DELAI_SIMULATION = 4_000L
+        private const val SIMULATION = "simulation"
 
         /** Vide, `attente`, `armee`, `alerte` ou `sirene`. */
         @Volatile var phase = ""
@@ -165,18 +149,15 @@ class AlarmeService : Service(), SensorEventListener {
             return acos(cos.coerceIn(-1f, 1f)) > 12 * PI / 180 || kotlin.math.abs(n - r) > 2
         }
 
-        /** Une seconde de sirène qui monte et descend, sans raccord audible. */
-        private fun sirene(): ShortArray {
-            var angle = 0.0
-            return ShortArray(FREQUENCE) { i ->
-                angle += 2 * PI * (1500 + 700 * sin(2 * PI * 2 * i / FREQUENCE)) / FREQUENCE
-                (if (sin(angle) >= 0) 30000 else -30000).toShort()
-            }
-        }
-
         fun verrouillage(c: Context) = c.getSystemService(KeyguardManager::class.java).isDeviceSecure
 
-        fun demarrer(c: Context) = c.startForegroundService(Intent(c, AlarmeService::class.java))
-        fun arreter(c: Context) = c.stopService(Intent(c, AlarmeService::class.java))
+        fun demarrer(c: Context, simulation: Boolean = false) = c.startForegroundService(Intent(c, AlarmeService::class.java).putExtra(SIMULATION, simulation))
+        fun arreter(c: Context) {
+            Sirene.arreterDistance()
+            c.stopService(Intent(c, AlarmeService::class.java))
+        }
+
+        /** Phase à montrer, sirène commandée par SMS comprise. */
+        val etat get() = phase.ifEmpty { if (Sirene.active) "sirene" else "" }
     }
 }

@@ -2,7 +2,7 @@
 //! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
 
 use crate::vault::Vault;
-use crate::{app::Context, behavior, device, guard, network, qr, wiretap, Core};
+use crate::{app::Context, behavior, calls, device, guard, network, qr, sms, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
@@ -149,6 +149,29 @@ export!(Java_com_umutumlab_nguba_Noyau_installerSites(env, bytes: JByteArray<'l>
 export!(Java_com_umutumlab_nguba_Noyau_message(env, message: JString<'l>) {
     let t = text(env, &message)?;
     Ok(core()?.check_message(&t))
+});
+
+// Appels et ordres par SMS : ne dépendent pas des signatures, donc prêts avant elles.
+export!(Java_com_umutumlab_nguba_Noyau_appel(env, call: JString<'l>) {
+    let c: calls::Call = serde_json::from_str(&text(env, &call)?).map_err(err)?;
+    Ok(calls::decide(&c))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_ordre(env, message: JString<'l>, secret: JString<'l>) {
+    let (t, s) = (text(env, &message)?, zeroize::Zeroizing::new(text(env, &secret)?));
+    Ok(sms::order(&t, &s))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_bonSecret(env, secret: JString<'l>) {
+    let s = text(env, &secret)?;
+    Ok(sms::good_secret(&s))
+});
+
+// Avis sur un SMS, ou `null` s'il ne mérite pas d'alerte.
+export!(Java_com_umutumlab_nguba_Noyau_smsSuspect(env, message: JString<'l>) {
+    let t = text(env, &message)?;
+    let r = core()?.check_message(&t);
+    Ok(sms::alert(&r).then_some(r))
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_comptes(env, facts: JString<'l>) {

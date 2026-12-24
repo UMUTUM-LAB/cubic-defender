@@ -60,7 +60,7 @@ object Telephone {
         val utilisations = (0 until releves.length()).map(releves::getJSONObject)
             .filter { it.getString("genre") in setOf("camera", "micro") && maintenant - it.getLong("date") < 7 * 86_400_000L }
             .filter { c -> c.getJSONArray("packages").let { l -> l.length() == 0 || (0 until l.length()).any { l.getString(it) !in Memoire.confiance } } }
-        val ajoutees = pm.getInstalledPackages(PackageManager.GET_PERMISSIONS).filter { it.packageName != ctx.packageName && !Analyse.systeme(it.applicationInfo) }
+        val ajoutees = pm.getInstalledPackages(PackageManager.GET_PERMISSIONS).filter { !Analyse.nous(it.packageName) && !Analyse.systeme(it.applicationInfo) }
         val lecteurs = Comportements.composants("enabled_notification_listeners") + droits.accessibilite + droits.administrateurs
         fun acteurs(l: List<String>) = JSONArray(l.map(Comportements::acteur))
         val faits = JSONObject()
@@ -86,7 +86,7 @@ object Telephone {
         runCatching { ctx.packageManager.getPackageInfo("com.topjohnwu.magisk", 0) }.isSuccess
 
     /** Noms affichés, sans les applications du système ni Nguba. */
-    private fun noms(paquets: Collection<String>) = JSONArray(paquets.filter { it != ctx.packageName }.mapNotNull { p ->
+    private fun noms(paquets: Collection<String>) = JSONArray(paquets.filterNot(Analyse::nous).mapNotNull { p ->
         runCatching { ctx.packageManager.getApplicationInfo(p, 0) }.getOrNull()?.takeUnless { Analyse.systeme(it) }
             ?.loadLabel(ctx.packageManager)?.toString()
     })

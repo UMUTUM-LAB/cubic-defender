@@ -28,6 +28,17 @@ object Memoire {
     var majAuto: Boolean
         get() = prefs.getBoolean("majAuto", true)
         set(v) = prefs.edit().putBoolean("majAuto", v).apply()
+    /** Photo par la caméra avant pendant la sirène. */
+    var photoVoleur: Boolean
+        get() = prefs.getBoolean("photoVoleur", false)
+        set(v) = prefs.edit().putBoolean("photoVoleur", v).apply()
+    var smsAlertes: Boolean
+        get() = prefs.getBoolean("smsAlertes", true)
+        set(v) = prefs.edit().putBoolean("smsAlertes", v).apply()
+    /** Mot secret des ordres par SMS ; vide : aucun ordre n'est accepté. */
+    var secret: String
+        get() = prefs.getString("secret", "")!!
+        set(v) = prefs.edit().putString("secret", v).apply()
     var theme: String
         get() = prefs.getString("theme", "cobalt")!!
         set(v) = prefs.edit().putString("theme", v).apply()
@@ -165,6 +176,19 @@ object Memoire {
     /** Serveurs contactés par application (voir [Reseau]). */
     fun reseauConnu(): JSONObject? = lire("reseau.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun retenirReseau(r: JSONObject) = ecrire("reseau.json", r.toString())
+
+    /** Règles du filtrage des appels (voir calls.rs), puis derniers appels refusés. */
+    @get:Synchronized @set:Synchronized var appels: JSONObject
+        get() = lire("appels.json")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        set(v) = ecrire("appels.json", v.toString())
+
+    @Synchronized fun appelsRefuses(): JSONArray = lire("appels-refuses.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+
+    @Synchronized fun noterRefus(numero: String, raison: String) {
+        val l = appelsRefuses().put(JSONObject().put("date", System.currentTimeMillis()).put("numero", numero).put("raison", raison))
+        while (l.length() > 50) l.remove(0)
+        ecrire("appels-refuses.json", l.toString())
+    }
 
     private val lignes: JSONArray by lazy { lire("journal.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray() }
 

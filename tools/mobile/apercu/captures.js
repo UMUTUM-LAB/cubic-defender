@@ -19,6 +19,8 @@ const VUES = [
   ['27-coffre-nouveau', 'ok', 'cobalt', 'coffre'], ['28-coffre-ferme', 'analyse', 'cobalt', 'coffre'], ['29-coffre-ouvert', 'alerte', 'cobalt', 'coffre'],
   ['30-coffre-element', 'alerte', 'violet', 'element', { id: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 840e3, added: 1766500000 }],
   ['31-alarme', 'ok', 'cobalt', 'alarme'], ['32-alarme-armee', 'alerte', 'cobalt', 'alarme'],
+  ['33-alarme-photos', 'analyse', 'cobalt', 'alarme'], ['34-sms-module-absent', 'ok', 'cobalt', 'sms'], ['35-sms-actif', 'alerte', 'cobalt', 'sms'], ['36-sms-a-autoriser', 'analyse', 'clair', 'sms'],
+  ['37-appels', 'alerte', 'cobalt', 'appels'], ['38-appels-arretes', 'ok', 'clair', 'appels'], ['39-appels-ancien-android', 'analyse', 'violet', 'appels'],
 ];
 (async () => {
   const b = await chromium.launch();
@@ -34,7 +36,7 @@ const VUES = [
     await p.waitForTimeout(500);
     const large = await p.evaluate(() => document.getElementById('contenu').scrollWidth > innerWidth);
     if (large) { console.error(nom, 'déborde en largeur'); process.exitCode = 1; }
-    await p.screenshot({ path: path.join(sortie, nom + '.png') });
+    await p.screenshot({ path: path.join(sortie, nom + '.png'), fullPage: false });
     await p.close();
   }
   await b.close();

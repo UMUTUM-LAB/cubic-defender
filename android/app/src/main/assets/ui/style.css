@@ -109,7 +109,7 @@ button.ligne:active { background: var(--panel-2); }
 .filtres::-webkit-scrollbar { display: none; }
 .filtres button { flex: none; padding: 8px 14px; border-radius: 20px; border: 1px solid var(--line); font-size: 14px; color: var(--muted); }
 .filtres button[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--text); font-weight: 600; }
-input[type="search"], input[type="password"], textarea { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; user-select: text; }
+input, textarea { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; user-select: text; }
 textarea { display: block; min-height: 130px; resize: none; line-height: 1.45; }
 input::placeholder, textarea::placeholder { color: var(--muted); }
 
@@ -159,3 +159,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .champs > * { width: 100%; }
 .champs > * + * { margin-top: 10px; }
 .note-bouton { margin-top: 8px; }
+
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-gap: 10px; }
+.photos figure { margin: 0; }
+.photos img { width: 100%; border-radius: 12px; display: block; }

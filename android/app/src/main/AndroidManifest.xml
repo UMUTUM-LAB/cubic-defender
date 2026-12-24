@@ -23,6 +23,12 @@
     <!-- Lire un QR code, seulement quand l'utilisateur le demande. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Photo du voleur par l'alarme, seulement si l'utilisateur l'a acceptée. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- Lien avec le module « Nguba SMS » : réservé aux applications signées par la même clé. -->
+    <permission android:name="com.umutumlab.nguba.permission.INTERNE" android:protectionLevel="signature" />
+    <uses-permission android:name="com.umutumlab.nguba.permission.INTERNE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- Alarme antivol : capteur de mouvement écran éteint, et vibration. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -81,11 +87,27 @@
         <service
             android:name=".AlarmeService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|camera">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Alarme antivol : sonne si le téléphone posé est déplacé, activée par l'utilisateur" />
         </service>
+
+        <!-- Filtrage des appels : actif seulement si l'utilisateur choisit Nguba dans Android. -->
+        <service
+            android:name=".FiltreAppels"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name=".Relais"
+            android:authorities="com.umutumlab.nguba.relais"
+            android:exported="true"
+            android:permission="com.umutumlab.nguba.permission.INTERNE" />
 
         <!-- Protection réseau : VPN local, seul Android peut s'y relier. -->
         <service

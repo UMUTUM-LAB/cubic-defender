@@ -93,6 +93,9 @@ pub struct Query {
     pub known: Option<KnownServer>,
 }
 
+/// Début du nom de famille d'un site qui imite une marque.
+pub const FAKE: &str = "Imitation : ";
+
 /// Serveur d'une famille connue.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KnownServer {
@@ -117,14 +120,16 @@ pub fn query(packet: &[u8], known: &Indicators, sites: &Sites) -> Option<Query> 
     let start = (packet[0] & 15) as usize * 4 + 8;
     let k = known.domain(&name);
     let scam = k.is_none() && sites.contains(&name);
+    let fake = if k.is_none() && !scam { crate::message::fake(&name) } else { None };
     Some(Query {
         port,
         qtype,
         start,
         end: start + dns.len(),
         // Un outil de suivi honnête peut être voulu : on prévient sans couper.
-        block: scam || k.is_some_and(|k| k.kind != Kind::Tracker),
-        known: k.map(Into::into).or_else(|| scam.then(|| KnownServer { family: "Site d'arnaque".into(), kind: "arnaque".into(), du: "d'un site d'arnaque connu".into() })),
+        block: scam || fake.is_some() || k.is_some_and(|k| k.kind != Kind::Tracker),
+        known: k.map(Into::into).or_else(|| scam.then(|| KnownServer { family: "Site d'arnaque".into(), kind: "arnaque".into(), du: "d'un site d'arnaque connu".into() }))
+            .or_else(|| fake.map(|b| KnownServer { family: format!("{FAKE}{b}"), kind: "arnaque".into(), du: format!("d'un site qui imite {b}") })),
         name,
     })
 }
