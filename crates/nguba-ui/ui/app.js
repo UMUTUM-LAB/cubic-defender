@@ -678,13 +678,15 @@ function renderResult(r, error) {
 async function loadQuarantine() {
   try {
     const items = await invoke("list_quarantine");
+    // Une ancienne erreur de lecture ne doit pas rester affichée.
+    if ($("#q-msg").dataset.load) { delete $("#q-msg").dataset.load; showMsg($("#q-msg"), "", false); }
     $("#q-empty").hidden = items.length > 0;
     $("#q-table").hidden = items.length === 0;
     $("#q-table tbody").innerHTML = items.map((e) => `
       <tr>
         <td class="date">${fmtDate(e.quarantined_at)}</td>
-        <td class="path">${esc(e.original_path)}</td>
-        <td><span class="tag">${esc(e.rules.map((r) => r.split(":").pop()).join(", ") || "manuel")}</span></td>
+        <td class="path">${esc(e.original_path || "Emplacement réservé à l'administrateur")}</td>
+        <td><span class="tag">${esc(e.rules.map((r) => r.split(":").pop()).join(", ") || (e.locked ? "détails protégés" : "manuel"))}</span></td>
         <td class="actions">
           <button class="btn small" data-act="restore" data-id="${esc(e.id)}">Restaurer</button>
           <button class="btn small danger" data-act="delete" data-id="${esc(e.id)}">Supprimer</button>
@@ -692,6 +694,7 @@ async function loadQuarantine() {
       </tr>`).join("");
   } catch (e) {
     showMsg($("#q-msg"), "Erreur : " + e, true);
+    $("#q-msg").dataset.load = "1";
   }
 }
 $("#q-table").addEventListener("click", async (ev) => {

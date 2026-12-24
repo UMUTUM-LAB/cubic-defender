@@ -772,12 +772,15 @@ fn run() -> Result<ExitCode> {
             let vault = Quarantine::open(&qdir).with_context(|| format!("ouverture de la quarantaine {}", qdir.display()))?;
             match action {
                 QuarantineAction::List => {
-                    let items = vault.list()?;
-                    if items.is_empty() {
+                    let c = vault.contents()?;
+                    if c.entries.is_empty() && c.locked.is_empty() {
                         println!("Quarantaine vide ({}).", vault.dir().display());
                     }
-                    for e in items {
+                    for e in c.entries {
                         println!("{}  {}  [{}]", e.id, e.original_path.display(), e.rules.join(", "));
+                    }
+                    for e in c.locked {
+                        println!("{}  (détails réservés à l'administrateur)", e.id);
                     }
                 }
                 QuarantineAction::Restore { id, to } => {
