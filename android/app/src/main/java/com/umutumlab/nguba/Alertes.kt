@@ -31,14 +31,14 @@ object Alertes {
 
     fun permanente(c: Context): Notification = base(c, CANAL_GARDE, "accueil")
         .setContentTitle("Nguba vous protège")
-        .setContentText("Nouvelles applications et téléchargements surveillés")
+        .setContentText("Applications, téléchargements, caméra et micro surveillés")
         .setOngoing(true).build()
 
     /** Une alerte par sujet : la suivante sur le même sujet la remplace. */
-    fun prevenir(c: Context, sujet: String, titre: String, texte: String) {
+    fun prevenir(c: Context, sujet: String, titre: String, texte: String, vue: String = "applications") {
         c.getSystemService(NotificationManager::class.java).notify(
             sujet, 2,
-            base(c, CANAL_ALERTES, "applications").setContentTitle(titre).setContentText(texte)
+            base(c, CANAL_ALERTES, vue).setContentTitle(titre).setContentText(texte)
                 .setStyle(Notification.BigTextStyle().bigText(texte)).setAutoCancel(true).build(),
         )
     }

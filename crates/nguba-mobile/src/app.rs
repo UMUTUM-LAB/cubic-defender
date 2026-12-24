@@ -1,15 +1,17 @@
-//! Verdict sur une application Android : signatures, logiciels espions connus,
+//! Verdict sur une application Android : signatures, familles malveillantes connues,
 //! puis indices de comportement expliqués et additionnés.
 //!
-//! Seule une correspondance exacte (règle YARA, certificat d'espion connu) donne
+//! Seule une correspondance exacte (règle YARA, empreinte ou certificat connu) donne
 //! « malveillant ». Les indices seuls ne vont jamais plus loin que « suspect ».
 
-use crate::apk::{dex_strings, sha256_reader, Apk};
+use crate::apk::{dex_strings, hash_reader, Apk};
 use crate::indicators::Indicators;
 use crate::manifest::{self, Manifest};
 use nguba_engine::risk::Reason;
 use nguba_engine::Engine;
 use serde::{Deserialize, Serialize};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek};
@@ -24,6 +26,8 @@ const MAX_ENTRY: u64 = 64 << 20;
 #[cfg(not(target_pointer_width = "64"))]
 const MAX_ENTRY: u64 = 24 << 20;
 const MAX_TOTAL: u64 = 1 << 30;
+/// APK analysé aussi d'un seul bloc jusqu'à cette taille.
+const MAX_WHOLE: u64 = MAX_ENTRY;
 
 /// Ce que seul Android sait de l'application (vide pour un simple fichier).
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -47,7 +51,7 @@ pub struct Context {
 #[derive(Debug, Clone, Serialize)]
 pub struct Threat {
     pub name: String,
-    /// `signature`, `espion` ou `test`.
+    /// `signature`, `espion`, `maliciel` ou `test`.
     pub kind: &'static str,
     pub detail: String,
 }
@@ -154,7 +158,8 @@ struct Content {
     telegram_bot: bool,
     nested_app: bool,
     packer: Option<String>,
-    spy_domain: Option<(String, String)>,
+    /// Serveur connu : (adresse, famille).
+    bad_domain: Option<(String, String)>,
     threats: Vec<Threat>,
 }
 
@@ -185,6 +190,26 @@ fn is_media(name: &str) -> bool {
         || (n.starts_with("res/") && n.ends_with(".xml"))
 }
 
+impl Content {
+    fn threat(&mut self, name: &str, kind: &'static str, detail: String) {
+        if !self.threats.iter().any(|t| t.name == name) {
+            self.threats.push(Threat { name: name.into(), kind, detail });
+        }
+    }
+
+    /// Règles YARA et empreintes connues sur un contenu ; `place` complète le détail.
+    fn check(&mut self, data: &[u8], engine: &Engine, ind: &Indicators, place: &str) {
+        for d in engine.scan_bytes(data).unwrap_or_default() {
+            let kind = if d.namespace == "nguba/eicar" { "test" } else { "signature" };
+            let author = d.author.map(|a| format!(", règle de {a}")).unwrap_or_default();
+            self.threat(&d.rule, kind, format!("{}{place}{author}", d.description.unwrap_or_else(|| "signature connue".into())));
+        }
+        if let Some(k) = ind.content(data) {
+            self.threat(&k.name, k.kind(), format!("contenu identique à un échantillon connu {}{place}", k.du()));
+        }
+    }
+}
+
 fn scan_archive<R: Read + Seek>(a: &mut Apk<R>, engine: &Engine, ind: &Indicators, depth: u8, budget: &mut u64, c: &mut Content) {
     for e in a.entries.clone() {
         let base = e.name.rsplit('/').next().unwrap_or("");
@@ -200,19 +225,7 @@ fn scan_archive<R: Read + Seek>(a: &mut Apk<R>, engine: &Engine, ind: &Indicator
             continue;
         }
         c.scanned += 1;
-        if let Ok(found) = engine.scan_bytes(&data) {
-            for d in found {
-                if c.threats.iter().any(|t| t.name == d.rule) {
-                    continue;
-                }
-                let test = d.namespace == "nguba/eicar";
-                c.threats.push(Threat {
-                    kind: if test { "test" } else { "signature" },
-                    detail: format!("{} (dans {})", d.description.unwrap_or_else(|| "signature connue".into()), e.name),
-                    name: d.rule,
-                });
-            }
-        }
+        c.check(&data, engine, ind, &format!(" (dans {})", e.name));
         if data.starts_with(b"dex\n") {
             if e.name.contains('/') {
                 c.nested_app = true;
@@ -223,8 +236,8 @@ fn scan_archive<R: Read + Seek>(a: &mut Apk<R>, engine: &Engine, ind: &Indicator
                 _ if s.contains(&b'.') && s.len() >= 5 => {
                     let t = String::from_utf8_lossy(s);
                     c.telegram_bot |= t.contains("api.telegram.org/bot");
-                    if c.spy_domain.is_none() {
-                        c.spy_domain = ind.domain_in(&t).map(|(d, f)| (d.into(), f.into()));
+                    if c.bad_domain.is_none() {
+                        c.bad_domain = ind.domain_in(&t).map(|(d, f)| (d.into(), f.du()));
                     }
                 }
                 _ => {}
@@ -245,7 +258,7 @@ pub fn analyze(paths: &[impl AsRef<Path>], ctx: &Context, engine: &Engine, ind: 
     let mut budget = MAX_TOTAL;
     let mut man = Manifest::default();
     let mut signers = Vec::new();
-    let mut hash = (String::new(), 0);
+    let mut sha256 = String::new();
     let mut total = 0;
     for (i, p) in paths.iter().enumerate() {
         let mut a = Apk::open(File::open(p.as_ref())?)?;
@@ -253,25 +266,36 @@ pub fn analyze(paths: &[impl AsRef<Path>], ctx: &Context, engine: &Engine, ind: 
             if let Some(e) = a.find("AndroidManifest.xml") {
                 man = a.read(&e, 16 << 20).ok().and_then(|d| manifest::parse(&d)).unwrap_or_default();
             }
-            signers = a.certificates().iter().map(|c| sha1_hex(c)).collect();
+            signers = a.certificates();
         }
         scan_archive(&mut a, engine, ind, 0, &mut budget, &mut content);
         let mut f = a.into_inner();
         f.rewind()?;
-        let h = sha256_reader(f)?;
-        total += h.1;
+        // Certaines règles visent l'APK entier (noms des fichiers, taille).
+        if !ctx.system && f.metadata()?.len() <= MAX_WHOLE {
+            let mut whole = Vec::new();
+            f.read_to_end(&mut whole)?;
+            content.check(&whole, engine, ind, "");
+            drop(whole);
+            f.rewind()?;
+        }
+        let h = hash_reader(f)?;
+        if let Some(k) = ind.hash(&h.sha256).or_else(|| ind.hash(&h.sha1)) {
+            content.threat(&k.name, k.kind(), format!("application identique à un échantillon connu {}", k.du()));
+        }
+        total += h.size;
         if i == 0 {
-            hash = h;
+            sha256 = h.sha256;
         }
     }
     let mut r = judge(&man, ctx, &signers, content, ind);
     r.path = main.display().to_string();
-    r.sha256 = hash.0;
+    r.sha256 = sha256;
     r.size = total;
     Ok(r)
 }
 
-fn judge(m: &Manifest, ctx: &Context, signers: &[String], c: Content, ind: &Indicators) -> AppReport {
+fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indicators) -> AppReport {
     let has = |p: &str| m.permissions.contains(&format!("android.permission.{p}"));
     let guard = |p: &str| m.guards.contains(&format!("android.permission.{p}"));
     let store = STORES.contains(&ctx.installer.as_str());
@@ -279,22 +303,24 @@ fn judge(m: &Manifest, ctx: &Context, signers: &[String], c: Content, ind: &Indi
     let mut reasons: Vec<Reason> = Vec::new();
     let mut add = |points: i32, text: String| reasons.push(Reason { points, text });
 
-    // 1. Logiciels espions connus.
-    if let Some(f) = signers.iter().find_map(|s| ind.cert(s)) {
-        threats.push(Threat { name: f.into(), kind: "espion", detail: format!("signée avec le certificat du logiciel espion {f}") });
+    // 1. Familles connues.
+    let signers: Vec<String> = certs.iter().map(|c| hex::encode_upper(Sha1::digest(c))).collect();
+    let by_cert = certs.iter().zip(&signers).find_map(|(c, s1)| ind.cert(s1).or_else(|| ind.cert(&hex::encode_upper(Sha256::digest(c)))));
+    if let Some(f) = by_cert {
+        threats.push(Threat { name: f.name.clone(), kind: f.kind(), detail: format!("signée avec le certificat {}", f.du()) });
     } else if let Some(f) = ind.package(&m.package) {
         if ctx.system {
-            add(20, format!("porte le même identifiant que le logiciel espion {f}, mais fait partie du système"));
+            add(20, format!("porte le même identifiant qu'une application {}, mais fait partie du système", f.du()));
         } else {
-            add(70, format!("porte l'identifiant du logiciel espion {f}"));
+            add(70, format!("porte l'identifiant {}", f.du()));
         }
     }
 
     // 2. Indices. Les applications du système ont toutes des droits étendus :
     // les juger là-dessus ne donnerait que de fausses alertes.
     if !ctx.system {
-        if let Some((d, f)) = &c.spy_domain {
-            add(40, format!("contient l'adresse d'un serveur du logiciel espion {f} ({d})"));
+        if let Some((d, f)) = &c.bad_domain {
+            add(40, format!("contient l'adresse d'un serveur {f} ({d})"));
         }
         let accessibility = guard("BIND_ACCESSIBILITY_SERVICE");
         if accessibility {
@@ -382,7 +408,7 @@ fn judge(m: &Manifest, ctx: &Context, signers: &[String], c: Content, ind: &Indi
         label: if ctx.label.is_empty() { m.package.clone() } else { ctx.label.clone() },
         version: m.version_name.clone(),
         target_sdk: m.target_sdk,
-        signers: signers.to_vec(),
+        signers,
         level,
         score,
         threats,
@@ -396,13 +422,6 @@ fn judge(m: &Manifest, ctx: &Context, signers: &[String], c: Content, ind: &Indi
         },
         scanned: c.scanned,
     }
-}
-
-/// SHA-1 (identifiant habituel des certificats Android, utilisé par la liste
-/// d'indicateurs ; aucune décision de confiance ne repose dessus).
-fn sha1_hex(data: &[u8]) -> String {
-    use sha1::{Digest, Sha1};
-    hex::encode_upper(Sha1::digest(data))
 }
 
 #[cfg(test)]
@@ -480,12 +499,14 @@ mod tests {
 
     #[test]
     fn known_spyware() {
-        let ind = Indicators::embedded();
         let r = run(&build("com.mxspy", &[], &[], &[], &[], b"C"), installed("Service", ""));
         assert_eq!(r.level, "suspect");
-        let m = Manifest { package: "a.b".into(), ..Default::default() };
-        let r = judge(&m, &Context::default(), &["31A6ECECD97CF39BC4126B8745CD94A7C30BF81C".into()], Content::default(), &ind);
-        assert_eq!((r.level, r.threats[0].name.as_str()), ("malveillant", "TheTruthSpy"));
+        let ind = Indicators::for_test("Essai", &hex::encode_upper(Sha1::digest(b"CERT-ESPION")), &hex::encode(Sha1::digest(dex(&["unique"]))));
+        let by = |cert: &[u8], strings: &[&str]| analyze(&[build("a.b", &[], &[], strings, &[], cert).path()], &Context::default(), engine(), &ind).unwrap();
+        for r in [by(b"CERT-ESPION", &[]), by(b"C", &["unique"])] {
+            assert_eq!((r.level, r.threats[0].name.as_str(), r.threats[0].kind), ("malveillant", "Essai", "espion"), "{r:?}");
+        }
+        assert_eq!(by(b"C", &["autre"]).level, "sain");
         let r = run(&build("a.b", &[], &[], &["https://cp.spystealth.com/x"], &[], b"C"), installed("A", ""));
         assert!(r.reasons.iter().any(|x| x.text.contains("SpyStealth")), "{r:?}");
     }
@@ -497,6 +518,16 @@ mod tests {
         for (label, p) in [("WhatsApp Business", "com.whatsapp.w4b"), ("Messenger", "com.facebook.orca"), ("Chrome", "com.android.chrome"), ("Messenger Lite", "com.facebook.mlite")] {
             assert_eq!(run(&build(p, &[], &[], &[], &[], b"C"), installed(label, "")).score, 0, "{label}");
         }
+    }
+
+    #[test]
+    fn android_yara_rules_match_code() {
+        let bot = ["ERR 404: Unsupported device", "Opening inject", "Prevented samsung power off", "com.huawei.appmarket", "kill_bot", "kloger:", "logged_sms"];
+        let r = run(&build("a.b", &[], &[], &bot, &[], b"C"), Context::default());
+        assert_eq!((r.level, r.threats[0].name.as_str()), ("malveillant", "TELEKOM_SECURITY_Android_Teabot"), "{r:?}");
+        // Règle qui vise l'APK entier.
+        let r = run(&build("a.b", &[], &[], &["FbDao", "SignalDao", "conionDao"], &[], b"C"), Context::default());
+        assert!(r.threats.iter().any(|t| t.name.contains("Bahamut")));
     }
 
     #[test]

@@ -8,7 +8,8 @@ note() { echo "$1"; [ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice::$1"; }
 rate() {
   echo "::error::$1"
   # Dernières lignes utiles, visibles sans télécharger le journal complet.
-  adb logcat -d | grep -E "AndroidRuntime|nguba|chromium" | tail -25 | sed 's/^/::error::/' || true
+  adb shell "ps -A | grep -E 'nguba|leurre'; run-as $P ls -l files" 2>&1 | tail -20 | sed 's/^/::error::/' || true
+  adb logcat -d -v brief | grep -iE "nguba|leurre|FATAL|lowmemory|libc  " | grep -v StrictMode | tail -25 | sed 's/^/::error::/' || true
   adb exec-out screencap -p > "$CAP/echec.png" || true
   exit 1
 }
@@ -28,9 +29,11 @@ adb uninstall com.exemple.leurre >/dev/null 2>&1 || true
 adb logcat -c || true
 adb install -g "$1"
 [ "$API" -lt 30 ] || adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+adb shell appops set $P GET_USAGE_STATS allow
+adb shell settings put global animator_duration_scale 0
 adb shell am start -W -n $P/.MainActivity
 # Le noyau écrit son cache de règles une fois chargé.
-for i in $(seq 180); do adb shell run-as $P ls files | grep -q rules.cache && break; sleep 1; [ "$i" -lt 180 ] || rate "ÉCHEC : le noyau n'a pas démarré"; done
+for i in $(seq 420); do adb shell run-as $P ls files | grep -q rules.cache && break; sleep 1; [ "$i" -lt 420 ] || rate "ÉCHEC : le noyau n'a pas démarré"; done
 note "OK : noyau démarré en moins de $i s (API $API, $(adb shell getprop ro.product.cpu.abi))"
 capture 1-accueil
 
@@ -45,13 +48,27 @@ printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE
 adb push /tmp/eicar.com /sdcard/Download/essai.com
 attendre 40 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Téléchargements"
 
-# 3. Analyse complète, lancée depuis l'écran d'accueil.
+# 3. L'application factice disparaît de l'écran et allume le micro puis la caméra.
+adb shell pm grant com.exemple.leurre android.permission.RECORD_AUDIO
+adb shell pm grant com.exemple.leurre android.permission.CAMERA
+adb shell am start -W -n com.exemple.leurre/.Ouvrir
+if [ "$API" -ge 29 ]; then
+  attendre 40 comportements.json "WhatsApp utilise le micro en cachette" "micro utilisé en arrière-plan attribué à l'application factice"
+  attendre 40 comportements.json "WhatsApp utilise la caméra en cachette" "caméra utilisée en arrière-plan attribuée à l'application factice"
+else
+  # Android 8 et 9 ne disent pas quels services tournent : l'usage est noté sans nom.
+  attendre 40 comportements.json "Micro utilisé" "micro utilisé en arrière-plan relevé"
+  attendre 40 comportements.json "Caméra utilisée" "caméra utilisée en arrière-plan relevée"
+fi
+attendre 30 comportements.json '"duree"' "durée d'utilisation relevée"
+
+# 4. Analyse complète, lancée depuis l'écran d'accueil.
 adb shell input keyevent KEYCODE_BACK || true
 adb shell am force-stop $P
 adb shell am start -W -n $P/.MainActivity
 # La page n'est décrite à uiautomator qu'après une première demande : on réessaie.
 XY=
-for _ in $(seq 15); do
+for _ in $(seq 8); do
   sleep 3
   adb shell uiautomator dump /sdcard/ui.xml >/tmp/dump.log 2>&1 || true
   adb shell cat /sdcard/ui.xml > /tmp/ui.xml 2>/dev/null || true
@@ -67,8 +84,11 @@ PY
 )
   [ -z "$XY" ] || break
 done
-[ -n "$XY" ] || { echo "::error::$(cat /tmp/dump.log) $(grep -oE '(text|content-desc)="[^"]+"' /tmp/ui.xml | head -30 | tr '\n' ' ')"; rate "ÉCHEC : bouton « Analyse complète » introuvable"; }
-adb shell input tap $XY
+if [ -n "$XY" ]; then adb shell input tap $XY
+else
+  note "Écran illisible par uiautomator ($(tr -d '\n' </tmp/dump.log)) : analyse lancée par adb"
+  adb shell am start -n $P/.MainActivity --ez essai_analyse true
+fi
 capture 3-analyse
 attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
 note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"

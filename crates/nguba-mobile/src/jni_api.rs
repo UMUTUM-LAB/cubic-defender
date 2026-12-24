@@ -1,7 +1,7 @@
 //! Pont JNI : `com.umutumlab.nguba.Noyau`. Tout passe en JSON ; une erreur ou
 //! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
 
-use crate::{app::Context, device, Core};
+use crate::{app::Context, behavior, device, Core};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jint, jstring};
 use jni::JNIEnv;
@@ -70,6 +70,16 @@ export!(Java_com_umutumlab_nguba_Noyau_analyserDossiers(env, roots: JString<'l>)
 export!(Java_com_umutumlab_nguba_Noyau_bilan(env, facts: JString<'l>) {
     let f: device::Facts = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
     Ok(device::assess(&f))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_comportement(env, kind: JString<'l>, facts: JString<'l>) {
+    let f = text(env, &facts)?;
+    match text(env, &kind)?.as_str() {
+        "acces" => Ok(Some(behavior::access(&serde_json::from_str(&f).map_err(err)?))),
+        "droits" => Ok(behavior::rights(&serde_json::from_str(&f).map_err(err)?)),
+        "envoi" => Ok(behavior::upload(&serde_json::from_str(&f).map_err(err)?)),
+        k => Err(format!("comportement inconnu : {k}")),
+    }
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_installerRegles(env, bytes: JByteArray<'l>, sig: JString<'l>) {

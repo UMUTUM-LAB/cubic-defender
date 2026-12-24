@@ -18,6 +18,9 @@ object Memoire {
     var telechargements: Boolean
         get() = prefs.getBoolean("telechargements", true)
         set(v) = prefs.edit().putBoolean("telechargements", v).apply()
+    var comportements: Boolean
+        get() = prefs.getBoolean("comportements", true)
+        set(v) = prefs.edit().putBoolean("comportements", v).apply()
     var majAuto: Boolean
         get() = prefs.getBoolean("majAuto", true)
         set(v) = prefs.edit().putBoolean("majAuto", v).apply()
@@ -105,6 +108,38 @@ object Memoire {
         }
         ecrire("fichiers.json", fichiers.toString())
     }
+
+    /** Comportements relevés, du plus ancien au plus récent. */
+    private val comportementsReleves: JSONArray by lazy { lire("comportements.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray() }
+
+    @Synchronized fun comportementsReleves() = JSONArray(comportementsReleves.toString())
+
+    /** Ajoute un comportement ; le même, répété à la suite, est compté au lieu d'être recopié. */
+    @Synchronized fun noterComportement(v: JSONObject) {
+        val dernier = comportementsReleves.optJSONObject(comportementsReleves.length() - 1)
+        if (dernier != null && dernier.getString("title") == v.getString("title") && v.getLong("date") - dernier.getLong("date") < 600_000) {
+            dernier.put("fois", dernier.optInt("fois", 1) + 1).put("date", v.getLong("date"))
+        } else {
+            comportementsReleves.put(v)
+        }
+        while (comportementsReleves.length() > JOURNAL_MAX) comportementsReleves.remove(0)
+        ecrire("comportements.json", comportementsReleves.toString())
+    }
+
+    /** Fin d'une utilisation : sa durée est ajoutée à la dernière ligne correspondante. */
+    @Synchronized fun noterDuree(titre: String, ms: Long) {
+        for (i in comportementsReleves.length() - 1 downTo 0) {
+            val c = comportementsReleves.getJSONObject(i)
+            if (c.getString("title") != titre) continue
+            c.put("duree", c.optLong("duree") + ms)
+            ecrire("comportements.json", comportementsReleves.toString())
+            return
+        }
+    }
+
+    /** Droits de chaque application au dernier relevé ; `null` la première fois. */
+    fun droitsConnus(): JSONObject? = lire("droits.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
+    fun retenirDroits(d: JSONObject) = ecrire("droits.json", d.toString())
 
     private val lignes: JSONArray by lazy { lire("journal.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray() }
 

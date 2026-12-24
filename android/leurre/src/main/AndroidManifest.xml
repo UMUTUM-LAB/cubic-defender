@@ -4,8 +4,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
-    <application android:label="WhatsApp" android:hasCode="false" tools:ignore="MissingApplicationIcon">
+    <application android:label="WhatsApp" tools:ignore="MissingApplicationIcon">
+        <activity android:name=".Ouvrir" android:exported="true" />
+        <service android:name=".Espionner" android:exported="false" android:foregroundServiceType="camera|microphone" />
         <service android:name=".Rien" android:exported="false"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" tools:ignore="MissingClass" />
     </application>

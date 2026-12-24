@@ -18,6 +18,7 @@ object Noyau {
     @JvmStatic external fun avancement(): Int
     @JvmStatic external fun annuler()
     @JvmStatic external fun bilan(etat: String): String
+    @JvmStatic external fun comportement(genre: String, faits: String): String
     @JvmStatic external fun installerRegles(contenu: ByteArray, signature: String): String
     @JvmStatic external fun installerIndicateurs(contenu: ByteArray, signature: String): String
     @JvmStatic external fun quarantaineAjouter(chemin: String, motif: String): String

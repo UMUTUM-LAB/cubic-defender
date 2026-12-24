@@ -11,6 +11,7 @@ node tools/mobile/apercu/captures.js dossier  # captures de l'interface avec des
 ```
 
 - `app/` : l'application. `Noyau.kt` est le pont vers Rust, `Analyse.kt` les analyses, `Surveillance.kt` la garde permanente.
-- `leurre/` : application factice sans code, qui demande les droits d'un cheval de Troie. Sert aux essais, jamais distribuée.
-- Liste des logiciels espions : `python3 -I tools/mobile/build_indicators.py ioc.yaml AAAAMMJJNN crates/nguba-mobile/indicators/mobile-indicators.json`.
+- `Comportements.kt` : caméra, micro, nouveaux droits et envois en arrière-plan ; le verdict vient de `behavior.rs`.
+- `leurre/` : application factice qui demande les droits d'un cheval de Troie et allume caméra et micro en arrière-plan, sans rien garder. Sert aux essais, jamais distribuée.
+- Familles malveillantes connues : `python3 -I tools/mobile/build_indicators.py DOSSIER_DES_DEPOTS AAAAMMJJNN crates/nguba-mobile/indicators/mobile-indicators.json`.
 - Toute mise à jour doit être signée avec la même clé, sinon Android la refuse.

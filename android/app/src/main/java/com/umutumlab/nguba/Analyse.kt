@@ -121,7 +121,7 @@ object Analyse {
 
     fun nom(p: PackageInfo) = p.applicationInfo?.loadLabel(pm)?.toString() ?: p.packageName
 
-    private fun installateur(paquet: String): String = try {
+    fun installateur(paquet: String): String = try {
         if (Build.VERSION.SDK_INT >= 30) pm.getInstallSourceInfo(paquet).installingPackageName
         else @Suppress("DEPRECATION") pm.getInstallerPackageName(paquet)
     } catch (e: Exception) {

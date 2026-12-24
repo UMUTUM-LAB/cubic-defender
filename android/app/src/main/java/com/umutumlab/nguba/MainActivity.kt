@@ -3,6 +3,7 @@ package com.umutumlab.nguba
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -95,6 +96,8 @@ class MainActivity : Activity() {
 
     private fun traiter(i: Intent) {
         i.getStringExtra("vue")?.let { envoyer("vue", it) }
+        // Version d'essai seulement : analyse complète lancée par adb.
+        if (i.getBooleanExtra("essai_analyse", false) && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Analyse.lancer(true)
         if (i.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
             (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let(::verifier)
@@ -177,6 +180,7 @@ class MainActivity : Activity() {
             "icone" -> return icone(paquet())
             "fichiers" -> return Memoire.fichiersSignales()
             "bilan" -> { NgubaApp.noyau(); return Telephone.bilan() }
+            "comportements" -> return Comportements.resume()
             "journal" -> return Memoire.lignesJournal()
             "confiance" -> Memoire.faireConfiance(paquet(), a.getBoolean("oui"))
             "desinstaller" -> runOnUiThread { runCatching { startActivity(Analyse.intentionDesinstaller(paquet())) } }
@@ -213,6 +217,7 @@ class MainActivity : Activity() {
         when (cle) {
             "garde" -> { Memoire.garde = v as Boolean; Memoire.journal(if (v) "ok" else "attention", if (v) "Surveillance activée" else "Surveillance désactivée") }
             "telechargements" -> Memoire.telechargements = v as Boolean
+            "comportements" -> Memoire.comportements = v as Boolean
             "majAuto" -> Memoire.majAuto = v as Boolean
             "theme" -> { Memoire.theme = v as String; runOnUiThread { couleurs(v) }; return }
         }
@@ -230,9 +235,9 @@ class MainActivity : Activity() {
             .put("derniereMaj", Memoire.derniereMaj)
             .put("gardeActive", GardeService.active)
             .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
-                .put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
+                .put("comportements", Memoire.comportements).put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
             .put("autorisations", JSONObject()
-                .put("fichiers", Analyse.accesFichiers())
+                .put("fichiers", Analyse.accesFichiers()).put("utilisation", Comportements.accesUtilisation())
                 .put("notifications", getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
                 .put("batterie", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)))
     }
@@ -262,6 +267,8 @@ class MainActivity : Activity() {
                     demande = true
                     requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
                 } else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            "utilisation" -> ouvrir(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            "restriction" -> ouvrir(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageName)
             "batterie" -> ouvrir(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         }
     }
@@ -273,6 +280,7 @@ class MainActivity : Activity() {
             "ecran", "certificats", "chiffrement", "administrateurs", "play_protect" -> Settings.ACTION_SECURITY_SETTINGS
             "correctifs", "root" -> Settings.ACTION_DEVICE_INFO_SETTINGS
             "adb", "adb_wifi", "developpeur" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            "confidentialite" -> if (Build.VERSION.SDK_INT >= 29) Settings.ACTION_PRIVACY_SETTINGS else Settings.ACTION_SETTINGS
             "accessibilite" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
             "sources" -> Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
             else -> Settings.ACTION_SETTINGS

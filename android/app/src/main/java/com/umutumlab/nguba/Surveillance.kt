@@ -17,7 +17,7 @@ import android.os.IBinder
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/** Surveillance permanente : applications installées et fichiers téléchargés. */
+/** Surveillance permanente : applications installées, fichiers téléchargés et comportements. */
 class GardeService : Service() {
     private var dossier: FileObserver? = null
 
@@ -48,6 +48,7 @@ class GardeService : Service() {
         else startForeground(Alertes.GARDE, n)
         active = true
         surveillerTelechargements()
+        if (Memoire.comportements) Comportements.demarrer(this) else Comportements.arreter()
         return START_STICKY
     }
 
@@ -69,6 +70,7 @@ class GardeService : Service() {
     override fun onDestroy() {
         active = false
         dossier?.stopWatching()
+        Comportements.arreter()
         unregisterReceiver(paquets)
         super.onDestroy()
     }

@@ -6,6 +6,7 @@
 //! n'est qu'une fine couche de conversion pour l'application.
 
 pub mod apk;
+pub mod behavior;
 pub mod app;
 pub mod device;
 pub mod indicators;
@@ -45,9 +46,10 @@ pub struct Status {
     pub version: &'static str,
     pub rules: usize,
     pub rules_version: u64,
-    pub spy_families: usize,
-    pub spy_version: u64,
-    /// Change quand il faut réanalyser (règles ou liste d'espions différentes).
+    /// Familles d'applications malveillantes et d'espions connues.
+    pub families: usize,
+    pub families_version: u64,
+    /// Change quand il faut réanalyser (règles ou familles différentes).
     pub fingerprint: String,
 }
 
@@ -100,8 +102,8 @@ impl Core {
             version: env!("CARGO_PKG_VERSION"),
             rules: l.engine.rule_count(),
             rules_version: l.engine.rules_version(),
-            spy_families: l.indicators.families,
-            spy_version: l.indicators.version,
+            families: l.indicators.families,
+            families_version: l.indicators.version,
             fingerprint: format!("{}-{}", l.engine.fingerprint(), l.indicators.version),
         }
     }
@@ -131,6 +133,10 @@ impl Core {
             ScanEvent::Scanned(r) if r.is_infected() => {
                 let details = r.detections.iter().map(|d| d.description.clone().unwrap_or_else(|| "signature connue".into())).collect();
                 Ok(Some(finding(r.size, "malveillant", r.detections[0].rule.clone(), details, None)))
+            }
+            ScanEvent::Scanned(r) if l.indicators.hash(&r.sha256).is_some() => {
+                let k = l.indicators.hash(&r.sha256).expect("vérifié");
+                Ok(Some(finding(r.size, "malveillant", k.name.clone(), vec![format!("fichier identique à un échantillon connu {}", k.du())], None)))
             }
             // Programme Windows : sans danger pour le téléphone, mais pas pour
             // l'ordinateur où il sera copié.
@@ -177,7 +183,7 @@ impl Core {
         self.cancel.store(true, Relaxed);
     }
 
-    /// Installe des règles et une liste d'espions signées par NGUBA, puis recharge.
+    /// Installe des règles et une liste de familles signées par NGUBA, puis recharge.
     pub fn install_rules(&self, bytes: &[u8], sig: &str) -> io::Result<Status> {
         let b = bundle::verify(bytes, sig)?;
         // Jamais de retour à une version plus ancienne, même bien signée.

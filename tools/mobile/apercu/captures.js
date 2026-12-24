@@ -9,6 +9,7 @@ const VUES = [
   ['4-applications', 'alerte', 'cobalt', 'applications'], ['5-detail-application', 'alerte', 'cobalt', 'application', 'com.exemple.maj'],
   ['6-fichiers', 'alerte', 'cobalt', 'fichiers'], ['7-bilan-du-telephone', 'ok', 'cobalt', 'telephone'], ['8-reglages', 'ok', 'violet', 'reglages'],
   ['9-accueil-clair', 'ok', 'clair', 'accueil'], ['10-quarantaine', 'ok', 'clair', 'quarantaine'], ['11-logiciel-espion', 'alerte', 'clair', 'application', 'com.exemple.espion'],
+  ['12-comportements', 'alerte', 'cobalt', 'comportements'], ['13-comportements-sans-acces', 'ok', 'clair', 'comportements'],
 ];
 (async () => {
   const b = await chromium.launch();

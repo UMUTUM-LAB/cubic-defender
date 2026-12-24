@@ -161,7 +161,7 @@ function heros() {
     : etat.alertes > 0 ? ['danger', `${pluriel(etat.alertes, 'élément')} à vérifier`, 'Regardez ce que Nguba a trouvé et décidez quoi en faire.']
     : !etat.reglages.garde ? ['attention', 'Surveillance désactivée', 'Les nouvelles applications ne sont pas vérifiées à leur installation.']
     : jamais ? ['attention', 'Première analyse à faire', 'Lancez-la maintenant pour vérifier toutes vos applications.']
-    : ['ok', 'Votre téléphone est protégé', `${nombre(etat.noyau.rules)} règles et ${etat.noyau.spy_families} familles de logiciels espions surveillées.`];
+    : ['ok', 'Votre téléphone est protégé', `${nombre(etat.noyau.rules)} règles et ${etat.noyau.families} familles d\'applications malveillantes surveillées.`];
   const signe = { ok: 'M38 51 L47 60 L63 42', attention: 'M50 38 V54 M50 64 V64.5', danger: 'M50 38 V54 M50 64 V64.5' }[e];
   const r = h('div', { class: 'radar', 'aria-hidden': 'true' });
   // Dessin fixe, sans aucune donnée extérieure.
@@ -192,6 +192,7 @@ VUES.accueil = async () => {
       h('button', { class: 'btn', clic: () => appel('autoriser', { quoi: manque[0] }).catch(echec) }, 'Autoriser')),
     h('section', { class: 'liste' },
       ligne({ icone: 'oeil', ton: etat.gardeActive ? 'ok' : 'attention', nom: 'Surveillance', detail: etat.gardeActive ? 'Chaque nouvelle application est analysée' : 'Arrêtée', clic: () => aller('reglages') }),
+      ligne({ icone: 'camera', ton: etat.gardeActive && etat.reglages.comportements ? 'ok' : 'attention', nom: 'Comportements', detail: etat.reglages.comportements ? 'Caméra, micro et droits sensibles' : 'Surveillance arrêtée', clic: () => aller('comportements') }),
       ligne({ icone: 'base', nom: 'Signatures', detail: etat.noyau ? `Version du ${versionDate(etat.noyau.rules_version)}` : 'Chargement', clic: () => aller('reglages') }),
       ligne({ icone: 'applications', nom: 'Dernière analyse', detail: der ? `${quand(der.date)} · ${pluriel(der.applications, 'application')}, ${pluriel(der.fichiers, 'fichier')}` : 'Aucune pour le moment', clic: () => aller('applications') }),
       ligne({ icone: 'coffre', nom: 'Quarantaine', detail: 'Fichiers dangereux mis de côté', clic: () => aller('quarantaine') })),
@@ -213,6 +214,40 @@ const ligneJournal = j => ligne({ icone: TONS[j.gravite][0], ton: TONS[j.gravite
 VUES.journal = async () => {
   const l = (await appel('journal')).reverse();
   return [titre('Journal'), l.length ? h('section', { class: 'liste' }, l.map(ligneJournal)) : vide('ok', 'Rien pour le moment', 'Les analyses et les alertes apparaîtront ici.')];
+};
+
+const GENRES = { camera: 'camera', micro: 'micro', droits: 'reglages', envoi: 'envoi' };
+const duree = ms => ms < 60e3 ? Math.max(1, Math.round(ms / 1e3)) + ' s' : ms < 3600e3 ? Math.round(ms / 60e3) + ' min' : Math.floor(ms / 3600e3) + ' h ' + Math.round(ms % 3600e3 / 60e3);
+let seulementAlertes = false;
+VUES.comportements = async () => {
+  const r = await appel('comportements');
+  const utilisation = etat.autorisations.utilisation;
+  const tous = r.releves.reverse();
+  const alertes = tous.filter(c => c.level !== 'info');
+  const l = seulementAlertes ? alertes : tous;
+  const filtrer = (oui, nom, n) => h('button', { 'aria-pressed': String(seulementAlertes === oui), clic: () => { seulementAlertes = oui; dessiner(); } }, `${nom} (${n})`);
+  return [
+    titre('Comportements'),
+    !etat.reglages.comportements && h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Surveillance arrêtée'), h('p', {}, 'Nguba ne regarde plus qui utilise la caméra et le micro.'),
+      h('button', { class: 'btn', clic: async () => { await appel('regler', { cle: 'comportements', valeur: true }).catch(echec); await rafraichir(); } }, 'Activer')),
+    !utilisation && h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Autorisez l\'accès aux données d\'utilisation'),
+      h('p', {}, 'Nguba voit que la caméra ou le micro s\'allume, mais il lui faut cet accès pour dire quelle application s\'en sert.'),
+      h('p', { class: 'muet' }, 'Si Android affiche « Paramètre restreint », ouvrez la fiche de Nguba, touchez les trois points en haut, puis « Autoriser les paramètres restreints ».'),
+      h('div', { class: 'boutons' }, h('button', { class: 'btn', clic: () => appel('autoriser', { quoi: 'utilisation' }).catch(echec) }, 'Autoriser'),
+        h('button', { class: 'btn', clic: () => appel('autoriser', { quoi: 'restriction' }).catch(echec) }, 'Fiche de Nguba'))),
+    tous.length > 0 && h('div', { class: 'filtres' }, filtrer(false, 'Tout', tous.length), filtrer(true, 'Alertes', alertes.length)),
+    l.length ? h('section', { class: 'liste' }, l.slice(0, 100).map(c => ligne({
+      icone: GENRES[c.genre], ton: c.level === 'info' ? '' : c.level, nom: c.title,
+      detail: [quand(c.date), c.fois > 1 && c.fois + ' fois', c.duree && duree(c.duree), c.level !== 'info' && c.detail].filter(Boolean).join(' · '),
+      clic: c.packages.length === 1 ? () => aller('application', c.packages[0]) : undefined,
+    }))) : vide('ok', seulementAlertes ? 'Aucune alerte' : 'Rien pour le moment', 'Chaque utilisation de la caméra ou du micro apparaîtra ici.'),
+    r.envois.length > 0 && h('h2', {}, 'Envois en arrière-plan, 24 heures'),
+    r.envois.length > 0 && h('section', { class: 'liste' }, r.envois.map(x => ligne({ vignette: vignetteApplication(x.package, x.label), nom: x.label, detail: taille(x.bytes) + ' envoyés sans être à l\'écran' }))),
+    h('section', { class: 'carte' }, h('h2', {}, 'Ce que Nguba ne peut pas voir'),
+      h('p', { class: 'muet' }, (r.identifiable ? '' : 'Sur cette version d\'Android, une application cachée qui utilise la caméra ou le micro est signalée sans son nom. ') +
+        'Android ne laisse aucun antivirus voir quand une application lit votre position, vos SMS ou votre presse-papiers. Nguba vous dit donc qui en a le droit. Le téléphone garde son propre historique.'),
+      h('button', { class: 'btn', clic: () => appel('ouvrirReglage', { id: 'confidentialite' }).catch(echec) }, 'Historique d\'Android')),
+  ];
 };
 
 let filtre = 'verifier', recherche = '';
@@ -376,14 +411,16 @@ VUES.reglages = async () => {
     h('section', { class: 'liste' },
       inter('garde', 'Surveiller les installations', 'Chaque application est analysée dès son arrivée'),
       inter('telechargements', 'Surveiller les téléchargements', 'Demande l\'accès aux fichiers'),
+      inter('comportements', 'Surveiller les comportements', 'Caméra, micro, nouveaux droits et envois de données'),
       inter('majAuto', 'Signatures automatiques', 'Une fois par jour')),
     h('h2', {}, 'Signatures'),
     h('section', { class: 'carte' }, n
-      ? h('p', {}, `${nombre(n.rules)} règles du ${versionDate(n.rules_version)}, ${n.spy_families} familles de logiciels espions du ${versionDate(n.spy_version)}.`) : h('p', {}, 'Chargement'),
+      ? h('p', {}, `${nombre(n.rules)} règles du ${versionDate(n.rules_version)}, ${n.families} familles d'applications malveillantes et espionnes du ${versionDate(n.families_version)}.`) : h('p', {}, 'Chargement'),
       h('p', { class: 'muet' }, etat.derniereMaj ? `Dernière vérification ${quand(etat.derniereMaj)}` : 'Jamais vérifiées depuis l\'installation'), maj),
     h('h2', {}, 'Autorisations'),
     h('section', { class: 'liste' },
       droit('fichiers', 'Accès aux fichiers', 'Pour analyser le stockage'),
+      droit('utilisation', 'Données d\'utilisation', 'Pour savoir qui utilise la caméra et le micro'),
       droit('notifications', 'Notifications', 'Pour vous prévenir'),
       droit('batterie', 'Fonctionner sans restriction', 'Évite que le téléphone coupe la surveillance pour économiser la batterie')),
     h('h2', {}, 'Apparence'),
@@ -396,7 +433,7 @@ VUES.reglages = async () => {
       h('div', { class: 'marque' }, h('img', { src: 'logo.svg', alt: '' }), 'NGUBA'),
       h('p', {}, `Version ${etat.version}. Créé par METSIEM Éric Gabriel. Licence Apache 2.0.`),
       h('p', { class: 'muet' }, 'Tout est analysé sur ce téléphone : aucune application, aucun fichier et aucun résultat n\'est envoyé. Nguba se connecte seulement pour télécharger les signatures.'),
-      h('p', { class: 'muet' }, 'Avec YARA-X (VirusTotal, BSD), les règles de ReversingLabs (MIT), les listes de logiciels espions d\'Echap (CC BY 4.0) et des modèles entraînés sur EMBER2024 (Apache 2.0) et SOREL-20M, utilisé avec l\'autorisation écrite de Sophos Limited. Sophos est une marque déposée de Sophos Limited.')),
+      h('p', { class: 'muet' }, 'Avec YARA-X (VirusTotal, BSD), les règles de ReversingLabs (MIT), de Telekom Security (MIT), Volexity et WithSecure (BSD), Sekoia.io (DRL 1.1), les listes d\'Echap (CC BY 4.0), ESET (BSD), MVT (MIT), Amnesty International (CC BY 2.0) et PRODAFT (MIT) et des modèles entraînés sur EMBER2024 (Apache 2.0) et SOREL-20M, utilisé avec l\'autorisation écrite de Sophos Limited. Sophos est une marque déposée de Sophos Limited.')),
   ];
 };
 
@@ -426,7 +463,7 @@ async function battement() {
       if (JSON.stringify(nouveau) !== avant) {
         const fini = etat.avancement.enCours && !nouveau.avancement.enCours;
         etat = nouveau;
-        if (page().vue === 'accueil' || fini) await dessiner(); else dessinerOnglets();
+        if (page().vue === 'accueil' || page().vue === 'comportements' || fini) await dessiner(); else dessinerOnglets();
       }
     }
   } catch (e) { echec(e); }

@@ -1,12 +1,15 @@
-//! Logiciels espions connus pour téléphone : paquets, certificats et serveurs.
+//! Applications malveillantes connues : empreintes, certificats, identifiants et serveurs.
 //! Liste intégrée, remplaçable par une version plus récente signée par NGUBA.
 
 use nguba_engine::bundle;
 use serde::Deserialize;
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 const FILE: &str = "mobile-indicators.json";
 const SIG: &str = "mobile-indicators.json.sig";
@@ -14,9 +17,31 @@ const SIG: &str = "mobile-indicators.json.sig";
 #[derive(Deserialize)]
 struct Family {
     name: String,
+    /// `espion` ou `maliciel`.
+    kind: String,
     packages: Vec<String>,
     certs: Vec<String>,
     domains: Vec<String>,
+    /// SHA-1 ou SHA-256 d'un APK ou d'un fichier qu'il contient.
+    hashes: Vec<String>,
+}
+
+/// Famille reconnue.
+#[derive(Debug, PartialEq)]
+pub struct Known {
+    pub name: String,
+    pub spyware: bool,
+}
+
+impl Known {
+    /// « du logiciel espion X » ou « du logiciel malveillant X ».
+    pub fn du(&self) -> String {
+        format!("du logiciel {} {}", if self.spyware { "espion" } else { "malveillant" }, self.name)
+    }
+
+    pub fn kind(&self) -> &'static str {
+        if self.spyware { "espion" } else { "maliciel" }
+    }
 }
 
 #[derive(Deserialize)]
@@ -29,9 +54,10 @@ struct Raw {
 pub struct Indicators {
     pub version: u64,
     pub families: usize,
-    packages: HashMap<String, String>,
-    certs: HashMap<String, String>,
-    domains: HashMap<String, String>,
+    packages: HashMap<String, Arc<Known>>,
+    certs: HashMap<String, Arc<Known>>,
+    domains: HashMap<String, Arc<Known>>,
+    hashes: HashMap<String, Arc<Known>>,
 }
 
 impl Indicators {
@@ -47,13 +73,23 @@ impl Indicators {
             packages: HashMap::new(),
             certs: HashMap::new(),
             domains: HashMap::new(),
+            hashes: HashMap::new(),
         };
         for f in raw.families {
-            s.packages.extend(f.packages.into_iter().map(|p| (p, f.name.clone())));
-            s.certs.extend(f.certs.into_iter().map(|c| (c.to_ascii_uppercase(), f.name.clone())));
-            s.domains.extend(f.domains.into_iter().map(|d| (d, f.name.clone())));
+            let k = Arc::new(Known { spyware: f.kind == "espion", name: f.name });
+            let with = |v: Vec<String>| v.into_iter().map(|x| (x, k.clone())).collect::<Vec<_>>();
+            s.packages.extend(with(f.packages));
+            s.certs.extend(with(f.certs));
+            s.domains.extend(with(f.domains));
+            s.hashes.extend(with(f.hashes));
         }
         Ok(s)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(name: &str, cert: &str, hash: &str) -> Self {
+        let f = serde_json::json!({ "name": name, "kind": "espion", "packages": [], "certs": [cert], "domains": [], "hashes": [hash] });
+        Self::parse(serde_json::json!({ "format": 1, "version": 1, "families": [f] }).to_string().as_bytes()).unwrap()
     }
 
     pub fn embedded() -> Self {
@@ -88,22 +124,33 @@ impl Indicators {
         Ok(v)
     }
 
-    pub fn package(&self, p: &str) -> Option<&str> {
-        self.packages.get(p).map(String::as_str)
+    pub fn package(&self, p: &str) -> Option<&Known> {
+        self.packages.get(p).map(|k| &**k)
     }
 
-    pub fn cert(&self, sha1: &str) -> Option<&str> {
-        self.certs.get(sha1).map(String::as_str)
+    /// `hash` : SHA-1 ou SHA-256 du certificat, en majuscules.
+    pub fn cert(&self, hash: &str) -> Option<&Known> {
+        self.certs.get(hash).map(|k| &**k)
     }
 
-    /// Serveur d'un logiciel espion cité dans `text` (sous-domaines compris).
-    pub fn domain_in(&self, text: &str) -> Option<(&str, &str)> {
+    /// Contenu connu (APK, code DEX, bibliothèque).
+    pub fn content(&self, data: &[u8]) -> Option<&Known> {
+        self.hash(&hex::encode(Sha256::digest(data))).or_else(|| self.hash(&hex::encode(Sha1::digest(data))))
+    }
+
+    /// `hash` : SHA-1 ou SHA-256, en minuscules.
+    pub fn hash(&self, hash: &str) -> Option<&Known> {
+        self.hashes.get(hash).map(|k| &**k)
+    }
+
+    /// Serveur d'une famille connue cité dans `text` (sous-domaines compris).
+    pub fn domain_in(&self, text: &str) -> Option<(&str, &Known)> {
         text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')).filter(|t| t.contains('.')).find_map(|host| {
             let host = host.trim_matches('.').to_ascii_lowercase();
             let mut h = host.as_str();
             loop {
                 if let Some((d, f)) = self.domains.get_key_value(h) {
-                    return Some((d.as_str(), f.as_str()));
+                    return Some((d.as_str(), &**f));
                 }
                 h = h.split_once('.')?.1;
             }
@@ -119,9 +166,10 @@ mod tests {
     fn embedded_list_works() {
         let i = Indicators::embedded();
         assert!(i.families > 100);
-        assert_eq!(i.package("com.mxspy"), Some("TheTruthSpy"));
-        assert_eq!(i.cert("31A6ECECD97CF39BC4126B8745CD94A7C30BF81C"), Some("TheTruthSpy"));
-        assert_eq!(i.domain_in("https://x.stage.spystealth.com/api?q=1").unwrap().1, "SpyStealth");
+        assert_eq!(i.package("com.mxspy").unwrap().name, "TheTruthSpy");
+        assert_eq!(i.cert("31A6ECECD97CF39BC4126B8745CD94A7C30BF81C").unwrap().name, "TheTruthSpy");
+        assert_eq!(i.hash("52a449004ae06af208ec164cadc7a6470fd2908d").unwrap().kind(), "maliciel");
+        assert_eq!(i.domain_in("https://x.stage.spystealth.com/api?q=1").unwrap().1.name, "SpyStealth");
         assert!(i.domain_in("https://www.google.com/").is_none());
         assert!(i.package("com.whatsapp").is_none());
     }

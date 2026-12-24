@@ -5,6 +5,7 @@
 //! inconnue) pour qu'Android l'installe mais que les outils d'analyse échouent.
 
 use flate2::read::DeflateDecoder;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Seek, SeekFrom};
 
@@ -237,18 +238,25 @@ pub fn dex_strings(d: &[u8], mut f: impl FnMut(&[u8])) {
     }
 }
 
-/// Empreinte SHA-256 et taille d'un fichier, sans le charger en mémoire.
-pub fn sha256_reader(mut r: impl Read) -> io::Result<(String, u64)> {
-    let mut h = Sha256::new();
+/// Empreintes et taille d'un fichier, sans le charger en mémoire.
+pub struct FileHash {
+    pub sha256: String,
+    pub sha1: String,
+    pub size: u64,
+}
+
+pub fn hash_reader(mut r: impl Read) -> io::Result<FileHash> {
+    let (mut a, mut b) = (Sha256::new(), Sha1::new());
     let mut buf = vec![0u8; 128 * 1024];
-    let mut total = 0;
+    let mut size = 0;
     loop {
         let n = r.read(&mut buf)?;
         if n == 0 {
-            return Ok((hex::encode(h.finalize()), total));
+            return Ok(FileHash { sha256: hex::encode(a.finalize()), sha1: hex::encode(b.finalize()), size });
         }
-        h.update(&buf[..n]);
-        total += n as u64;
+        a.update(&buf[..n]);
+        b.update(&buf[..n]);
+        size += n as u64;
     }
 }
 

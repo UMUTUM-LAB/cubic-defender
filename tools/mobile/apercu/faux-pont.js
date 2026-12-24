@@ -21,6 +21,11 @@ const donnees = {
     { date: T - 2e5, gravite: 'attention', titre: 'Analyse rapide terminée', detail: '6 applications et 41 fichiers analysés, 3 à vérifier' }],
   fichiers: [{ path: '/storage/emulated/0/Download/facture.pdf.exe', name: 'facture.pdf.exe', size: 412e3, level: 'suspect', title: 'Programme Windows suspect', details: ['Programme Windows : sans effet sur ce téléphone, dangereux sur un ordinateur.', 'double extension trompeuse (.pdf.exe) : se fait passer pour un document'] }],
   quarantaine: [{ id: 'a', original_path: '/storage/emulated/0/Download/eicar.com', rules: ['EICAR_Test_File'], size: 68, quarantined_at: T / 1000 - 9000 }],
+  comportements: { identifiable: true, envois: [{ package: 'com.exemple.radio', label: 'Radio', bytes: 18e6 }], releves: [
+    { genre: 'camera', level: 'info', date: T - 8e6, duree: 42e3, title: 'Appareil photo utilise la caméra', detail: 'L\'application est ouverte à l\'écran.', packages: ['com.exemple.camera'] },
+    { genre: 'droits', level: 'attention', date: T - 5e6, title: 'Mise à jour système peut maintenant lire l\'écran et agir à votre place', detail: 'Si ce n\'est pas vous qui l\'avez accordé, retirez ce droit ou désinstallez l\'application.', packages: ['com.exemple.maj'] },
+    { genre: 'micro', level: 'info', date: T - 3e6, fois: 3, duree: 95e3, title: 'Micro utilisé par un assistant vocal', detail: '', packages: [] },
+    { genre: 'micro', level: 'danger', date: T - 3e5, duree: 754e3, title: 'Sync Services utilise le micro en cachette', detail: 'Application jugée dangereuse ou suspecte par Nguba, active sans être à l\'écran.', packages: ['com.exemple.espion'] }] },
   bilan: { score: 70, grade: 'C', checks: [
     { id: 'correctifs', state: 'attention', title: 'Correctifs de sécurité vieux de 9 mois', advice: 'Cherchez une mise à jour du système. Si le fabricant n\'en propose plus, évitez les applications hors magasin.' },
     { id: 'adb', state: 'attention', title: 'Débogage USB activé', advice: 'Désactivez-le dans les options pour les développeurs : un ordinateur branché pourrait installer des applications.' },
@@ -31,10 +36,10 @@ const q = new URLSearchParams(location.search);
 const cas = q.get('cas') || 'ok';
 if (cas === 'ok') { donnees.applications = donnees.applications.filter(a => a.level === 'sain'); donnees.journal = donnees.journal.filter(j => j.gravite === 'ok'); }
 const etatFictif = {
-  noyau: { rules: 1240, rules_version: 2026120401, spy_families: 149, spy_version: 2026122401 }, version: '0.25.0', derniereMaj: T - 9e6, gardeActive: true,
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402 }, version: '0.25.0', derniereMaj: T - 9e6, gardeActive: true,
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
   derniereAnalyse: { date: T - 2e5, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
-  reglages: { garde: true, telechargements: true, majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', notifications: true, batterie: false },
+  reglages: { garde: true, telechargements: true, comportements: true, majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
 };
 window.Pont = { appeler(id, nom, args) {
   const a = JSON.parse(args);

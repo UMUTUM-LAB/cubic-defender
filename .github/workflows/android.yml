@@ -62,7 +62,7 @@ jobs:
           target: google_apis
           ram-size: 3072M
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
           script: tools/mobile/essai_emulateur.sh apk/app/build/outputs/apk/debug/app-debug.apk apk/leurre/build/outputs/apk/debug/leurre-debug.apk captures
       - uses: actions/upload-artifact@v4
         if: always()
