@@ -184,6 +184,25 @@ object Analyse {
         return if (raisons.length() > 0) raisons.getJSONObject(0).getString("text") else ""
     }
 
+    /** Après une mise à jour de Nguba ou des signatures : les anciennes alertes sont revues. */
+    fun revoir() = NgubaApp.fond.execute {
+        val empreinte = runCatching { NgubaApp.noyau().getString("fingerprint") }.getOrNull() ?: return@execute
+        if (empreinte == Memoire.signature("noyau")) return@execute
+        val anciens = Memoire.fichiersSignales()
+        val gardes = JSONArray()
+        for (i in 0 until anciens.length()) {
+            val r = try {
+                Noyau.lire(Noyau.analyserFichier(anciens.getJSONObject(i).getString("path"))) as JSONObject?
+            } catch (e: Exception) {
+                anciens.getJSONObject(i)
+            }
+            if (r != null && r.getString("level") != "attention") gardes.put(r)
+        }
+        Memoire.noterFichiers(gardes, true)
+        if (Memoire.derniereAnalyse.isNotEmpty()) lancer(complete = false)
+        Memoire.retenirSignature("noyau", empreinte)
+    }
+
     /** Fichier qui vient d'arriver dans Téléchargements. */
     fun nouveauFichier(f: File) {
         NgubaApp.fond.execute {
@@ -191,6 +210,8 @@ object Analyse {
                 NgubaApp.noyau()
                 if (!f.isFile) return@execute
                 val r = Noyau.lire(Noyau.analyserFichier(f.path)) as JSONObject? ?: return@execute
+                // « À surveiller » : l'application sera jugée en entier si elle est installée.
+                if (r.getString("level") == "attention") return@execute
                 Memoire.noterFichiers(JSONArray().put(r), false)
                 val danger = r.getString("level") == "malveillant"
                 val detail = r.getJSONArray("details").optString(0)

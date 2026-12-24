@@ -26,6 +26,8 @@ root, version, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 SHARED_CERTS = {
     "61ED377E85D386A8DFEE6B864BD85B0BFAA5AF81",
     "27196E386B875E76ADF700E7EA84E4C6EEE33DFA",
+    "B79DF4A82E90B57EA76525AB7037AB238A42F5D3",
+    "5B368CFF2DA2686996BC95EAC190EAA4F5630FE5",
 }
 # Services légitimes parfois cités dans les rapports : jamais des preuves en eux-mêmes.
 SHARED_HOSTS = re.compile(
@@ -36,12 +38,17 @@ SHARED_HOSTS = re.compile(
 # Hébergeurs : un sous-domaine précis est une preuve, pas le domaine entier.
 HOSTING = {"firebaseio.com", "ngrok.io", "herokuapp.com", "blogspot.com", "weebly.com", "duckdns.org", "web.app", "appspot.com"}
 HOST = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z]$")
+# Vraies applications dont un logiciel espion a copié l'identifiant.
+COPIED_PACKAGES = {"yogaworkouts.dailyyoga.yogafitness", "com.dev4playapps.whatsdeleted"}
+# Outils honnêtes (antivol, suivi d'enfants, télémaintenance) qu'un proche peut détourner :
+# à signaler sans parler de logiciel espion.
+TRACKERS = {"Traccar", "WheresMyDroid", "FindMyKids", "FindMyPhone", "SpyDroid", "SMSForward", "WiseMo", "bark", "Cerberus", "TrackView"}
 families = {}
 
 
 def add(name, kind, packages=(), certs=(), domains=(), hashes=()):
     f = families.setdefault(name, {"name": name, "kind": kind, "packages": set(), "certs": set(), "domains": set(), "hashes": set()})
-    f["packages"] |= {p.strip() for p in packages if p.strip()}
+    f["packages"] |= {p.strip() for p in packages if p.strip()} - COPIED_PACKAGES
     f["certs"] |= {c.strip().upper().replace(":", "") for c in certs} - SHARED_CERTS
     for d in domains:
         d = d.strip().lower().replace("[.]", ".").strip(".")
@@ -57,7 +64,7 @@ def read(*parts):
 
 # 1. Logiciels espions du commerce.
 for f in yaml.safe_load(read("AssoEchap_stalkerware-indicators", "ioc.yaml")):
-    add(f["name"], "espion", f.get("packages", []), f.get("certificates", []), (f.get("c2") or {}).get("domains", []))
+    add(f["name"], "suivi" if f["name"] in TRACKERS else "espion", f.get("packages", []), f.get("certificates", []), (f.get("c2") or {}).get("domains", []))
 
 # 2. Campagnes Android documentées par ESET.
 ESET = {

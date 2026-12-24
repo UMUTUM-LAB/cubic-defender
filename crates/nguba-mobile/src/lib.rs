@@ -104,7 +104,7 @@ impl Core {
             rules_version: l.engine.rules_version(),
             families: l.indicators.families,
             families_version: l.indicators.version,
-            fingerprint: format!("{}-{}", l.engine.fingerprint(), l.indicators.version),
+            fingerprint: format!("{}-{}-{}", env!("CARGO_PKG_VERSION"), l.engine.fingerprint(), l.indicators.version),
         }
     }
 
@@ -168,7 +168,8 @@ impl Core {
             out.files += 1;
             self.seen.store(out.files, Relaxed);
             match self.scan_file(e.path()) {
-                Ok(f) => out.findings.extend(f),
+                // « À surveiller » ne vaut pas une alerte pour un simple fichier.
+                Ok(f) => out.findings.extend(f.filter(|f| f.level != "attention")),
                 Err(_) => out.errors += 1,
             }
         }

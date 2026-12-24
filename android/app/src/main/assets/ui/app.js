@@ -290,7 +290,7 @@ VUES.applications = async () => {
 VUES.application = async paquet => {
   const x = (await appel('applications')).find(a => a.package === paquet);
   if (!x) return [titre('Application'), vide('ok', 'Application supprimée', 'Elle n\'est plus sur ce téléphone.')];
-  const espion = x.threats.some(t => t.kind === 'espion') || x.reasons.some(r => r.text.includes('logiciel espion '));
+  const espion = x.threats.some(t => t.kind === 'espion') || x.reasons.some(r => /logiciel espion |peut suivre ce téléphone/.test(r.text));
   const test = x.threats.length > 0 && x.threats.every(t => t.kind === 'test');
   return [
     titre('Détails'),

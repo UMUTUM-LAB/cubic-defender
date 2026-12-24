@@ -36,12 +36,20 @@ SEKOIA_Backdoor_Xploitspy_Strings
 SEKOIA_Guerrilla_Lemongroup
 """.split()
 
+# DEX, ZIP/APK, bibliothèque ELF ou certificat DER.
+ANDROID = "(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082)"
+
 text = open(sys.argv[1], encoding="utf-8").read()
 out = ["// Règles Android choisies dans YARA Forge (https://yarahq.github.io) par",
-       "// tools/mobile/build_android_rules.py. Licences : voir SOURCE.md.", ""]
+       "// tools/mobile/build_android_rules.py, qui limite chaque règle aux fichiers Android. Licences : voir SOURCE.md.", ""]
 for name in KEEP:
     m = re.search(r"^rule " + name + r"\b.*?^\}", text, re.S | re.M)
     assert m, name
-    out.append(m[0] + "\n")
+    rule = m[0]
+    # Plusieurs règles acceptent n'importe quel fichier : elles accuseraient un antivirus
+    # ou un paquet de règles qui contient leurs textes. On exige du code ou un paquet Android.
+    rule, n = re.subn(r"(\n\tcondition:\n)(.*)\n\}$", lambda c: f"{c[1]}\t\t{ANDROID} and (\n{c[2]}\n\t\t)\n}}", rule, flags=re.S)
+    assert n == 1, name
+    out.append(rule + "\n")
 open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out))
 print(len(KEEP), "règles")

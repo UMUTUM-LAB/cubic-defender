@@ -1,5 +1,6 @@
 Règles YARA pour applications Android malveillantes, reprises du paquet « full » de
-[YARA Forge](https://yarahq.github.io) du 20/12/2026 sans modification.
+[YARA Forge](https://yarahq.github.io) du 20/12/2026. Seule modification : chaque condition
+est limitée aux fichiers Android (DEX, APK, bibliothèque ELF, certificat).
 
 | Auteur | Licence | Familles |
 | --- | --- | --- |

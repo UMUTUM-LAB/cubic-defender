@@ -1,5 +1,5 @@
 // Règles Android choisies dans YARA Forge (https://yarahq.github.io) par
-// tools/mobile/build_android_rules.py. Licences : voir SOURCE.md.
+// tools/mobile/build_android_rules.py, qui limite chaque règle aux fichiers Android. Licences : voir SOURCE.md.
 
 rule TELEKOM_SECURITY_Android_Teabot : FILE
 {
@@ -32,7 +32,9 @@ rule TELEKOM_SECURITY_Android_Teabot : FILE
 		$s8 = "xiaomi_autostart"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		($dex at 0 or $vdex at 0 ) and 6 of ( $s* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badsolar_2Ndstage_Jun23 : EVILBAMBOO FILE
@@ -64,7 +66,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badsolar_2Ndstage_Jun23 : EVILBAMBOO FILE
 		$s6 = "SMSLister"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		uint16be( 0 ) == 0x504b and $solar and 4 of ( $s* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badsolar_Loader_Jun23 : EVILBAMBOO FILE
@@ -95,7 +99,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badsolar_Loader_Jun23 : EVILBAMBOO FILE
 		$s6 = "onStartCommand: intent == null"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		( uint32be( 0 ) == 0x6465780a or uint16be( 0 ) == 0x504b ) and 2 of ( $s* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badsignal_Jun23_B : EVILBAMBOO FILE
@@ -123,7 +129,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badsignal_Jun23_B : EVILBAMBOO FILE
 		$api3 = "QRCode?imei="
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		( uint32be( 0 ) == 0x6465780a or uint16be( 0 ) == 0x504b ) and all of them
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badsignal_Jun23_C : EVILBAMBOO FILE
@@ -167,7 +175,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badsignal_Jun23_C : EVILBAMBOO FILE
 		$info12 = "CHINA MOBILE" fullword
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		( uint32be( 0 ) == 0x6465780a or uint16be( 0 ) == 0x504b ) and 3 of ( $s* ) and 6 of ( $info* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badsignal_Jun23_D : EVILBAMBOO FILE
@@ -205,7 +215,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badsignal_Jun23_D : EVILBAMBOO FILE
 		$operator3 = "China Telecom"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		( uint32be( 0 ) == 0x6465780a or uint16be( 0 ) == 0x504b ) and any of ( $api* ) and any of ( $extra* ) and all of ( $operator* ) and all of ( $json* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Common_Certificate : EVILBAMBOO FILE
@@ -238,7 +250,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Common_Certificate : EVILBAMBOO FILE
 		$s7 = "470326234506Z0a1"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		$b1 at 0 or all of ( $s* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Stage2_Implant_May23 : EVILBAMBOO FILE
@@ -274,7 +288,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Stage2_Implant_May23 : EVILBAMBOO FILE
 		$s9 = "registration_jid"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		1 of ( $c* ) or 5 of ( $s* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Loader_Updater_May23 : EVILBAMBOO FILE
@@ -305,7 +321,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Loader_Updater_May23 : EVILBAMBOO FILE
 		$s4 = "re_version"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		( uint32be( 0 ) == 0x6465780a or uint16be( 0 ) == 0x504b ) and ( 1 of ( $w* ) or all of ( $s* ) )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Loader_May23_A : EVILBAMBOO FILE
@@ -340,7 +358,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Loader_May23_A : EVILBAMBOO FILE
 		$s7 = "DT3Z2dsLndob3NjYWxsZXIubmV0"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		( uint32be( 0 ) == 0x6465780a or uint16be( 0 ) == 0x504b ) and 2 of ( $c* ) and 3 of ( $s* )
+		)
 }
 
 rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Variant2 : EVILBAMBOO FILE
@@ -387,7 +407,9 @@ rule VOLEXITY_Apt_Malware_Apk_Badbazaar_Variant2 : EVILBAMBOO FILE
 		$s11 = "port2"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		( uint32be( 0 ) == 0x6465780a or uint16be( 0 ) == 0x504b ) and 6 of ( $f* ) and any of ( $s* )
+		)
 }
 
 rule WITHSECURELABS_Fallspy
@@ -419,7 +441,9 @@ rule WITHSECURELABS_Fallspy
 		$o = "Call Logs: " fullword
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		4 of them
+		)
 }
 
 rule SEKOIA_Trojan_Android_Cerberus : FILE
@@ -451,7 +475,9 @@ rule SEKOIA_Trojan_Android_Cerberus : FILE
 		$bin3 = "assets/180528.bin"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		uint32be( 0 ) == 0x504B0304 and filesize > 1MB and filesize < 4MB and 3 of ( $str* ) and 3 of ( $bin* )
+		)
 }
 
 rule SEKOIA_Trojan_Android_Xenomorph : FILE
@@ -478,7 +504,9 @@ rule SEKOIA_Trojan_Android_Xenomorph : FILE
 		$ass2 = "okhttp3"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		uint32be( 0 ) == 0x504B0304 and filesize > 1MB and filesize < 4MB and #ass0 > 10 and #ass1 > 10 and $ass2
+		)
 }
 
 rule SEKOIA_Spyware_And_Bahamut
@@ -507,7 +535,9 @@ rule SEKOIA_Spyware_And_Bahamut
 		$ = "conionDao"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		all of them
+		)
 }
 
 rule SEKOIA_Spyware_And_Fastfire : FILE
@@ -539,7 +569,9 @@ rule SEKOIA_Spyware_And_Fastfire : FILE
 		$s5 = "facebook"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		uint32be( 0 ) == 0x6465780A and ( 1 of ( $funct* ) or all of ( $s* ) )
+		)
 }
 
 rule SEKOIA_Spyware_And_Strongpity_Mobile_Backdoor : FILE
@@ -564,7 +596,9 @@ rule SEKOIA_Spyware_And_Strongpity_Mobile_Backdoor : FILE
 		$s1 = "Elizabeth Mckinsen0"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		all of them and filesize > 2MB
+		)
 }
 
 rule SEKOIA_Apt_Spynote_Android_Dex_Strings : FILE
@@ -592,7 +626,9 @@ rule SEKOIA_Apt_Spynote_Android_Dex_Strings : FILE
 		$ = "On Start!!"
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		uint32be( 0 ) == 0x6465780A and filesize < 1MB and all of them
+		)
 }
 
 rule SEKOIA_Apt_Yemen_Apk_Guardzoo : FILE
@@ -641,7 +677,9 @@ rule SEKOIA_Apt_Yemen_Apk_Guardzoo : FILE
 		$path_7 = "&Provider="
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		uint32be( 0 ) == 0x6465780a and filesize < 10MB and ( ( any of ( $classes_* ) ) and ( 3 of ( $path_* ) ) )
+		)
 }
 
 rule SEKOIA_Backdoor_Xploitspy_Strings : FILE
@@ -677,7 +715,9 @@ rule SEKOIA_Backdoor_Xploitspy_Strings : FILE
 		$ = { 04 30 78 57 49 00 }
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		uint32be( 0 ) == 0x6465780A and filesize < 1MB and 10 of them
+		)
 }
 
 rule SEKOIA_Guerrilla_Lemongroup : FILE
@@ -712,5 +752,7 @@ rule SEKOIA_Guerrilla_Lemongroup : FILE
 		$api3 = "/apiRS.php" ascii
 
 	condition:
+		(uint32be(0) == 0x6465780a or uint16be(0) == 0x504b or uint32be(0) == 0x7f454c46 or uint16be(0) == 0x3082) and (
 		($dex at 0 or $odex at 0 ) and filesize > 100KB and filesize < 5MB and 5 of ( $s* ) and 1 of ( $api* )
+		)
 }

@@ -9,6 +9,8 @@ pub struct Manifest {
     pub version_name: String,
     pub target_sdk: u32,
     pub debuggable: bool,
+    /// Morceau d'application (langue, écran, processeur) : ne se juge pas seul.
+    pub split: bool,
     pub permissions: BTreeSet<String>,
     /// Actions et catégories écoutées par les composants.
     pub intents: BTreeSet<String>,
@@ -104,6 +106,7 @@ fn start_element(c: &[u8], pool: &Pool, ids: &[u8], m: &mut Manifest, min_sdk: &
         let text = || pool.get(if raw != NO_STRING { raw } else if ty == 3 { data } else { NO_STRING }).unwrap_or_default();
         match (tag.as_str(), id) {
             ("manifest", 0) if pool.get(name_idx).as_deref() == Some("package") => m.package = text(),
+            ("manifest", 0) if pool.get(name_idx).as_deref() == Some("split") => m.split = !text().is_empty(),
             ("manifest", VERSION_NAME) => m.version_name = text(),
             ("uses-sdk", MIN_SDK) => *min_sdk = data,
             ("uses-sdk", TARGET_SDK) => m.target_sdk = data,
@@ -130,11 +133,13 @@ pub(crate) mod test_support {
         S(&'a str),
         I(u32),
     }
+    /// Identifiant fictif de l'attribut `split`, qui n'en a pas.
+    pub const SPLIT: u32 = u32::MAX;
     pub type Tag<'a> = (&'a str, Vec<(u32, Val<'a>)>);
 
     /// Fabrique un manifeste binaire (chaînes UTF-16).
     pub fn axml(tags: &[Tag]) -> Vec<u8> {
-        let mut ids: Vec<u32> = tags.iter().flat_map(|t| t.1.iter().map(|a| a.0)).filter(|i| *i != 0).collect();
+        let mut ids: Vec<u32> = tags.iter().flat_map(|t| t.1.iter().map(|a| a.0)).filter(|i| *i != 0 && *i != SPLIT).collect();
         ids.sort();
         ids.dedup();
         let mut strs: Vec<String> = ids.iter().map(|_| String::new()).collect();
@@ -146,7 +151,7 @@ pub(crate) mod test_support {
         for (tag, attrs) in tags {
             let mut a = Vec::new();
             for (id, v) in attrs {
-                let n = if *id == 0 { idx("package") } else { ids.iter().position(|x| x == id).unwrap() as u32 };
+                let n = if *id == 0 { idx("package") } else if *id == SPLIT { idx("split") } else { ids.iter().position(|x| x == id).unwrap() as u32 };
                 let (raw, ty, data) = match v {
                     Val::S(s) => {
                         let i = idx(s);

@@ -14,6 +14,7 @@ class NgubaApp : Application() {
         instance = this
         Alertes.creerCanaux(this)
         Thread(chargement, "nguba-noyau").start()
+        Analyse.revoir()
         TacheQuotidienne.planifier(this)
     }
 
@@ -31,6 +32,7 @@ class NgubaApp : Application() {
 
         fun noyauMisAJour(s: JSONObject) {
             statut = s
+            Analyse.revoir()
         }
 
         val noyauPret get() = instance.chargement.isDone

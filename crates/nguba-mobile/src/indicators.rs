@@ -17,7 +17,7 @@ const SIG: &str = "mobile-indicators.json.sig";
 #[derive(Deserialize)]
 struct Family {
     name: String,
-    /// `espion` ou `maliciel`.
+    /// `espion`, `maliciel` ou `suivi`.
     kind: String,
     packages: Vec<String>,
     certs: Vec<String>,
@@ -30,17 +30,36 @@ struct Family {
 #[derive(Debug, PartialEq)]
 pub struct Known {
     pub name: String,
-    pub spyware: bool,
+    pub kind: Kind,
+    /// Ses certificats sont connus : un autre certificat rend l'identifiant peu probant.
+    pub has_certs: bool,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Kind {
+    Spyware,
+    Malware,
+    /// Outil honnête de suivi ou de contrôle à distance, qu'un proche peut détourner.
+    Tracker,
 }
 
 impl Known {
     /// « du logiciel espion X » ou « du logiciel malveillant X ».
     pub fn du(&self) -> String {
-        format!("du logiciel {} {}", if self.spyware { "espion" } else { "malveillant" }, self.name)
+        let what = match self.kind {
+            Kind::Spyware => "logiciel espion",
+            Kind::Malware => "logiciel malveillant",
+            Kind::Tracker => "logiciel de suivi à distance",
+        };
+        format!("du {what} {}", self.name)
     }
 
     pub fn kind(&self) -> &'static str {
-        if self.spyware { "espion" } else { "maliciel" }
+        match self.kind {
+            Kind::Spyware => "espion",
+            Kind::Malware => "maliciel",
+            Kind::Tracker => "suivi",
+        }
     }
 }
 
@@ -76,7 +95,15 @@ impl Indicators {
             hashes: HashMap::new(),
         };
         for f in raw.families {
-            let k = Arc::new(Known { spyware: f.kind == "espion", name: f.name });
+            let k = Arc::new(Known {
+                kind: match f.kind.as_str() {
+                    "espion" => Kind::Spyware,
+                    "suivi" => Kind::Tracker,
+                    _ => Kind::Malware,
+                },
+                has_certs: !f.certs.is_empty(),
+                name: f.name,
+            });
             let with = |v: Vec<String>| v.into_iter().map(|x| (x, k.clone())).collect::<Vec<_>>();
             s.packages.extend(with(f.packages));
             s.certs.extend(with(f.certs));

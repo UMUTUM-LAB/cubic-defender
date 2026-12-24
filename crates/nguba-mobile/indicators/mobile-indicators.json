@@ -1,6 +1,6 @@
 {
 "format": 1,
-"version": 2026122402,
+"version": 2026122403,
 "source": "Echap (CC BY 4.0), ESET (BSD), MVT (MIT), Amnesty International (CC BY 2.0), PRODAFT (MIT)",
 "families": [
 {
@@ -723,7 +723,6 @@
 "com.app.videorec",
 "com.apps.anti_theft",
 "com.apps.rct.CellTrackerActivity",
-"com.dev4playapps.whatsdeleted",
 "com.gcm_call_sms_tracker",
 "com.gcm_call_sms_tracker.updated",
 "com.gcm_call_tracker",
@@ -801,7 +800,7 @@
 },
 {
 "name": "Cerberus",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "com.lsdroid.cerberus",
 "com.lsdroid.cerberus.client",
@@ -1040,8 +1039,7 @@
 "mobile.protect.children2020",
 "security.mobile.parental",
 "service.download.app",
-"tracker.mob.gps",
-"yogaworkouts.dailyyoga.yogafitness"
+"tracker.mob.gps"
 ],
 "certs": [
 "021A3F097EDA780798DF5ECB16EF338C08236847",
@@ -1511,7 +1509,7 @@
 },
 {
 "name": "bark",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "com.pt.bark"
 ],
@@ -2026,7 +2024,7 @@
 },
 {
 "name": "TrackView",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "app.cybrook.trackvieo",
 "app.cybrook.trackviep",
@@ -2322,7 +2320,7 @@
 },
 {
 "name": "FindMyPhone",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "com.mango.findmyphone",
 "com.mango.findmyphone2",
@@ -2882,7 +2880,7 @@
 },
 {
 "name": "Traccar",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "org.traccar.client",
 "org.traccar.client.hidden"
@@ -2953,7 +2951,7 @@
 },
 {
 "name": "SMSForward",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "one.enix.smsforward"
 ],
@@ -3168,7 +3166,7 @@
 },
 {
 "name": "SpyDroid",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "net.majorkernelpanic.spydroid"
 ],
@@ -3309,7 +3307,7 @@
 },
 {
 "name": "WheresMyDroid",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "com.alienmanfc6.wheresmyandroid"
 ],
@@ -3323,7 +3321,7 @@
 },
 {
 "name": "WiseMo",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "com.wisemo.host.v10",
 "com.wisemo.wsmguest.v18"
@@ -3340,7 +3338,7 @@
 },
 {
 "name": "FindMyKids",
-"kind": "espion",
+"kind": "suivi",
 "packages": [
 "org.findmykids.app",
 "org.findmykids.child"

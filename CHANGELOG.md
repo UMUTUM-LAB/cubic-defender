@@ -3,6 +3,14 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.25.1 — 24/12/2026 — Moins de fausses alertes sur Android
+
+- Nguba ne prend plus son propre installateur pour un virus : les règles intégrées sont compressées et les règles Android ne s'appliquent qu'aux fichiers Android. Le défaut touchait aussi la version Windows à venir.
+- L'identifiant d'une application ne suffit plus à la dire espionne quand sa signature n'est pas celle de l'espion : certains copient l'identifiant de vraies applications (exemple : une application de yoga du Play Store).
+- Les morceaux d'application (langue, écran, processeur) copiés par Xender et autres ne sont plus jugés seuls ; un fichier seulement « à surveiller » n'est plus signalé.
+- Outils honnêtes de suivi ou d'antivol (Traccar, Find My Kids, Cerberus...) : signalés comme outils de suivi, plus comme logiciels espions.
+- Menaces nommées en clair (« logiciel espion BadBazaar ») au lieu du nom technique de la règle. Après une mise à jour, les anciennes alertes sont revérifiées toutes seules.
+
 ## 0.25.0 — 24/12/2026 — Nguba pour Android
 
 - **Application Android** (Android 8 et plus, téléphones 64 et 32 bits), bâtie sur le même noyau Rust que la version Windows : mêmes règles YARA signées, mêmes mises à jour, même quarantaine, mêmes modèles d'apprentissage pour les programmes Windows trouvés sur le téléphone.

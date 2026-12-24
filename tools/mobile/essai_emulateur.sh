@@ -57,6 +57,9 @@ printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE
 adb push /tmp/eicar.com /sdcard/Download/essai.com
 attendre 60 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Téléchargements"
 
+# Notre propre installateur, gardé sur le téléphone, ne doit jamais être pris pour un virus.
+adb push "$1" /sdcard/Download/nguba.apk
+
 # 3. L'application factice disparaît de l'écran et allume le micro puis la caméra.
 adb shell pm grant com.exemple.leurre android.permission.RECORD_AUDIO
 adb shell pm grant com.exemple.leurre android.permission.CAMERA
@@ -102,6 +105,9 @@ capture 3-analyse
 attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
 note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
 capture 4-fin
+
+lire fichiers.json | grep -q nguba.apk && { lire fichiers.json | cut -c1-900; rate "ÉCHEC : Nguba se prend pour un virus"; }
+note "OK : l'installateur de Nguba n'est pas signalé"
 
 # Aucune application du système ne doit être signalée.
 lire applications.json > /tmp/applications.json

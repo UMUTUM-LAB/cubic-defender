@@ -5,7 +5,7 @@
 //! « malveillant ». Les indices seuls ne vont jamais plus loin que « suspect ».
 
 use crate::apk::{dex_strings, hash_reader, Apk};
-use crate::indicators::Indicators;
+use crate::indicators::{Indicators, Kind};
 use crate::manifest::{self, Manifest};
 use nguba_engine::risk::Reason;
 use nguba_engine::Engine;
@@ -149,6 +149,24 @@ const LABELS: &[(&str, &str, &str)] = &[
     ("BIND_VPN_SERVICE", "voir passer votre trafic Internet (VPN)", "controle"),
 ];
 
+/// Règles YARA pour Android : (partie de leur nom, menace en clair).
+const RULE_NAMES: &[(&str, &str)] = &[
+    ("Teabot", "cheval de Troie bancaire TeaBot"),
+    ("Badsolar", "logiciel espion BadSolar"),
+    ("Badsignal", "logiciel espion BadSignal"),
+    ("Badbazaar", "logiciel espion BadBazaar"),
+    ("Fallspy", "logiciel espion FallSpy"),
+    ("Cerberus", "cheval de Troie bancaire Cerberus"),
+    ("Xenomorph", "cheval de Troie bancaire Xenomorph"),
+    ("Bahamut", "logiciel espion Bahamut"),
+    ("Fastfire", "logiciel espion FastFire"),
+    ("Strongpity", "logiciel espion StrongPity"),
+    ("Spynote", "logiciel espion SpyNote"),
+    ("Guardzoo", "logiciel espion GuardZoo"),
+    ("Xploitspy", "logiciel espion XploitSPY"),
+    ("Guerrilla", "logiciel malveillant Guerrilla"),
+];
+
 /// Indices relevés dans le contenu de l'archive.
 #[derive(Default)]
 struct Content {
@@ -201,6 +219,11 @@ impl Content {
     fn check(&mut self, data: &[u8], engine: &Engine, ind: &Indicators, place: &str) {
         for d in engine.scan_bytes(data).unwrap_or_default() {
             let kind = if d.namespace == "nguba/eicar" { "test" } else { "signature" };
+            if let Some((_, what)) = RULE_NAMES.iter().find(|(part, _)| d.namespace.contains("android") && d.rule.contains(part)) {
+                let name = what.rsplit(' ').next().unwrap_or(what);
+                self.threat(name, kind, format!("contient du code du {what}{place}, règle {}", d.rule));
+                continue;
+            }
             let author = d.author.map(|a| format!(", règle de {a}")).unwrap_or_default();
             self.threat(&d.rule, kind, format!("{}{place}{author}", d.description.unwrap_or_else(|| "signature connue".into())));
         }
@@ -298,6 +321,8 @@ pub fn analyze(paths: &[impl AsRef<Path>], ctx: &Context, engine: &Engine, ind: 
 fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indicators) -> AppReport {
     let has = |p: &str| m.permissions.contains(&format!("android.permission.{p}"));
     let guard = |p: &str| m.guards.contains(&format!("android.permission.{p}"));
+    // Une application installée est toujours jugée en entier.
+    let split = m.split && !ctx.installed;
     let store = STORES.contains(&ctx.installer.as_str());
     let mut threats = c.threats;
     let mut reasons: Vec<Reason> = Vec::new();
@@ -306,10 +331,15 @@ fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indic
     // 1. Familles connues.
     let signers: Vec<String> = certs.iter().map(|c| hex::encode_upper(Sha1::digest(c))).collect();
     let by_cert = certs.iter().zip(&signers).find_map(|(c, s1)| ind.cert(s1).or_else(|| ind.cert(&hex::encode_upper(Sha256::digest(c)))));
-    if let Some(f) = by_cert {
+    if let Some(f) = by_cert.filter(|f| f.kind != Kind::Tracker) {
         threats.push(Threat { name: f.name.clone(), kind: f.kind(), detail: format!("signée avec le certificat {}", f.du()) });
-    } else if let Some(f) = ind.package(&m.package) {
-        if ctx.system {
+    } else if let Some(f) = by_cert {
+        add(70, format!("application {} : la personne qui l'a installée peut suivre ce téléphone", f.name));
+    } else if let Some(f) = ind.package(&m.package).filter(|_| !split) {
+        if f.has_certs && !ctx.system {
+            // Les espions copient volontiers l'identifiant d'une vraie application.
+            add(40, format!("porte l'identifiant {}, mais pas sa signature : c'est peut-être l'application d'origine", f.du()));
+        } else if ctx.system {
             add(20, format!("porte le même identifiant qu'une application {}, mais fait partie du système", f.du()));
         } else {
             add(70, format!("porte l'identifiant {}", f.du()));
@@ -318,7 +348,7 @@ fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indic
 
     // 2. Indices. Les applications du système ont toutes des droits étendus :
     // les juger là-dessus ne donnerait que de fausses alertes.
-    if !ctx.system {
+    if !ctx.system && !split {
         if let Some((d, f)) = &c.bad_domain {
             add(40, format!("contient l'adresse d'un serveur {f} ({d})"));
         }
@@ -356,8 +386,9 @@ fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indic
         } else if c.nested_app && c.dynamic_code {
             add(10, "charge du code caché dans ses fichiers".into());
         }
+        // Courant aussi dans des jeux et des applications bancaires honnêtes.
         if let Some(p) = &c.packer {
-            add(20, format!("son code est chiffré par un outil de dissimulation ({p})"));
+            add(10, format!("son code est chiffré par un outil de dissimulation ({p})"));
         }
         if c.telegram_bot {
             add(15, "communique avec un robot Telegram, souvent utilisé pour récupérer des données volées".into());
@@ -381,7 +412,7 @@ fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indic
     if !ctx.system && raw > 0 {
         if store {
             reasons.push(Reason { points: -(raw / 2), text: "installée depuis un magasin d'applications reconnu".into() });
-        } else {
+        } else if ctx.installed {
             reasons.push(Reason { points: 10, text: "ne vient pas d'un magasin d'applications reconnu".into() });
         }
     }
@@ -428,7 +459,7 @@ fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indic
 mod tests {
     use super::*;
     use crate::apk::test_support::{dex, v2_block, zip};
-    use crate::manifest::test_support::{axml, Val::*};
+    use crate::manifest::test_support::{axml, Val::*, SPLIT};
     use std::sync::OnceLock;
 
     fn engine() -> &'static Engine {
@@ -499,8 +530,11 @@ mod tests {
 
     #[test]
     fn known_spyware() {
+        // Identifiant d'un espion, autre signature : pas une preuve.
         let r = run(&build("com.mxspy", &[], &[], &[], &[], b"C"), installed("Service", ""));
-        assert_eq!(r.level, "suspect");
+        assert_eq!(r.level, "attention");
+        // Aucun certificat connu pour cette famille : l'identifiant pèse davantage.
+        assert_eq!(run(&build("com.droidwatcher", &[], &[], &[], &[], b"C"), installed("Service", "")).level, "suspect");
         let ind = Indicators::for_test("Essai", &hex::encode_upper(Sha1::digest(b"CERT-ESPION")), &hex::encode(Sha1::digest(dex(&["unique"]))));
         let by = |cert: &[u8], strings: &[&str]| analyze(&[build("a.b", &[], &[], strings, &[], cert).path()], &Context::default(), engine(), &ind).unwrap();
         for r in [by(b"CERT-ESPION", &[]), by(b"C", &["unique"])] {
@@ -524,10 +558,27 @@ mod tests {
     fn android_yara_rules_match_code() {
         let bot = ["ERR 404: Unsupported device", "Opening inject", "Prevented samsung power off", "com.huawei.appmarket", "kill_bot", "kloger:", "logged_sms"];
         let r = run(&build("a.b", &[], &[], &bot, &[], b"C"), Context::default());
-        assert_eq!((r.level, r.threats[0].name.as_str()), ("malveillant", "TELEKOM_SECURITY_Android_Teabot"), "{r:?}");
+        assert_eq!((r.level, r.threats[0].name.as_str()), ("malveillant", "TeaBot"), "{r:?}");
         // Règle qui vise l'APK entier.
         let r = run(&build("a.b", &[], &[], &["FbDao", "SignalDao", "conionDao"], &[], b"C"), Context::default());
-        assert!(r.threats.iter().any(|t| t.name.contains("Bahamut")));
+        assert!(r.threats.iter().any(|t| t.name == "Bahamut"));
+    }
+
+    /// Fausses alertes relevées sur un vrai téléphone (0.25.0).
+    #[test]
+    fn false_alerts_from_the_field() {
+        // Un espion a copié l'identifiant de cette application de yoga.
+        assert_eq!(run(&build("yogaworkouts.dailyyoga.yogafitness", &["INTERNET"], &[], &[], &[], b"C"), Context::default()).level, "sain");
+        // Morceau d'un jeu, avec sa protection contre la copie et sans version d'Android visée.
+        let m = axml(&[("manifest", vec![(0, S("com.block.juggle")), (SPLIT, S("config.arm64_v8a"))])]);
+        let f = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(f.path(), zip(&[("AndroidManifest.xml", &m), ("lib/arm64-v8a/libnesec.so", b"\x7fELF")], 0, &v2_block(b"C"))).unwrap();
+        assert_eq!(run(&f, Context::default()).score, 0);
+        // Un antivirus qui contient le texte des règles n'est pas un virus.
+        let rules = include_str!("../../../rules/third_party/android/android.yar");
+        for data in [rules.as_bytes().to_vec(), [b"MZ", rules.as_bytes()].concat()] {
+            assert!(engine().scan_bytes(&data).unwrap().is_empty());
+        }
     }
 
     #[test]
