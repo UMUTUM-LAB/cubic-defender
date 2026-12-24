@@ -1,6 +1,6 @@
 // Données inventées pour voir l'interface Android dans un navigateur ordinaire.
 const P = (label, group) => ({ label, group });
-const app = (label, pkg, level, score, origin, o = {}) => ({ path: '', sha256: 'c0ffee'.repeat(10) + 'abcd', size: 48e6, package: pkg, label, version: '4.2.1', target_sdk: 34, signers: ['5B2265CD0F004A70A0DE7483A5DD450A051F4108'], level, score, threats: [], reasons: [], permissions: [], origin, scanned: 37, confiance: false, ...o });
+const app = (label, pkg, level, score, origin, o = {}) => ({ path: '', sha256: 'c0ffee'.repeat(10) + 'abcd', size: 48e6, package: pkg, label, version: '4.2.1', target_sdk: 34, signers: ['5B2265CD0F004A70A0DE7483A5DD450A051F4108'], level, score, threats: [], reasons: [], permissions: [], origin, scanned: 37, confiance: false, installee: Date.now() - 4e9, maj: Date.now() - pkg.length * 9e7, ...o, size: o.size || 9e6 * pkg.length % 14e7 });
 const T = Date.now();
 const donnees = {
   applications: [
@@ -65,11 +65,17 @@ donnees.appels = { possible: cas !== 'analyse', actif: cas === 'alerte', regles:
   refuses: cas === 'alerte' ? [{ date: T - 4e6, numero: '+999 555 01 00', raison: 'Début de numéro bloqué' }, { date: T - 2e5, numero: '', raison: 'Numéro masqué' }] : [] };
 donnees.coffre = { ouvert: cas === 'alerte', existe: cas !== 'ok', sauvegarde: false, originaux: 2, elements: [
   { id: '1', name: 'Carte nationale d\'identité.jpg', mime: 'image/jpeg', size: 2.4e6, added: T / 1e3 - 60 }, { id: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 840e3, added: T / 1e3 - 9e4 }] };
+donnees.historique = [
+  { package: 'com.exemple.radio', label: 'Radio', genre: 'installee', version: '4.2.1', origine: 'Fichiers', date: T - 4e8 },
+  { package: 'com.exemple.jeu', label: 'Jeu gratuit', genre: 'supprimee', version: '1.0', origine: '', date: T - 2e8 },
+  { package: 'com.exemple.meteo', label: 'Météo', genre: 'maj', version: '7.3', origine: '', date: T - 8e6 }];
+donnees.bilan.courbe = cas === 'ok' ? [52, 52, 60, 60, 60, 75, 75, 70, 70, 70].map((score, i) => ({ jour: new Date(T - (9 - i) * 864e5).toISOString().slice(0, 10), score })) : [];
 const etatFictif = {
-  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.29.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
+  nouvelleVersion: cas === 'acces' ? { version: '0.31.0', url: 'https://github.com/UMUTUM-LAB/cubic-defender-updates', notes: 'Gestionnaire de mots de passe.' } : null,
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.30.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
-  derniereAnalyse: { date: T - 2e5, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
-  reglages: { garde: true, telechargements: true, comportements: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
+  derniereAnalyse: { date: T - 2e5, complete: true, arretee: false, duree: 74e3, inchanges: 389, alertes: cas === 'alerte' ? 3 : 0, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
+  reglages: { garde: true, telechargements: true, comportements: true, nuit: true, economie: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
 };
 window.Pont = { appeler(id, nom, args) {
   const a = JSON.parse(args);

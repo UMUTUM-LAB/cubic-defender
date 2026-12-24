@@ -103,7 +103,7 @@ object Comportements {
         poste.post(object : Runnable {
             override fun run() {
                 releverSansRisque()
-                poste.postDelayed(this, RELEVE)
+                poste.postDelayed(this, if (Batterie.menager()) RELEVE * 4 else RELEVE)
             }
         })
     }
@@ -212,7 +212,7 @@ object Comportements {
         if (!v.getBoolean("notify") || maintenant - (prevenus[titre] ?: 0) < repos) return
         prevenus[titre] = maintenant
         Memoire.journal(v.getString("level"), titre, v.getString("detail"))
-        Alertes.prevenir(ctx, titre, titre, v.getString("detail"), vue)
+        Alertes.prevenir(ctx, titre, titre, v.getString("detail"), vue, Alertes.niveau(v.getString("level")))
     }
 
     /* ---------- droits et envois, relevés régulièrement ---------- */

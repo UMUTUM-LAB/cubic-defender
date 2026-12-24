@@ -4,6 +4,8 @@ const { chromium } = require('playwright');
 const path = require('path');
 const ui = path.resolve(__dirname, '../../../android/app/src/main/assets/ui/index.html');
 const sortie = path.resolve(process.argv[2]);
+const APK = { package: 'com.exemple.radio', label: 'Radio', version: '2.0', size: 18e6, sha256: 'c0ffee'.repeat(10) + 'abcd', signers: ['5B2265CD0F004A70A0DE7483A5DD450A051F4108'], threats: [],
+  reasons: [{ points: 20, text: 'peut lire vos SMS et les envoyer sur Internet (codes de banque et de mobile money)' }], permissions: [{ label: 'lire vos SMS', group: 'messages' }, { label: 'installer d\'autres applications', group: 'controle' }] };
 const VUES = [
   ['1-accueil', 'ok', 'cobalt', 'accueil'], ['2-analyse-en-cours', 'analyse', 'cobalt', 'accueil'], ['3-alertes', 'alerte', 'cobalt', 'accueil'],
   ['4-applications', 'alerte', 'cobalt', 'applications'], ['5-detail-application', 'alerte', 'cobalt', 'application', 'com.exemple.maj'],
@@ -21,18 +23,24 @@ const VUES = [
   ['31-alarme', 'ok', 'cobalt', 'alarme'], ['32-alarme-armee', 'alerte', 'cobalt', 'alarme'],
   ['33-alarme-photos', 'analyse', 'cobalt', 'alarme'], ['34-sms-module-absent', 'ok', 'cobalt', 'sms'], ['35-sms-actif', 'alerte', 'cobalt', 'sms'], ['36-sms-a-autoriser', 'analyse', 'clair', 'sms'],
   ['37-appels', 'alerte', 'cobalt', 'appels'], ['38-appels-arretes', 'ok', 'clair', 'appels'], ['39-appels-ancien-android', 'analyse', 'violet', 'appels'],
+  ['40-derniere-analyse', 'alerte', 'cobalt', 'analyse'], ['41-historique', 'ok', 'cobalt', 'historique'], ['42-nouvelle-version', 'acces', 'cobalt', 'accueil'],
+  ['43-apk-saine', 'ok', 'cobalt', 'apk', { ...APK, level: 'sain', score: 5, reasons: [], installee: { version: '1.0', nom: 'Radio', autreSignature: false } }],
+  ['44-apk-dangereuse', 'alerte', 'clair', 'apk', { ...APK, path: '/storage/emulated/0/Download/radio.apk', level: 'malveillant', score: 100, threats: [{ name: 'Cheval de Troie bancaire', kind: 'maliciel', detail: 'code d\'un virus connu' }], installee: { version: '1.0', nom: 'Radio', autreSignature: true } }],
+  ['45-plusieurs', 'alerte', 'cobalt', 'applications', undefined, () => { filtre = 'installees'; tri = 'taille'; choisies = new Set(['com.exemple.maj']); dessiner(); }],
+  ['46-note-claire', 'ok', 'clair', 'telephone'], ['47-reglages-haut', 'ok', 'cobalt', 'reglages'],
 ];
 (async () => {
   const b = await chromium.launch();
   const c = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'fr-FR' });
   await c.addInitScript({ path: path.join(__dirname, 'faux-pont.js') });
-  for (const [nom, cas, theme, vue, param] of VUES) {
+  for (const [nom, cas, theme, vue, param, ensuite] of VUES) {
     const p = await c.newPage();
     p.on('pageerror', e => { console.error(nom, e.message); process.exitCode = 1; });
     p.on('console', m => { if (m.type() === 'error') { console.error(nom, m.text()); process.exitCode = 1; } });
     await p.goto(`file://${ui}?cas=${cas}&theme=${theme}`);
     await p.waitForSelector('.heros');
     await p.evaluate(([v, x]) => aller(v, x), [vue, param]);
+    if (ensuite) await p.evaluate(ensuite);
     await p.waitForTimeout(500);
     const large = await p.evaluate(() => document.getElementById('contenu').scrollWidth > innerWidth);
     if (large) { console.error(nom, 'déborde en largeur'); process.exitCode = 1; }

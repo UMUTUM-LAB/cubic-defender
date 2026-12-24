@@ -94,6 +94,7 @@ const page = () => pile[pile.length - 1];
 function aller(vue, param) {
   if (ONGLETS.some(o => o[0] === vue)) pile = vue === 'accueil' ? [{ vue }] : [{ vue: 'accueil' }, { vue }];
   else pile.push({ vue, param });
+  choisies = null;
   dessiner(true);
 }
 nguba.reculer = () => {
@@ -193,6 +194,8 @@ VUES.accueil = async () => {
           ? h('button', { class: 'btn fort', clic: () => { filtre = 'verifier'; aller(alertesDe('applications') ? 'applications' : 'fichiers'); } }, 'Voir les alertes')
           : h('button', { class: 'btn fort', disabled: !etat.noyau, clic: () => analyser(false) }, 'Analyse rapide'),
         h('button', { class: 'btn', disabled: !etat.noyau, clic: () => analyser(true) }, 'Analyse complète')),
+    etat.nouvelleVersion && h('section', { class: 'carte' }, h('h2', {}, `Nguba ${etat.nouvelleVersion.version} est disponible`), etat.nouvelleVersion.notes && h('p', {}, etat.nouvelleVersion.notes),
+      h('button', { class: 'btn', clic: () => appel('ouvrirLien', { adresse: etat.nouvelleVersion.url }).catch(echec) }, 'Voir la page de téléchargement')),
     manque && h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), manque[1]), h('p', {}, manque[2]),
       h('button', { class: 'btn', clic: () => appel('autoriser', { quoi: manque[0] }).catch(echec) }, 'Autoriser')),
     h('div', { class: 'boutons' },
@@ -209,7 +212,7 @@ VUES.accueil = async () => {
       ligne({ icone: 'cle', nom: 'Mes comptes', detail: 'Qui peut lire vos codes, vos SMS ou votre écran', clic: () => aller('comptes') }),
       ligne({ icone: 'reseau', ton: etat.reseauActif ? 'ok' : '', nom: 'Réseau', detail: etat.reseauActif ? 'Espions, virus et sites d\'arnaque bloqués' : 'Bloquer les espions et les sites d\'arnaque', clic: () => aller('reseau') }),
       ligne({ icone: 'base', nom: 'Signatures', detail: etat.noyau ? `Version du ${versionDate(etat.noyau.rules_version)}` : 'Chargement', clic: () => aller('reglages') }),
-      ligne({ icone: 'applications', nom: 'Dernière analyse', detail: der ? `${quand(der.date)} · ${pluriel(der.applications, 'application')}, ${pluriel(der.fichiers, 'fichier')}` : 'Aucune pour le moment', clic: () => aller('applications') }),
+      ligne({ icone: 'applications', nom: 'Dernière analyse', detail: der ? `${quand(der.date)} · ${pluriel(der.applications, 'application')}, ${pluriel(der.fichiers, 'fichier')}` : 'Aucune pour le moment', clic: () => aller('analyse') }),
       ligne({ icone: 'coffre', nom: 'Quarantaine', detail: 'Fichiers dangereux mis de côté', clic: () => aller('quarantaine') })),
     journal.length > 0 && h('h2', {}, 'Activité récente'),
     journal.length > 0 && h('section', { class: 'liste' }, journal.map(ligneJournal),
@@ -222,6 +225,24 @@ async function analyser(complete) {
   await appel('analyser', { complete }).catch(echec);
   await rafraichir();
 }
+
+VUES.analyse = async () => {
+  const d = etat.derniereAnalyse;
+  if (!d) return [titre('Dernière analyse'), vide('applications', 'Pas encore d\'analyse', 'Lancez-en une depuis l\'accueil.')];
+  const s = Math.max(1, Math.round(d.duree / 1000));
+  return [
+    titre('Dernière analyse'),
+    h('section', { class: 'carte' }, h('h2', {}, `Analyse ${d.complete ? 'complète' : 'rapide'}${d.arretee ? ', arrêtée avant la fin' : ''}`),
+      h('p', {}, `${pluriel(d.applications, 'application')} et ${pluriel(d.fichiers, 'fichier')}, ${d.alertes ? pluriel(d.alertes, 'élément') + ' à vérifier' : 'rien à vérifier'}.`),
+      h('p', { class: 'muet' }, `${quand(d.date)}, en ${s < 60 ? s + ' s' : Math.round(s / 60) + ' min'}.`),
+      d.inchanges > 0 && h('p', { class: 'muet' }, `${pluriel(d.inchanges, 'fichier inchangé', 'fichiers inchangés')} depuis la fois précédente, donc pas ${d.inchanges > 1 ? 'relus' : 'relu'}. Tout est relu après une mise à jour des signatures, et au moins une fois par mois.`)),
+    h('button', { class: 'btn fort', disabled: !etat.noyau, clic: () => appel('rapportPdf').catch(echec) }, 'Enregistrer un rapport en PDF'),
+    h('p', { class: 'muet' }, 'Le rapport reste sur votre téléphone. Il réunit l\'analyse, les alertes et les réglages à corriger, pour le montrer à une personne de confiance.'),
+    h('section', { class: 'liste' },
+      ligne({ icone: 'applications', nom: 'Applications', detail: alertesDe('applications') ? pluriel(alertesDe('applications'), 'alerte') : 'Aucune alerte', clic: () => aller('applications') }),
+      ligne({ icone: 'fichiers', nom: 'Fichiers', detail: alertesDe('fichiers') ? pluriel(alertesDe('fichiers'), 'alerte') : 'Aucune alerte', clic: () => aller('fichiers') })),
+  ];
+};
 
 const TONS = { ok: ['ok', 'ok'], info: ['info', ''], attention: ['alerte', 'attention'], danger: ['alerte', 'danger'] };
 const ligneJournal = j => ligne({ icone: TONS[j.gravite][0], ton: TONS[j.gravite][1], nom: j.titre, detail: [j.detail, quand(j.date)].filter(Boolean).join(' · ') });
@@ -608,7 +629,15 @@ VUES.ecoute = async () => {
   ];
 };
 
-let filtre = 'verifier', recherche = '';
+const TRIS = [
+  ['risque', 'Risque', () => 0, null],
+  ['date', 'Date', (a, b) => b.maj - a.maj, x => x.maj ? `${x.maj > x.installee ? 'Mise à jour' : 'Installée'} ${quand(x.maj)}` : ''],
+  ['taille', 'Taille', (a, b) => b.size - a.size, x => taille(x.size)],
+  ['droits', 'Droits', (a, b) => b.permissions.length - a.permissions.length, x => pluriel(x.permissions.length, 'droit sensible', 'droits sensibles')],
+];
+/** Applications cochées pour une désinstallation groupée ; `null` : pas de choix en cours. */
+let choisies = null;
+let filtre = 'verifier', recherche = '', tri = 'risque';
 VUES.applications = async () => {
   const toutes = (await appel('applications')).sort((a, b) => RANG[b.level] - RANG[a.level] || b.score - a.score || a.label.localeCompare(b.label, 'fr'));
   if (!toutes.length) return [titre('Applications', false), vide('applications', 'Pas encore d\'analyse', 'Lancez une analyse pour voir ce que chaque application peut faire.'), h('button', { class: 'btn fort', clic: () => { aller('accueil'); analyser(false); } }, 'Analyser maintenant')];
@@ -620,15 +649,22 @@ VUES.applications = async () => {
     ['controle', 'Droits étendus', x => x.origin !== 'systeme' && x.permissions.some(p => p.group === 'controle')],
     ['systeme', 'Système', x => x.origin === 'systeme'],
   ];
-  const zone = h('div', {});
+  const zone = h('div', {}), pied = h('div', { class: 'pied' });
+  const montrerPied = () => remplacer(pied, ...aplatir(!choisies ? [
+    h('div', { class: 'boutons' }, h('button', { class: 'btn', clic: () => { choisies = new Set(); montrer(); } }, 'En choisir plusieurs'), h('button', { class: 'btn', clic: () => aller('historique') }, 'Historique'))] : [
+    h('p', { class: 'muet' }, 'Android vous demandera de confirmer pour chaque application.'),
+    h('div', { class: 'boutons' }, h('button', { class: 'btn', clic: () => { choisies = null; montrer(); } }, 'Annuler'),
+      h('button', { class: 'btn danger', disabled: !choisies.size, clic: () => { const paquets = Array.from(choisies); choisies = null; montrer(); appel('desinstallerPlusieurs', { paquets }).catch(echec); } }, `Désinstaller (${choisies.size})`))]));
   const montrer = () => {
+    montrerPied();
+    const [, , comparer, mesure] = TRIS.find(x => x[0] === tri);
     const f = FILTRES.find(x => x[0] === filtre)[2];
     const q = recherche.toLowerCase();
-    const l = toutes.filter(x => f(x) && (!q || (x.label + ' ' + x.package).toLowerCase().includes(q)));
+    const l = toutes.filter(x => f(x) && (!q || (x.label + ' ' + x.package).toLowerCase().includes(q)) && (!choisies || x.origin !== 'systeme')).sort(comparer);
     remplacer(zone, l.length
-      ? h('section', { class: 'liste' }, l.map(x => ligne({
+      ? h('section', { class: 'liste' }, l.map(x => choisies ? caseApplication(x, mesure, montrerPied) : ligne({
         court: true, vignette: vignetteApplication(x.package, x.label), nom: x.label,
-        detail: x.confiance ? 'Vous lui faites confiance' : x.threats.length ? x.threats[0].name : x.level === 'sain' ? ORIGINES[x.origin] : x.reasons[0].text,
+        detail: mesure && mesure(x) ? mesure(x) : x.confiance ? 'Vous lui faites confiance' : x.threats.length ? x.threats[0].name : x.level === 'sain' ? ORIGINES[x.origin] : x.reasons[0].text,
         puce: NIVEAUX[x.level], tonPuce: x.level, clic: () => aller('application', x.package),
       })))
       : filtre === 'verifier' && !q ? vide('ok', 'Aucune application à vérifier', `${pluriel(toutes.length, 'application analysée', 'applications analysées')}.`)
@@ -641,8 +677,64 @@ VUES.applications = async () => {
     'aria-pressed': String(id === filtre),
     clic: ev => { filtre = id; for (const b of barre.children) b.setAttribute('aria-pressed', String(b === ev.currentTarget)); montrer(); },
   }, `${nom} (${toutes.filter(f).length})`)));
+  const tris = h('div', { class: 'filtres tris' }, h('span', { class: 'muet' }, 'Trier par'), TRIS.map(([id, nom]) => h('button', {
+    'aria-pressed': String(id === tri),
+    clic: ev => { tri = id; for (const b of tris.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === ev.currentTarget)); montrer(); },
+  }, nom)));
   montrer();
-  return [titre('Applications', false), barre, champ, zone];
+  return [titre('Applications', false), barre, champ, tris, pied, zone];
+};
+function caseApplication(x, mesure, change) {
+  const b = h('button', { class: 'ligne', role: 'checkbox', 'aria-checked': String(choisies.has(x.package)), clic: () => {
+    if (!choisies.delete(x.package)) choisies.add(x.package);
+    b.setAttribute('aria-checked', String(choisies.has(x.package)));
+    change();
+  } }, vignetteApplication(x.package, x.label), h('span', { class: 'texte' }, h('div', { class: 'nom' }, x.label), h('div', { class: 'muet' }, mesure ? mesure(x) : taille(x.size))),
+    h('span', { class: 'case' }, icone('ok')));
+  return b;
+}
+
+const EVENEMENTS = { installee: ['Installée', 'applications', 'ok'], maj: ['Mise à jour', 'envoi', ''], supprimee: ['Supprimée', 'info', ''] };
+const ligneHistorique = x => ligne({ icone: EVENEMENTS[x.genre][1], ton: EVENEMENTS[x.genre][2], nom: x.label,
+  detail: [EVENEMENTS[x.genre][0], x.version && 'version ' + x.version.slice(0, 24), x.origine && 'par ' + x.origine, quand(x.date)].filter(Boolean).join(' · '),
+  clic: x.genre === 'supprimee' ? undefined : () => aller('application', x.package) });
+VUES.historique = async () => {
+  const l = (await appel('historique')).sort((a, b) => b.date - a.date);
+  return [titre('Historique'), h('p', { class: 'muet' }, 'Installations, mises à jour et suppressions, sans les applications du système. Une suppression est datée du moment où Nguba l\'a remarquée.'),
+    l.length ? h('section', { class: 'liste' }, l.slice(0, 200).map(ligneHistorique)) : vide('info', 'Rien pour le moment', 'Les prochains changements apparaîtront ici.')];
+};
+
+/** Rapport sur une APK pas encore installée : `x` est le rapport, ou le chemin du fichier. */
+VUES.apk = async x => {
+  if (typeof x === 'string') {
+    try { page().param = x = await appel('rapportApk', { chemin: x }); } catch (e) { return [titre('Avant d\'installer'), vide('info', 'Rapport impossible', e.message)]; }
+  }
+  const i = x.installee, nom = x.label || x.package;
+  const installer = () => appel('installerApk').catch(echec);
+  return [
+    titre('Avant d\'installer'),
+    h('section', { class: 'carte' }, h('h2', {}, nom), h('p', { class: 'muet' }, `Version ${x.version} · ${taille(x.size)}`),
+      h('div', { class: 'cote' }, h('span', { class: 'puce ' + (x.level === 'sain' ? '' : x.level) }, x.level === 'sain' ? 'Rien trouvé' : NIVEAUX[x.level]), h('div', {}, barreRisque(x))),
+      h('p', {}, {
+        malveillant: 'N\'installez pas cette application : elle correspond à une menace connue. Supprimez le fichier.',
+        suspect: 'Plusieurs indices inquiétants. Ne l\'installez pas si vous n\'êtes pas certain de son origine.',
+        attention: 'Rien de prouvé, mais elle demande des droits puissants. Vérifiez d\'où elle vient.',
+        sain: 'Rien de suspect trouvé. Cela ne prouve pas qu\'elle est sans danger : préférez toujours le magasin d\'applications ou le site officiel.',
+      }[x.level])),
+    i && (i.autreSignature
+      ? h('section', { class: 'carte avis danger' }, h('h2', {}, icone('alerte'), 'Ce n\'est pas le même auteur'), h('p', {}, `${i.nom} est déjà installée, avec une autre signature. C'est peut-être une copie. Ne désinstallez pas la vraie pour mettre celle-ci.`))
+      : h('p', { class: 'muet' }, `${i.nom} est déjà installée, en version ${i.version}.`)),
+    x.threats.length > 0 && h('section', { class: 'carte' }, h('h2', {}, 'Menaces reconnues'), x.threats.map(t => h('div', {}, h('div', { class: 'nom' }, t.name), h('p', { class: 'muet' }, t.detail)))),
+    x.reasons.some(r => r.points > 0) && h('section', { class: 'carte' }, h('h2', {}, 'Ce qui a été relevé'), x.reasons.filter(r => r.points > 0).map(r => h('p', {}, r.text))),
+    h('section', { class: 'carte' }, h('h2', {}, 'Ce qu\'elle pourra demander'),
+      x.permissions.length ? h('div', { class: 'droits' }, x.permissions.map(p => h('span', {}, p.label))) : h('p', { class: 'muet' }, 'Aucun droit sensible.')),
+    x.level === 'sain' || x.level === 'attention' ? h('button', { class: 'btn fort', clic: installer }, 'Continuer l\'installation')
+      : x.level === 'suspect' && confirmer('Installer malgré tout', 'Confirmer l\'installation', installer, 'Android prend la suite', 'danger'),
+    x.path && RANG[x.level] > 1 && h('button', { class: 'btn fort', clic: async () => {
+      try { await appel('isoler', { chemin: x.path, motif: nom }); bulle('Fichier mis en quarantaine'); nguba.reculer(); } catch (e) { echec(e); }
+    } }, 'Mettre en quarantaine'),
+    h('section', { class: 'carte' }, h('h2', {}, 'Informations techniques'), h('p', { class: 'technique' }, x.package), h('p', { class: 'technique' }, `SHA-256 ${x.sha256}`), x.signers.map(s => h('p', { class: 'technique' }, `Certificat ${s}`))),
+  ];
 };
 
 VUES.application = async paquet => {
@@ -742,12 +834,54 @@ VUES.telephone = async () => {
     titre('Téléphone', false),
     h('section', { class: 'carte cote' }, h('div', { class: 'note ' + b.grade }, b.grade),
       h('div', {}, h('h2', {}, PHRASES[b.grade]), h('p', { class: 'muet' }, `${b.score} sur 100 · ${soucis ? pluriel(soucis, 'point') + ' à corriger' : 'rien à corriger'}`))),
+    courbe(b.courbe || []),
     h('section', { class: 'liste' }, b.checks.map(c => {
       const mal = c.state === 'attention' || c.state === 'danger';
       return ligne({ icone: mal ? 'alerte' : c.state === 'ok' ? 'ok' : 'info', ton: c.state === 'inconnu' ? '' : c.state, nom: c.title, detail: c.advice, clic: mal ? () => appel('ouvrirReglage', { id: c.id }).catch(echec) : undefined });
     })),
   ];
 };
+
+/** Courbe de la note, un point par jour ; un appui sur la courbe donne la valeur du jour. */
+function courbe(points) {
+  if (points.length < 2) return h('p', { class: 'muet' }, 'La courbe de votre note apparaîtra ici dès le deuxième jour.');
+  const L = 320, H = 120, G = 28, D = 34, HAUT = 10, BAS = 20;
+  const jour = p => Date.parse(p.jour + 'T12:00:00');
+  const debut = jour(points[0]), fin = jour(points[points.length - 1]);
+  const px = p => G + (jour(p) - debut) / (fin - debut) * (L - G - D);
+  const py = s => HAUT + (100 - s) / 100 * (H - HAUT - BAS);
+  const date = p => new Date(jour(p)).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const el = (nom, attrs, texte) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', nom);
+    for (const k of Object.keys(attrs)) e.setAttribute(k, attrs[k]);
+    if (texte !== undefined) e.textContent = texte;
+    return e;
+  };
+  const der = points[points.length - 1];
+  const svg = h('svg', { viewBox: `0 0 ${L} ${H}`, class: 'courbe', role: 'img', 'aria-label': `Note de ${points[0].score} le ${date(points[0])} à ${der.score} le ${date(der)}` });
+  for (const s of [0, 50, 100]) svg.append(el('line', { class: 'repere', x1: G, x2: L - D, y1: py(s), y2: py(s) }), el('text', { x: G - 6, y: py(s) + 3.5, 'text-anchor': 'end' }, s));
+  svg.append(el('text', { x: G, y: H - 4 }, date(points[0])), el('text', { x: L - D, y: H - 4, 'text-anchor': 'end' }, date(der)));
+  svg.append(el('path', { class: 'trace', d: points.map((p, i) => `${i ? 'L' : 'M'}${px(p).toFixed(1)} ${py(p.score).toFixed(1)}`).join(' ') }));
+  const fil = el('line', { class: 'fil', y1: HAUT, y2: H - BAS }), rond = el('circle', { r: 4.5 });
+  const etiquette = el('text', { class: 'valeur', x: L - D + 9 }, der.score);
+  const lecture = h('p', { class: 'muet' });
+  const montrer = (p, suivi) => {
+    rond.setAttribute('cx', px(p)); rond.setAttribute('cy', py(p.score));
+    fil.setAttribute('x1', px(p)); fil.setAttribute('x2', px(p));
+    fil.style.display = suivi ? '' : 'none';
+    etiquette.setAttribute('y', py(p.score) + 4); etiquette.textContent = p.score;
+    lecture.textContent = suivi ? `${date(p)} : ${p.score} sur 100` : 'Touchez la courbe pour lire un jour.';
+  };
+  svg.append(fil, rond, etiquette);
+  const suivre = ev => {
+    const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * L;
+    montrer(points.reduce((a, b) => Math.abs(px(b) - x) < Math.abs(px(a) - x) ? b : a), true);
+  };
+  svg.addEventListener('click', suivre);
+  svg.addEventListener('pointermove', suivre);
+  montrer(der, false);
+  return h('section', { class: 'carte' }, h('h2', {}, 'Votre note dans le temps'), svg, lecture);
+}
 
 VUES.reglages = async () => {
   const r = etat.reglages, a = etat.autorisations, n = etat.noyau;
@@ -768,9 +902,11 @@ VUES.reglages = async () => {
     h('h2', {}, 'Protection'),
     h('section', { class: 'liste' },
       inter('garde', 'Surveiller les installations', 'Chaque application est analysée dès son arrivée'),
-      inter('telechargements', 'Surveiller les téléchargements', 'Demande l\'accès aux fichiers'),
+      inter('telechargements', 'Surveiller les fichiers reçus', 'Téléchargements, WhatsApp, Telegram, Bluetooth, Xender et clés USB lisibles. Demande l\'accès aux fichiers'),
       inter('comportements', 'Surveiller les comportements', 'Caméra, micro, nouveaux droits et envois de données'),
       inter('reseau', 'Protection réseau', 'Bloque les espions et les sites d\'arnaque connus, et montre qui contacte quel serveur. Utilise le VPN du téléphone, sans rien envoyer ailleurs'),
+      inter('nuit', 'Analyse complète la nuit', 'Entre 23 h et 6 h, seulement si le téléphone est en charge'),
+      inter('economie', 'Ménager la batterie', 'Sous 20 % de batterie, Nguba espace ses relevés'),
       inter('majAuto', 'Signatures automatiques', 'Une fois par jour')),
     h('h2', {}, 'Signatures'),
     h('section', { class: 'carte' }, n
@@ -804,7 +940,8 @@ async function rafraichir() {
 }
 nguba.evenement = json => {
   const e = JSON.parse(json);
-  if (e.nom === 'vue') aller(e.valeur);
+  if (e.nom === 'vue') aller(e.valeur.vue, e.valeur.param === null ? undefined : e.valeur.param);
+  else if (e.nom === 'apk') { if (page().vue === 'verification') pile.pop(); aller('apk', e.valeur); }
   else if (e.nom === 'bulle') bulle(e.valeur);
   else if (e.nom === 'message') aller('message', e.valeur);
   else if (e.nom === 'qr') { if (page().vue === 'qr') pile.pop(); aller('qr', e.valeur); }

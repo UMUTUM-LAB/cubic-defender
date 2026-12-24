@@ -15,6 +15,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /** Analyse des applications installées et des fichiers du téléphone. */
 object Analyse {
@@ -22,7 +24,7 @@ object Analyse {
         private set
     @Volatile private var arret = false
     @Volatile private var etape = ""
-    @Volatile private var fait = 0
+    private val fait = AtomicInteger()
     @Volatile private var total = 0
     @Volatile private var fichiersEnCours = false
 
@@ -31,8 +33,11 @@ object Analyse {
 
     fun avancement(): JSONObject = JSONObject()
         .put("enCours", enCours).put("etape", etape)
-        .put("fait", if (fichiersEnCours) Noyau.avancement() else fait)
+        .put("fait", if (fichiersEnCours) Noyau.avancement() else fait.get())
         .put("total", if (fichiersEnCours) 0 else total)
+
+    /** Clé USB ou carte en cours d'analyse. */
+    @Volatile private var supportEnCours: File? = null
 
     fun arreter() {
         arret = true
@@ -45,7 +50,7 @@ object Analyse {
         enCours = true
         arret = false
         etape = "Préparation du noyau"
-        fait = 0
+        fait.set(0)
         total = 0
         NgubaApp.fond.execute {
             try {
@@ -67,22 +72,31 @@ object Analyse {
         val aFaire = installees.filter { complete || !systeme(it.applicationInfo) }
         total = aFaire.size
         val droits = Droits()
-        for (p in aFaire) {
-            if (arret) break
-            etape = nom(p)
-            runCatching { application(p, empreinte, droits) }
-            fait++
-        }
+        val suivante = AtomicInteger()
+        // Deux applications à la fois au plus : chacune peut occuper beaucoup de mémoire.
+        List(Batterie.fils().coerceAtMost(2)) {
+            thread(name = "nguba-analyse-$it") {
+                while (!arret) {
+                    val p = aFaire.getOrNull(suivante.getAndIncrement()) ?: break
+                    etape = nom(p)
+                    runCatching { application(p, empreinte, droits) }
+                    fait.incrementAndGet()
+                }
+            }
+        }.forEach { it.join() }
         Memoire.enregistrerRapports()
+        runCatching { Historique.relever() }
 
         var fichiers = 0
+        var inchanges = 0
         if (!arret && accesFichiers()) {
             etape = "Fichiers"
             fichiersEnCours = true
-            val racines = if (complete) listOf(Environment.getExternalStorageDirectory()) else listOf(dossierTelechargements())
-            val r = Noyau.objet(Noyau.analyserDossiers(JSONArray(racines.map { it.path }).toString()))
+            val racines = if (complete) listOf(Environment.getExternalStorageDirectory()) + Supports.branches() else sansDoublon(Supports.arrivees())
+            val r = dossiers(racines)
             fichiersEnCours = false
             fichiers = r.getInt("files")
+            inchanges = r.getInt("unchanged")
             arret = arret || r.getBoolean("cancelled")
             // Une analyse complète et terminée remplace les anciens résultats.
             Memoire.noterFichiers(r.getJSONArray("findings"), complete && !arret)
@@ -90,15 +104,48 @@ object Analyse {
         val alertes = alertes()
         Memoire.derniereAnalyse = JSONObject()
             .put("date", System.currentTimeMillis()).put("complete", complete).put("arretee", arret)
-            .put("applications", fait).put("fichiers", fichiers).put("alertes", alertes)
+            .put("applications", fait.get()).put("inchanges", inchanges).put("fichiers", fichiers).put("alertes", alertes)
             .put("duree", System.currentTimeMillis() - debut).toString()
         val genre = if (complete) "complète" else "rapide"
         Memoire.journal(
             if (alertes > 0) "attention" else "ok",
             if (arret) "Analyse $genre arrêtée" else "Analyse $genre terminée",
-            "$fait applications et $fichiers fichiers analysés, $alertes à vérifier",
+            "${fait.get()} applications et $fichiers fichiers analysés, $alertes à vérifier",
         )
-        if (automatique && alertes > 0) Alertes.prevenir(ctx, "analyse", "$alertes élément(s) à vérifier", "L'analyse quotidienne a trouvé quelque chose. Touchez pour voir.")
+        if (automatique && alertes > 0) Alertes.prevenir(ctx, "analyse", "$alertes élément(s) à vérifier", "L'analyse automatique a trouvé quelque chose. Touchez pour voir.", canal = Alertes.VERIFIER)
+    }
+
+    private fun dossiers(racines: List<File>) = Noyau.objet(Noyau.analyserDossiers(JSONArray(racines.map { it.path }).toString(), Batterie.fils()))
+
+    /** Retire les dossiers déjà contenus dans un autre de la liste. */
+    private fun sansDoublon(l: List<File>) = l.filter { d -> l.none { it != d && d.startsWith(it) } }
+
+    /** Clé USB ou carte mémoire branchée à l'instant. */
+    fun support(racine: File) = NgubaApp.fond.execute {
+        try {
+            NgubaApp.noyau()
+            if (racine.listFiles() == null) return@execute Memoire.journal("info", "Clé USB ou carte branchée", "Android ne permet pas à Nguba de lire ce support.")
+            supportEnCours = racine
+            val r = dossiers(listOf(racine))
+            supportEnCours = null
+            val trouves = r.getJSONArray("findings")
+            Memoire.noterFichiers(trouves, false)
+            val n = trouves.length()
+            val detail = "${r.getInt("files")} fichiers analysés" + if (r.getBoolean("cancelled")) ", support retiré avant la fin" else ""
+            val dangereux = (0 until n).any { trouves.getJSONObject(it).getString("level") == "malveillant" }
+            Memoire.journal(if (dangereux) "danger" else if (n > 0) "attention" else "ok", if (n > 0) "Clé USB ou carte : $n fichier(s) à vérifier" else "Clé USB ou carte vérifiée", detail)
+            Alertes.prevenir(ctx, "support", if (n > 0) "Clé USB ou carte : $n fichier(s) à vérifier" else "Clé USB ou carte : rien de suspect trouvé", detail, "fichiers",
+                if (dangereux) Alertes.DANGER else if (n > 0) Alertes.VERIFIER else Alertes.INFOS)
+        } catch (e: Exception) {
+            Memoire.journal("attention", "Clé USB ou carte non analysée", e.message ?: "")
+        } finally {
+            supportEnCours = null
+        }
+    }
+
+    /** Support retiré : l'analyse s'arrête pour le laisser partir. */
+    fun supportRetire(racine: File) {
+        if (supportEnCours == racine) Noyau.annuler()
     }
 
     /** Nombre d'éléments qui demandent l'attention de l'utilisateur. */
@@ -166,7 +213,9 @@ object Analyse {
                 if (niveau in GRAVES && paquet !in Memoire.confiance) {
                     val malveillant = niveau == "malveillant"
                     Memoire.journal(if (malveillant) "danger" else "attention", "$nom : application ${mot(niveau)}", resume(r))
-                    Alertes.prevenir(ctx, paquet, if (malveillant) "Application dangereuse : $nom" else "Application à vérifier : $nom", resume(r))
+                    val boutons = listOfNotNull(Alertes.desinstaller(ctx, paquet), if (malveillant) null else Alertes.faireConfiance(ctx, paquet))
+                    Alertes.prevenir(ctx, paquet, if (malveillant) "Application dangereuse : $nom" else "Application à vérifier : $nom", resume(r),
+                        "application", if (niveau == "attention") Alertes.VERIFIER else Alertes.DANGER, paquet, *boutons.toTypedArray())
                 } else {
                     Memoire.journal("ok", "$nom $verbe", "Application analysée, rien à signaler")
                 }
@@ -212,6 +261,7 @@ object Analyse {
             try {
                 NgubaApp.noyau()
                 if (!f.isFile) return@execute
+                if (f.name.endsWith(".apk", true) && apkArrivee(f)) return@execute
                 val r = Noyau.lire(Noyau.analyserFichier(f.path)) as JSONObject? ?: return@execute
                 // « À surveiller » : l'application sera jugée en entier si elle est installée.
                 if (r.getString("level") == "attention") return@execute
@@ -219,11 +269,61 @@ object Analyse {
                 val danger = r.getString("level") == "malveillant"
                 val detail = r.getJSONArray("details").optString(0)
                 Memoire.journal(if (danger) "danger" else "attention", "Fichier téléchargé : ${f.name}", detail)
-                Alertes.prevenir(ctx, f.path, if (danger) "Fichier dangereux : ${f.name}" else "Fichier à vérifier : ${f.name}", detail)
+                Alertes.prevenir(ctx, f.path, if (danger) "Fichier dangereux : ${f.name}" else "Fichier à vérifier : ${f.name}", detail, "fichiers",
+                    if (danger) Alertes.DANGER else Alertes.VERIFIER, null, Alertes.isoler(ctx, f.path))
             } catch (e: Exception) {
                 Memoire.journal("attention", "${f.name} n'a pas pu être analysé", e.message ?: "")
             }
         }
+    }
+
+    /** APK téléchargée : avis avant l'installation. Faux si ce n'est pas une application. */
+    private fun apkArrivee(f: File): Boolean {
+        val r = runCatching { Noyau.objet(Noyau.analyserApk(f.path, nomApk(f))) }.getOrElse { return false }
+        val niveau = r.getString("level")
+        val nom = r.getString("label").ifEmpty { f.name }
+        val grave = niveau == "suspect" || niveau == "malveillant"
+        val detail = if (niveau == "sain") "Rien de suspect trouvé. Touchez pour voir ce qu'elle peut demander avant de l'installer." else resume(r)
+        if (grave) {
+            val textes = listOf("threats" to "detail", "reasons" to "text").flatMap { (l, c) -> r.getJSONArray(l).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.filter { it.optInt("points", 1) > 0 }.map { it.getString(c) } }
+            Memoire.noterFichiers(JSONArray().put(JSONObject().put("path", f.path).put("name", f.name).put("size", f.length()).put("level", niveau)
+                .put("title", r.getJSONArray("threats").optJSONObject(0)?.getString("name") ?: "Application $nom").put("details", JSONArray(textes))), false)
+        }
+        Memoire.journal(if (niveau == "malveillant") "danger" else if (niveau == "sain") "ok" else "attention", if (grave) "Fichier téléchargé : ${f.name}" else "APK vérifiée : $nom", detail)
+        Alertes.prevenir(ctx, f.path, when { niveau == "malveillant" -> "N'installez pas $nom"; niveau == "sain" -> "APK vérifiée : $nom"; else -> "Avant d'installer $nom" }, detail, "apk",
+            if (grave) Alertes.DANGER else if (niveau == "sain") Alertes.INFOS else Alertes.VERIFIER, f.path, *(if (grave) arrayOf(Alertes.isoler(ctx, f.path)) else emptyArray()))
+        return true
+    }
+
+    private fun nomApk(f: File): String = pm.getPackageArchiveInfo(f.path, 0)?.applicationInfo?.let {
+        it.sourceDir = f.path
+        it.publicSourceDir = f.path
+        runCatching { it.loadLabel(pm).toString() }.getOrNull()
+    } ?: ""
+
+    /**
+     * Rapport avant installation. L'APK est d'abord copiée : c'est cette copie, et pas un fichier
+     * modifié entre-temps, que le bouton « Installer » remettra à Android.
+     */
+    @Synchronized fun rapportApk(source: java.io.InputStream): JSONObject {
+        val copie = ModuleJoint.verifiee(ctx)
+        source.use { e -> copie.outputStream().use { e.copyTo(it) } }
+        NgubaApp.noyau()
+        val r = Noyau.objet(Noyau.analyserApk(copie.path, nomApk(copie))).put("path", "")
+        val paquet = r.getString("package")
+        runCatching { pm.getPackageInfo(paquet, 0) }.getOrNull()?.let { p ->
+            val signataires = Memoire.rapport(paquet)?.getJSONObject("rapport")?.getJSONArray("signers")
+            val nouveaux = r.getJSONArray("signers").toString()
+            r.put("installee", JSONObject().put("version", p.versionName ?: "").put("nom", nom(p))
+                .put("autreSignature", signataires != null && signataires.length() > 0 && (0 until signataires.length()).none { signataires.getString(it) in nouveaux }))
+        }
+        return r
+    }
+
+    fun isoler(chemin: String, motif: String): JSONObject {
+        val r = Noyau.objet(Noyau.quarantaineAjouter(chemin, motif))
+        Memoire.journal("ok", "Mis en quarantaine : ${File(chemin).name}", motif)
+        return r
     }
 
     /** Fichier choisi ou partagé par l'utilisateur : copié, analysé, copie effacée. */
@@ -237,6 +337,11 @@ object Analyse {
             (cr.openInputStream(uri) ?: throw IOException("fichier illisible")).use { e -> copie.outputStream().use { e.copyTo(it) } }
             NgubaApp.noyau()
             val taille = copie.length()
+            val apk = runCatching { rapportApk(copie.inputStream()) }.getOrNull()
+            if (apk != null) {
+                Memoire.journal(if (apk.getString("level") == "sain") "ok" else "attention", "Fichier vérifié : $nom", if (apk.getString("level") == "sain") "Rien à signaler" else resume(apk))
+                return apk
+            }
             val r = Noyau.lire(Noyau.analyserFichier(copie.path)) as JSONObject?
             Memoire.journal(if (r == null) "ok" else "attention", "Fichier vérifié : $nom", r?.getJSONArray("details")?.optString(0) ?: "Rien à signaler")
             return (r ?: JSONObject().put("level", "sain").put("title", "").put("details", JSONArray())).put("name", nom).put("size", taille).put("path", "")

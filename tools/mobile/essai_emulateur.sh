@@ -274,6 +274,48 @@ adb shell am force-stop $P
 lire fichiers.json | grep -q nguba.apk && { lire fichiers.json | cut -c1-900; rate "ÉCHEC : Nguba se prend pour un virus"; }
 note "OK : l'installateur de Nguba n'est pas signalé"
 
+# 10. Analyses et applications.
+# Analyse de nuit : les fichiers déjà vus et inchangés ne sont pas relus.
+AVANT=$(lire journal.json | grep -o "Analyse complète terminée" | wc -l)
+adb shell am start -W -n $P/.MainActivity --ez essai_nuit true
+for i in $(seq 120); do [ "$(lire journal.json | grep -o "Analyse complète terminée" | wc -l)" -gt "$AVANT" ] && break; sleep 1; [ "$i" -lt 120 ] || rate "ÉCHEC : analyse de nuit"; done
+sleep 1
+DERNIERE=$(adb shell run-as $P cat shared_prefs/reglages.xml | grep -o 'derniereAnalyse">[^<]*' | sed 's/&quot;/"/g')
+note "Analyse de nuit : $DERNIERE"
+echo "$DERNIERE" | grep -q '"inchanges":[1-9]' || rate "ÉCHEC : aucun fichier inchangé sauté"
+note "OK : fichiers inchangés sautés"
+adb shell dumpsys jobscheduler $P 2>/dev/null | grep -q "TacheNuit" || rate "ÉCHEC : analyse de nuit non planifiée"
+# APK reçue : avis avant l'installation, dans Téléchargements puis dans un dossier apparu ensuite.
+adb push "$2" /sdcard/Download/recue.apk >/dev/null
+attendre 90 journal.json "recue.apk\|APK vérifiée" "APK reçue vérifiée avant l'installation"
+adb shell dumpsys notification --noredact 2>/dev/null | grep -m1 -E "Avant d.installer|APK vérifiée|N.installez pas" | cut -c1-200 | while read -r t; do note "Notification : $t"; done
+adb shell mkdir -p /sdcard/Xender/app
+adb push /tmp/eicar.com /sdcard/Xender/app/partage.com >/dev/null
+attendre 120 journal.json "partage.com" "fichier reçu par Xender vérifié"
+adb shell am start -W -n $P/.MainActivity --es vue apk --es param /sdcard/Download/recue.apk
+for i in $(seq 40); do [ "$(adb shell run-as $P sha256sum cache/apk-verifiee.apk 2>/dev/null | cut -c1-64)" = "$(sha256sum "$2" | cut -c1-64)" ] && break; sleep 1; [ "$i" -lt 40 ] || rate "ÉCHEC : rapport avant installation"; done
+note "OK : rapport avant installation"
+capture 10-avant-installation
+adb shell am start -W -n $P/.MainActivity --es vue historique
+attendre 20 historique.json '"package":"com.exemple.leurre","genre":"installee"' "historique des applications"
+capture 11-historique
+adb shell am start -W -n $P/.MainActivity --ez essai_rapport true
+attendre 40 rapport.txt "rapport écrit" "rapport PDF"
+adb exec-out run-as $P cat files/rapport.pdf > "$CAP/rapport.pdf"
+[ "$(head -c 5 "$CAP/rapport.pdf")" = "%PDF-" ] || rate "ÉCHEC : rapport PDF illisible"
+[ "$API" -lt 35 ] || [ "$(stat -c %s "$CAP/rapport.pdf")" -gt 300000 ] || { echo "DEBUT-PDF"; base64 -w 1000 "$CAP/rapport.pdf"; echo "FIN-PDF"; }
+adb shell am start -W -n $P/.MainActivity --es vue telephone
+attendre 20 notes.json '"score"' "note du jour gardée"
+# Clé USB imitée par un disque virtuel, quand l'émulateur le permet.
+if [ "$API" -ge 30 ]; then
+  adb shell sm set-virtual-disk true || true
+  sleep 5
+  DISQUE=$(adb shell sm list-disks | tr -d '\r' | head -1)
+  [ -z "$DISQUE" ] || adb shell sm partition "$DISQUE" public || true
+  for _ in $(seq 40); do lire journal.json | grep -q "Clé USB ou carte" && break; sleep 1; done
+  note "Clé USB imitée : $(lire journal.json | grep -o 'Clé USB ou carte[^}]*' | tail -1) ; volumes : $(adb shell sm list-volumes all | tr '\r\n' '  ' | cut -c1-200)"
+fi
+
 # Aucune application du système ne doit être signalée.
 lire applications.json > /tmp/applications.json
 python3 -I - <<'PY' || rate "ÉCHEC : fausses alertes"
