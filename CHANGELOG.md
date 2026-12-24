@@ -3,6 +3,13 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.24.3 — 24/12/2026 — Aucune attaque rendue invisible
+
+- La réduction des fausses alertes de la 0.24.2 laissait passer quatre formes d'attaque que la 0.24.1 signalait, sauf si un fichier-piège était touché. Elles sont de nouveau arrêtées : copie chiffrée déplacée par-dessus l'original, documents remplis de zéros, documents remplacés par du texte codé, copies chiffrées par un programme pendant qu'un autre efface les originaux.
+- Mieux que la 0.24.1 : une copie chiffrée d'extension inconnue suivie de l'effacement de l'original est maintenant arrêtée, même si le travail est partagé entre deux programmes.
+- 7-Zip et les autres logiciels d'archives restent sans alerte.
+- Dix attaques simulées sont vérifiées à chaque modification du logiciel : une future réduction des alertes ne pourra plus les rendre invisibles sans être remarquée.
+
 ## 0.24.2 — 24/12/2026 — Beaucoup moins de fausses alertes
 
 - **7-Zip n'est plus pris pour un rançongiciel.** La protection comptait tous les fichiers écrits par un programme, y compris ceux qu'il venait de créer : une décompression d'une cinquantaine de fichiers suffisait à arrêter 7-Zip et à le mettre en quarantaine. Elle suit maintenant qui a créé chaque fichier et ne compte que les fichiers *existants* modifiés, renommés ou effacés. Un fichier en cours d'écriture (encore rempli de zéros) n'est plus jugé « chiffré », `Cargo.lock` ou `yarn.lock` ne sont plus des extensions de rançongiciel, compresser des journaux ou renommer des photos `.jpeg` en `.jpg` ne déclenche plus rien.

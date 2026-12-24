@@ -529,7 +529,7 @@ pub fn undo_attack(vault: &Vault, touched: &[Touched], since: u64) -> RestoreRep
         // On ne met de côté que ce qui vient de l'attaque : copie d'un fichier
         // restauré, note de rançon, ou fichier au contenu chiffré.
         let looks_bad = nguba_behavior::is_ransom_note(&p)
-            || nguba_behavior::probe_file(&p).is_some_and(|pr| pr.magic_mismatch || pr.entropy > 7.5)
+            || nguba_behavior::probe_file(&p).is_some_and(|pr| pr.magic_mismatch || pr.blanked || pr.entropy > 7.5)
             || touched.iter().any(|t| matches!(&t.op, nguba_behavior::FileOp::Rename { from } if key(&t.path) == key(&p) && rep.restored.iter().any(|r| key(r) == key(from))));
         if looks_bad {
             match vault.set_aside(&p, stamp) {

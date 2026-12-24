@@ -3524,7 +3524,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nguba-behavior"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "hex",
  "serde",
@@ -3535,7 +3535,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-cli"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3556,7 +3556,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-engine"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -3575,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-intel"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "nguba-net",
  "nguba-osint",
@@ -3588,7 +3588,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-ml"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "flate2",
  "regex",
@@ -3598,7 +3598,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-monitor"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "log",
  "nguba-behavior",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-net"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "ferrisetw",
  "ipnet",
@@ -3624,7 +3624,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-osint"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "flate2",
  "ipnet",
@@ -3637,7 +3637,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-privacy"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "ferrisetw",
  "serde",
@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-service"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3668,11 +3668,11 @@ dependencies = [
 
 [[package]]
 name = "nguba-testtools"
-version = "0.24.2"
+version = "0.24.3"
 
 [[package]]
 name = "nguba-ui"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "nguba-behavior",
  "nguba-engine",
@@ -3697,7 +3697,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-update"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -3713,7 +3713,7 @@ dependencies = [
 
 [[package]]
 name = "nguba-voice"
-version = "0.24.2"
+version = "0.24.3"
 dependencies = [
  "cpal",
  "hex",
