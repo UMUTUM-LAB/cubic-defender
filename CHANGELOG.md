@@ -3,6 +3,17 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.24.4 — 24/12/2026 — Intrusions : passage en administrateur et commandes à distance
+
+Mesurée contre les techniques de Decepticon, un outil d'attaque piloté par des agents d'IA, la 0.24.3 ne voyait pas plusieurs étapes d'une intrusion. Elles sont maintenant reconnues.
+
+- **Passage en administrateur** : contournement de la demande d'autorisation de Windows (UAC) et outils connus de prise des droits du système arrêtés ; service Windows redirigé vers un dossier temporaire et recherche automatique de faiblesses signalés.
+- **Commandes lancées depuis un autre ordinateur** (WMI, services, tâches planifiées) : arrêtées quand leur forme est celle des outils d'intrusion, signalées sinon. Les sessions PowerShell à distance (WinRM) sont signalées.
+- **Vol de mots de passe** : les outils sont reconnus à leurs commandes, même renommés. La copie de la partie « SYSTEM » du registre est signalée.
+- **Accès gardé** : logiciel de prise de contrôle installé en silence (AnyDesk, ScreenConnect, Atera...), compte Windows créé, compte ajouté aux administrateurs et programme temporaire mis au démarrage sont signalés. Une installation faite depuis la fenêtre d'AnyDesk ne déclenche rien.
+- **Tunnels cachés** reconnus même quand l'outil est renommé.
+- **Commandes très courtes** : Nguba ne pouvait pas toujours lire la commande d'un programme terminé en quelques millisecondes (`reg`, `net`, `sc`...). Il la reçoit maintenant du noyau de Windows.
+
 ## 0.24.3 — 24/12/2026 — Aucune attaque rendue invisible
 
 - La réduction des fausses alertes de la 0.24.2 laissait passer quatre formes d'attaque que la 0.24.1 signalait, sauf si un fichier-piège était touché. Elles sont de nouveau arrêtées : copie chiffrée déplacée par-dessus l'original, documents remplis de zéros, documents remplacés par du texte codé, copies chiffrées par un programme pendant qu'un autre efface les originaux.

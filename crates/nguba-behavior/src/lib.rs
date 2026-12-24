@@ -29,6 +29,7 @@ pub mod aiconfig;
 pub mod decoy;
 pub mod exploit;
 mod hidden;
+mod intrusion;
 pub mod logons;
 pub mod posture;
 pub mod promptguard;
