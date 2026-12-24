@@ -328,6 +328,7 @@ jobs:
           # Compte standard, comme l'interface lancée sans élévation.
           $pw = "Ng!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
           $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          $cfgAvant = Get-Content "$data\config.json" -Raw
           New-LocalUser "nguba-essai" -Password $sec | Out-Null
           Add-LocalGroupMember -SID "S-1-5-32-545" -Member "nguba-essai" -ErrorAction SilentlyContinue
           $cred = [pscredential]::new("$env:COMPUTERNAME\nguba-essai", $sec)
@@ -397,6 +398,8 @@ jobs:
           Remove-Item "$qdir\*" -Force
           Remove-Item $prive -Recurse -Force
           Remove-LocalUser "nguba-essai"
+          # Les étapes suivantes (installateur) comptent sur la configuration précédente.
+          Set-Content "$data\config.json" $cfgAvant -Encoding utf8
           Write-Host "Droits de la quarantaine OK"
           exit 0
 
