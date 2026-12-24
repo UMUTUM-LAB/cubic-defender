@@ -11,6 +11,7 @@ rate() {
   adb shell "ps -A | grep -E 'nguba|leurre'; run-as $P ls -l files" 2>&1 | tail -20 | sed 's/^/::error::/' || true
   adb shell dumpsys activity exit-info $P 2>/dev/null | grep -E "reason=|description=" | head -6 | sed 's/^/::error::/' || true
   adb logcat -b crash -d -v brief | tail -40 | sed 's/^/::error::/' || true
+  adb logcat -d -v brief | grep -E "ActivityManager|ActivityTaskManager|WindowManager" | grep nguba | tail -15 | sed 's/^/::error::/' || true
   adb logcat -d -v brief | grep -iE "nguba|leurre|FATAL|lowmemory|libc  " | grep -v StrictMode | tail -25 | sed 's/^/::error::/' || true
   adb exec-out screencap -p > "$CAP/echec.png" || true
   exit 1
@@ -33,6 +34,8 @@ adb install -g "$1"
 [ "$API" -lt 30 ] || adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
 adb shell appops set $P GET_USAGE_STATS allow
 adb shell settings put global animator_duration_scale 0
+# Android 15 : les services finissent de démarrer bien après la fin annoncée.
+[ "$API" -lt 33 ] || sleep 45
 DEPART=$(adb shell am start -W -n $P/.MainActivity 2>&1 | tr '\n' ' '); echo "$DEPART"
 # Le noyau écrit son cache de règles une fois chargé.
 for i in $(seq 420); do adb shell run-as $P ls files | grep -q rules.cache && break; sleep 1
