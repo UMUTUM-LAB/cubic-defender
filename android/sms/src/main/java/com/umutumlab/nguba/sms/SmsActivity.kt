@@ -21,7 +21,8 @@ import android.widget.TextView
 class SmsActivity : Activity() {
     private lateinit var colonne: LinearLayout
     private val dp get() = resources.displayMetrics.density
-    /** Droit refusé pendant cette visite : Android n'affichera peut-être plus sa question. */
+    private val memoire by lazy { getSharedPreferences("module", MODE_PRIVATE) }
+    /** Position refusée pendant cette visite : Android n'affichera peut-être plus sa question. */
     private var refuse = false
 
     override fun onCreate(etat: Bundle?) {
@@ -75,8 +76,29 @@ class SmsActivity : Activity() {
 
     private fun etape(titre: String, pourquoi: String, fait: Boolean, vararg droits: String) = carte(*listOfNotNull(
         texte(titre, 18f, gras = true), texte(if (fait) "Accordé. $pourquoi" else pourquoi, couleur = if (fait) VERT else GRIS),
-        if (fait) null else bouton("Autoriser") { requestPermissions(droits, 1) },
+        if (fait) null else bouton("Autoriser") { requestPermissions(droits, if (Manifest.permission.RECEIVE_SMS in droits) SMS else POSITION) },
     ).toTypedArray())
+
+    private fun ouvrirFiche() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+
+    /** Android bloque les SMS des applications installées hors d'un magasin : seul l'utilisateur peut lever ce blocage. */
+    private fun debloquer(droits: Array<String>) {
+        val restreint = Build.VERSION.SDK_INT >= 33
+        val etapes = listOfNotNull(
+            "Touchez « Ouvrir la fiche » ci-dessous.",
+            if (restreint) "Touchez les trois points en haut à droite, puis « Autoriser les paramètres restreints ». Confirmez avec votre code ou votre empreinte." else null,
+            "Sur la même fiche, ouvrez « Autorisations », puis « SMS », et choisissez « Autoriser ».",
+            "Revenez ici : cette carte devient verte.",
+        )
+        carte(*listOfNotNull(
+            texte("1. SMS : à débloquer", 18f, gras = true),
+            texte("Android bloque les SMS pour les applications installées hors du Play Store. Vous seul pouvez lever ce blocage :", couleur = GRIS),
+            *etapes.mapIndexed { i, e -> texte("${i + 1}. $e") }.toTypedArray(),
+            bouton("Ouvrir la fiche", ::ouvrirFiche),
+            if (restreint) texte("\nPas de trois points ? Touchez « Redemander », fermez le message d'Android, puis recommencez. Sur certaines marques, ils sont dans la page « Autorisations ».", couleur = GRIS) else texte(""),
+            bouton("Redemander") { requestPermissions(droits, SMS) },
+        ).toTypedArray())
+    }
 
     private fun dessiner() {
         colonne.removeAllViews()
@@ -85,15 +107,17 @@ class SmsActivity : Activity() {
         val sms = accorde(Manifest.permission.RECEIVE_SMS)
         // Android 8.0 exige aussi l'état du téléphone pour envoyer un SMS.
         val envoi = listOfNotNull(Manifest.permission.SEND_SMS, if (Build.VERSION.SDK_INT == 26) Manifest.permission.READ_PHONE_STATE else null)
-        etape("1. SMS", "Pour vérifier chaque SMS à son arrivée, et répondre à votre mot secret. Une réponse coûte le prix d'un SMS.", sms && envoi.all(::accorde), Manifest.permission.RECEIVE_SMS, *envoi.toTypedArray())
+        val smsPret = sms && envoi.all(::accorde)
+        if (!smsPret && memoire.getBoolean(REFUS_SMS, false)) debloquer(arrayOf(Manifest.permission.RECEIVE_SMS, *envoi.toTypedArray()))
+        else etape("1. SMS", "Pour vérifier chaque SMS à son arrivée, et répondre à votre mot secret. Une réponse coûte le prix d'un SMS.", smsPret, Manifest.permission.RECEIVE_SMS, *envoi.toTypedArray())
         val pres = accorde(Manifest.permission.ACCESS_FINE_LOCATION)
         val fond = Build.VERSION.SDK_INT < 29 || accorde(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         if (!pres) etape("2. Position, au choix", "Pour envoyer la position à qui connaît votre mot secret, et à personne d'autre. Choisissez la position exacte.", false, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         else if (!fond) etape("2. Position, au choix", "Choisissez « Toujours autoriser » : un téléphone volé a son écran éteint.", false, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         else etape("2. Position", "Elle n'est cherchée que lorsqu'un SMS avec votre mot secret arrive.", true)
-        if (refuse && !(sms && pres && fond)) carte(texte("Android refuse ?", 18f, gras = true),
-            texte("Ouvrez la fiche de Nguba SMS, touchez les trois points en haut à droite, puis « Autoriser les paramètres restreints ». Revenez ensuite ici.", couleur = GRIS),
-            bouton("Ouvrir la fiche") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) })
+        if (refuse && !(pres && fond)) carte(texte("Position refusée ?", 18f, gras = true),
+            texte("Ouvrez la fiche de Nguba SMS, puis « Autorisations », « Position », « Toujours autoriser ».", couleur = GRIS),
+            bouton("Ouvrir la fiche", ::ouvrirFiche))
         carte(texte("3. Mot secret", 18f, gras = true), texte("Il se choisit dans Nguba, écran « SMS et vol ».", couleur = GRIS),
             bouton("Ouvrir Nguba") { packageManager.getLaunchIntentForPackage(Nguba.PAQUET)?.let { startActivity(it.putExtra("vue", "sms")) } })
         colonne.addView(texte(""))
@@ -101,11 +125,16 @@ class SmsActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, droits: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, droits, r)
-        if (r.isEmpty() || r.any { it != PackageManager.PERMISSION_GRANTED }) refuse = true
+        // Une réponse vide (message d'Android fermé) compte aussi comme un refus.
+        val non = r.isEmpty() || r.any { it != PackageManager.PERMISSION_GRANTED }
+        if (code == SMS) memoire.edit().putBoolean(REFUS_SMS, non).apply() else if (non) refuse = true
         dessiner()
     }
 
     private companion object {
+        const val SMS = 1
+        const val POSITION = 2
+        const val REFUS_SMS = "refus_sms"
         val FOND = Color.parseColor("#0A0F1E")
         val CARTE = Color.parseColor("#141B30")
         val CLAIR = Color.parseColor("#F2F5FC")

@@ -25,6 +25,15 @@ attendre() {
   echo "$2 : $(lire "$2" | tail -c 1500)"
   rate "ÉCHEC : $4"
 }
+# Écran décrit par Android ; vide si l'émulateur ne sait pas le lire.
+ecran() { adb shell uiautomator dump /sdcard/ecran.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ecran.xml 2>/dev/null | tr '>' '\n' || true; }
+# toucher TEXTE : touche le premier élément qui porte exactement ce texte.
+toucher() {
+  local b; b=$(ecran | grep -i "text=\"$1\"" | head -1 | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+  [ -n "$b" ] || return 1
+  # shellcheck disable=SC2086
+  set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
 capture() { sleep 3; adb exec-out screencap -p > "$CAP/$1.png"; }
 
 adb wait-for-device
@@ -200,8 +209,23 @@ if [ -n "${4:-}" ]; then
   adb shell run-as $P sha256sum cache/nguba-sms.apk | cut -c1-64 | tr -d '\r\n' > /tmp/joint
   [ "$(cat /tmp/joint)" = "$(sha256sum "$4" | cut -c1-64)" ] || note "Module joint différent du module à part (deux constructions)"
   adb shell input keyevent KEYCODE_BACK
+  # Refus d'Android (« paramètre restreint » simulé à partir d'Android 15) : le module doit guider.
+  adb install "$4"
+  [ "$API" -lt 35 ] || adb shell appops set $P.sms ACCESS_RESTRICTED_SETTINGS deny || true
+  adb shell am start -W -n $P.sms/.SmsActivity
+  sleep 2
+  toucher "Autoriser" || rate "ÉCHEC : bouton Autoriser absent du module"
+  sleep 3
+  note "Réponse d'Android : $(ecran | grep -o 'text="[^"]\+"' | head -5 | tr '\n' ' ' || true)"
+  if [ "$API" -ge 35 ]; then adb shell input keyevent KEYCODE_BACK
+  else toucher "Deny" || toucher "Don.t allow" || adb shell input keyevent KEYCODE_BACK; fi
+  sleep 2
+  if ecran | grep -q "à débloquer"; then note "OK : le module explique comment débloquer les SMS"
+  elif [ "$API" -ge 35 ]; then rate "ÉCHEC : pas de guide après le refus d'Android"
+  else note "Guide non relevé après un refus simple"; fi
+  adb shell appops set $P.sms ACCESS_RESTRICTED_SETTINGS allow || true
   # Installé ici par adb pour accorder les droits sans toucher l'écran.
-  adb install -g "$4"
+  adb install -r -g "$4"
   # Sur un émulateur, Android 10 et plus demande un accord séparé pour la position en arrière-plan.
   [ "$API" -lt 29 ] || adb shell pm grant $P.sms android.permission.ACCESS_BACKGROUND_LOCATION || true
   adb shell am start -W -n $P.sms/.SmsActivity

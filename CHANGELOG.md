@@ -3,6 +3,10 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.29.1 — 24/12/2026 — Autorisation des SMS sur Android
+
+- **Nguba SMS** : quand Android refuse l'accès aux SMS (« paramètre restreint », pour toute application installée hors du Play Store), le module montre les étapes pour lever ce blocage, et garde ce guide affiché jusqu'à l'accord.
+
 ## 0.29.0 — 24/12/2026 — SMS, appels et téléphone perdu sur Android
 
 - **Nguba SMS** : petite application à part, installée par un bouton de Nguba, facultative et sans accès à Internet, qui a seule le droit de lire les SMS. Google Play Protect peut refuser une application venue d'Internet qui lit les SMS : Nguba reste installable sans elle.
