@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo NGUBA (tools/logo.svg), centré dans la zone sûre des icônes adaptatives. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="180" android:viewportHeight="180">
+    <group android:translateX="40" android:translateY="39.5">
+        <path android:pathData="M50 9 L83 21 V47 C83 69 69 84 50 92 C31 84 17 69 17 47 V21 Z"
+            android:strokeWidth="9" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="17" android:startY="9" android:endX="83" android:endY="92"
+                    android:startColor="#38BDF8" android:endColor="#4F7CFF" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M50 26 L67 33 V49 C67 61 60 70 50 75 C40 70 33 61 33 49 V33 Z" android:fillColor="#E8F0FF" />
+        <path android:pathData="M43 62 V39 L57 58 V36" android:strokeColor="#4F7CFF" android:strokeWidth="5"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+</vector>

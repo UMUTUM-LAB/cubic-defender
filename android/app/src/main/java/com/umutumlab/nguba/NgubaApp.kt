@@ -1,0 +1,44 @@
+package com.umutumlab.nguba
+
+import android.app.Application
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+
+class NgubaApp : Application() {
+    /** Chargement des règles (quelques secondes la première fois), hors du fil d'affichage. */
+    private val chargement = object : FutureTask<JSONObject>({ Noyau.objet(Noyau.demarrer(filesDir.path)) }) {
+        // La protection réseau attendait le noyau.
+        override fun done() = GardeReseau.appliquer(this@NgubaApp)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        Alertes.creerCanaux(this)
+        Thread(chargement, "nguba-noyau").start()
+        Coffre.vider()
+        Analyse.revoir()
+        TacheQuotidienne.planifier(this)
+    }
+
+    companion object {
+        lateinit var instance: NgubaApp
+            private set
+
+        /** Travaux de fond, un à la fois. */
+        val fond = Executors.newSingleThreadExecutor()
+
+        @Volatile private var statut: JSONObject? = null
+
+        /** État du noyau ; attend la fin du chargement. Ne pas appeler sur le fil d'affichage. */
+        fun noyau(): JSONObject = statut ?: instance.chargement.get().also { statut = it }
+
+        fun noyauMisAJour(s: JSONObject) {
+            statut = s
+            Analyse.revoir()
+        }
+
+        val noyauPret get() = instance.chargement.isDone && runCatching { noyau() }.isSuccess
+    }
+}

@@ -4,6 +4,8 @@
 //!       -> écrit rules-bundle.json, et rules-bundle.json.sig si la variable
 //!          d'environnement RULES_SIGNING_KEY (clé privée, 64 caractères hex)
 //!          est définie.
+//!   nguba-rules-tool sign <fichier>    -> écrit <fichier>.sig (RULES_SIGNING_KEY
+//!          obligatoire) : listes de l'application Android
 //!   nguba-rules-tool verify <dossier>   -> vérifie un paquet signé
 //!   nguba-rules-tool app-manifest <version> <dossier des exe> <sortie> [nouveauté...]
 //!       -> copie les programmes dans <sortie>/app/<version>/ et écrit
@@ -16,9 +18,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let result = match args.get(1).map(String::as_str) {
         Some("build") if args.len() == 4 => build(PathBuf::from(&args[2]), PathBuf::from(&args[3])),
+        Some("sign") if args.len() == 3 => sign_file(&args[2]),
         Some("verify") if args.len() == 3 => verify(PathBuf::from(&args[2])),
         Some("app-manifest") if args.len() >= 5 => app_manifest(&args[2], PathBuf::from(&args[3]), PathBuf::from(&args[4]), args[5..].to_vec()),
-        _ => Err("usage : nguba-rules-tool build <rules> <sortie> | verify <dossier> | app-manifest <version> <exe> <sortie> [notes]".into()),
+        _ => Err("usage : nguba-rules-tool build <rules> <sortie> | sign <fichier> | verify <dossier> | app-manifest <version> <exe> <sortie> [notes]".into()),
     };
     if let Err(e) = result {
         eprintln!("Erreur : {e}");
@@ -105,5 +108,14 @@ fn app_manifest(version: &str, exe_dir: PathBuf, out: PathBuf, notes: Vec<String
     std::fs::write(out.join(app::MANIFEST), &bytes).map_err(|e| e.to_string())?;
     std::fs::write(out.join(app::MANIFEST_SIG), &sig).map_err(|e| e.to_string())?;
     println!("Version {version} prête et signée : {} programme(s).", r.files.len());
+    Ok(())
+}
+
+fn sign_file(path: &str) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let sig = hex::encode(signing_key()?.sign(&bytes).to_bytes());
+    nguba_engine::bundle::verify_detached_with(&bytes, &sig, nguba_engine::bundle::PUBLIC_KEY_HEX).map_err(|e| e.to_string())?;
+    std::fs::write(format!("{path}.sig"), sig).map_err(|e| e.to_string())?;
+    println!("{path} signé et vérifié.");
     Ok(())
 }

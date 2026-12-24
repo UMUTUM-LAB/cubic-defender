@@ -1,0 +1,257 @@
+//! Pont JNI : `com.umutumlab.nguba.Noyau`. Tout passe en JSON ; une erreur ou
+//! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
+
+use crate::vault::Vault;
+use crate::{app::Context, behavior, calls, device, guard, network, qr, sms, wiretap, Core};
+use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
+use jni::JNIEnv;
+use serde::Serialize;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+static CORE: OnceLock<Core> = OnceLock::new();
+/// Coffre ouvert ; `None` : fermé, sa clé n'est plus en mémoire.
+static VAULT: Mutex<Option<Vault>> = Mutex::new(None);
+
+type Res<T> = Result<T, String>;
+
+fn core() -> Res<&'static Core> {
+    CORE.get().ok_or_else(|| "noyau non démarré".into())
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn text(env: &mut JNIEnv, s: &JString) -> Res<String> {
+    env.get_string(s).map(Into::into).map_err(err)
+}
+
+fn reply<T: Serialize>(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Res<T>) -> jstring {
+    let r = catch_unwind(AssertUnwindSafe(|| f(&mut env).and_then(|v| serde_json::to_string(&v).map_err(err))))
+        .unwrap_or_else(|_| Err("erreur interne du noyau".into()));
+    let s = r.unwrap_or_else(|e| serde_json::json!({ "erreur": e }).to_string());
+    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+macro_rules! export {
+    ($name:ident ( $env:ident $(, $arg:ident : $ty:ty)* ) $body:block) => {
+        #[no_mangle]
+        pub extern "system" fn $name<'l>(env: JNIEnv<'l>, _: JClass<'l> $(, $arg: $ty)*) -> jstring {
+            reply(env, |$env| $body)
+        }
+    };
+}
+
+export!(Java_com_umutumlab_nguba_Noyau_demarrer(env, dir: JString<'l>) {
+    let dir = text(env, &dir)?;
+    if CORE.get().is_none() {
+        let c = Core::open(Path::new(&dir)).map_err(err)?;
+        let _ = CORE.set(c);
+    }
+    Ok(core()?.status())
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_analyserApplication(env, paths: JString<'l>, ctx: JString<'l>) {
+    let paths: Vec<PathBuf> = serde_json::from_str(&text(env, &paths)?).map_err(err)?;
+    let ctx: Context = serde_json::from_str(&text(env, &ctx)?).map_err(err)?;
+    core()?.analyze_app(&paths, &ctx).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_analyserFichier(env, path: JString<'l>) {
+    let p = text(env, &path)?;
+    core()?.scan_file(Path::new(&p)).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_analyserDossiers(env, roots: JString<'l>) {
+    let roots: Vec<PathBuf> = serde_json::from_str(&text(env, &roots)?).map_err(err)?;
+    Ok(core()?.scan_folders(&roots))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_bilan(env, facts: JString<'l>) {
+    let f: device::Facts = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    Ok(device::assess(&f))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_comportement(env, kind: JString<'l>, facts: JString<'l>) {
+    let f = text(env, &facts)?;
+    match text(env, &kind)?.as_str() {
+        "acces" => Ok(Some(behavior::access(&serde_json::from_str(&f).map_err(err)?))),
+        "droits" => Ok(behavior::rights(&serde_json::from_str(&f).map_err(err)?)),
+        "envoi" => Ok(behavior::upload(&serde_json::from_str(&f).map_err(err)?)),
+        "contact" => Ok(behavior::contact(&serde_json::from_str(&f).map_err(err)?)),
+        k => Err(format!("comportement inconnu : {k}")),
+    }
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_ecoute(env, facts: JString<'l>) {
+    let f: wiretap::Facts = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    Ok(wiretap::assess(&f))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_liaison(env, facts: JString<'l>) {
+    let l: network::Link = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    Ok(network::link(&l))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_dnsLire(env, packet: JByteArray<'l>) {
+    let p = env.convert_byte_array(&packet).map_err(err)?;
+    Ok(core()?.dns_query(&p))
+});
+
+/// Paquet à renvoyer dans le tunnel, ou `null`.
+fn packet<'l>(env: JNIEnv<'l>, p: &JByteArray<'l>, f: impl FnOnce(&JNIEnv<'l>, &[u8]) -> Option<Vec<u8>>) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let r = f(&env, &env.convert_byte_array(p).ok()?)?;
+        Some(env.byte_array_from_slice(&r).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Question bloquée (`code` 3) ou sans réponse (2).
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_dnsRefuser<'l>(env: JNIEnv<'l>, _: JClass<'l>, p: JByteArray<'l>, code: jint) -> jbyteArray {
+    packet(env, &p, |_, b| network::refuse(b, code as u8 & 15))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_dnsRepondre<'l>(env: JNIEnv<'l>, _: JClass<'l>, p: JByteArray<'l>, reply: JByteArray<'l>) -> jbyteArray {
+    packet(env, &p, |e, b| network::answer(b, &e.convert_byte_array(&reply).ok()?))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_tcpRefuser<'l>(env: JNIEnv<'l>, _: JClass<'l>, p: JByteArray<'l>) -> jbyteArray {
+    packet(env, &p, |_, b| network::reset(b))
+}
+
+export!(Java_com_umutumlab_nguba_Noyau_installerRegles(env, bytes: JByteArray<'l>, sig: JString<'l>) {
+    let b = env.convert_byte_array(&bytes).map_err(err)?;
+    let s = text(env, &sig)?;
+    core()?.install_rules(&b, &s).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_installerIndicateurs(env, bytes: JByteArray<'l>, sig: JString<'l>) {
+    let b = env.convert_byte_array(&bytes).map_err(err)?;
+    let s = text(env, &sig)?;
+    core()?.install_indicators(&b, &s).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_installerSites(env, bytes: JByteArray<'l>, sig: JString<'l>) {
+    let b = env.convert_byte_array(&bytes).map_err(err)?;
+    let s = text(env, &sig)?;
+    core()?.install_sites(&b, &s).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_message(env, message: JString<'l>) {
+    let t = text(env, &message)?;
+    Ok(core()?.check_message(&t))
+});
+
+// Appels et ordres par SMS : ne dépendent pas des signatures, donc prêts avant elles.
+export!(Java_com_umutumlab_nguba_Noyau_appel(env, call: JString<'l>) {
+    let c: calls::Call = serde_json::from_str(&text(env, &call)?).map_err(err)?;
+    Ok(calls::decide(&c))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_ordre(env, message: JString<'l>, secret: JString<'l>) {
+    let (t, s) = (text(env, &message)?, zeroize::Zeroizing::new(text(env, &secret)?));
+    Ok(sms::order(&t, &s))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_bonSecret(env, secret: JString<'l>) {
+    let s = text(env, &secret)?;
+    Ok(sms::good_secret(&s))
+});
+
+// Avis sur un SMS, ou `null` s'il ne mérite pas d'alerte.
+export!(Java_com_umutumlab_nguba_Noyau_smsSuspect(env, message: JString<'l>) {
+    let t = text(env, &message)?;
+    let r = core()?.check_message(&t);
+    Ok(sms::alert(&r).then_some(r))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_comptes(env, facts: JString<'l>) {
+    let l: Vec<guard::Holder> = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    Ok(guard::assess(&l))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_qrLire(env, luma: JByteArray<'l>, width: jint, height: jint, stride: jint) {
+    let b = env.convert_byte_array(&luma).map_err(err)?;
+    let n = |v: jint| usize::try_from(v).map_err(err);
+    Ok(qr::read(&b, n(width)?, n(height)?, n(stride)?))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_qrVerifier(env, content: JString<'l>) {
+    let t = text(env, &content)?;
+    Ok(core()?.check_qr(&t))
+});
+
+fn vault<T>(f: impl FnOnce(&Vault) -> std::io::Result<T>) -> Res<T> {
+    f(VAULT.lock().map_err(err)?.as_ref().ok_or("Le coffre est fermé")?).map_err(err)
+}
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreExiste(env, dir: JString<'l>) {
+    Ok(crate::vault::exists(Path::new(&text(env, &dir)?)))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreOuvrir(env, dir: JString<'l>, password: JString<'l>, create: jboolean) {
+    let (d, p) = (text(env, &dir)?, zeroize::Zeroizing::new(text(env, &password)?));
+    let v = if create != 0 { Vault::create(Path::new(&d), &p) } else { Vault::open(Path::new(&d), &p) }.map_err(err)?;
+    *VAULT.lock().map_err(err)? = Some(v);
+    Ok(true)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreFermer(_env) {
+    *VAULT.lock().map_err(err)? = None;
+    Ok(true)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreListe(_env) { vault(|v| v.list()) });
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreAjouter(env, path: JString<'l>, name: JString<'l>, mime: JString<'l>, date: jlong) {
+    let (p, n, m) = (text(env, &path)?, text(env, &name)?, text(env, &mime)?);
+    vault(|v| v.add(Path::new(&p), &n, &m, date.max(0) as u64))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreExtraire(env, id: JString<'l>, target: JString<'l>) {
+    let (i, t) = (text(env, &id)?, text(env, &target)?);
+    vault(|v| v.extract(&i, Path::new(&t)))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreSupprimer(env, id: JString<'l>) {
+    let i = text(env, &id)?;
+    vault(|v| v.delete(&i))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_quarantaineAjouter(env, path: JString<'l>, reason: JString<'l>) {
+    let (p, r) = (text(env, &path)?, text(env, &reason)?);
+    core()?.quarantine_add(Path::new(&p), &r).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_quarantaineListe(_env) { core()?.quarantine_list().map_err(err) });
+
+export!(Java_com_umutumlab_nguba_Noyau_quarantaineRestaurer(env, id: JString<'l>) {
+    let id = text(env, &id)?;
+    core()?.quarantine_restore(&id).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_quarantaineSupprimer(env, id: JString<'l>) {
+    let id = text(env, &id)?;
+    core()?.quarantine_delete(&id).map_err(err)
+});
+
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_avancement(_: JNIEnv, _: JClass) -> jint {
+    CORE.get().map_or(0, |c| c.progress() as jint)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_umutumlab_nguba_Noyau_annuler(_: JNIEnv, _: JClass) {
+    if let Some(c) = CORE.get() {
+        c.cancel();
+    }
+}
