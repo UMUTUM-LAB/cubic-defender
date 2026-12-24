@@ -1,6 +1,9 @@
 'use strict';
 /* Interface de Nguba pour Android. Les noms d'applications et de fichiers
-   viennent de l'extérieur : ils sont toujours posés comme texte, jamais comme HTML. */
+   viennent de l'extérieur : ils sont toujours posés comme texte, jamais comme HTML.
+
+   Des téléphones gardent un moteur Web de 2017 (Chrome 58) : pas de « ?. », de
+   « ?? », de replaceChildren ni de flat ici, et pas de « gap » sur flex en CSS. */
 
 const nguba = {};
 const attentes = new Map();
@@ -23,6 +26,12 @@ nguba.retour = (id, json) => {
 
 /* ---------- petits outils ---------- */
 const $ = id => document.getElementById(id);
+/** Aplatit d'un niveau et retire les vides. */
+const aplatir = l => [].concat(...l).filter(x => x !== null && x !== undefined && x !== false);
+function remplacer(e, ...enfants) {
+  while (e.firstChild) e.removeChild(e.firstChild);
+  e.append(...enfants);
+}
 function h(balise, attrs = {}, ...enfants) {
   const svg = balise === 'svg';
   const e = svg ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : document.createElement(balise);
@@ -30,7 +39,7 @@ function h(balise, attrs = {}, ...enfants) {
     if (k === 'clic') e.addEventListener('click', v);
     else if (v !== undefined && v !== false) e.setAttribute(k, v === true ? '' : v);
   }
-  e.append(...enfants.flat().filter(x => x !== null && x !== undefined && x !== false));
+  e.append(...aplatir(enfants));
   return e;
 }
 function icone(nom) {
@@ -93,7 +102,7 @@ nguba.reculer = () => {
 
 function dessinerOnglets() {
   const base = pile.map(p => p.vue).filter(v => ONGLETS.some(o => o[0] === v)).pop();
-  $('onglets').replaceChildren(...ONGLETS.map(([id, nom]) => h('button', { 'aria-current': id === base ? 'page' : undefined, clic: () => aller(id) },
+  remplacer($('onglets'), ...ONGLETS.map(([id, nom]) => h('button', { 'aria-current': id === base ? 'page' : undefined, clic: () => aller(id) },
     icone(id), nom, alertesDe(id) > 0 && h('span', { class: 'pastille', 'aria-label': pluriel(alertesDe(id), 'alerte') }, alertesDe(id)))));
 }
 const alertesDe = onglet => !etat ? 0 : onglet === 'fichiers' ? etat.alertesFichiers : onglet === 'applications' ? etat.alertes - etat.alertesFichiers : 0;
@@ -112,7 +121,7 @@ async function dessiner(nouvelle = false) {
   if (n !== passage) return;
   const c = $('contenu');
   const haut = c.scrollTop;
-  c.replaceChildren(...blocs.flat().filter(Boolean));
+  remplacer(c, ...aplatir(blocs));
   c.scrollTop = nouvelle ? 0 : haut;
   if (nouvelle) for (const b of c.children) b.classList.add('entree');
 }
@@ -120,16 +129,16 @@ async function dessiner(nouvelle = false) {
 const titre = (texte, retour = true) => h('div', { class: 'tete' },
   retour && h('button', { class: 'rond', 'aria-label': 'Retour', clic: nguba.reculer }, icone('retour')), h('h1', {}, texte));
 const ligne = (o) => h(o.clic ? 'button' : 'div', { class: 'ligne', clic: o.clic },
-  o.vignette ?? (o.icone && h('span', { class: 'vignette ' + (o.ton ?? '') }, icone(o.icone))),
+  o.vignette || (o.icone && h('span', { class: 'vignette ' + (o.ton || '') }, icone(o.icone))),
   h('span', { class: 'texte' }, h('div', { class: 'nom' }, o.nom), o.detail && h('div', { class: o.court ? 'muet court' : 'muet' }, o.detail)),
-  o.puce && h('span', { class: 'puce ' + (o.tonPuce ?? '') }, o.puce), o.clic && icone('suite'));
+  o.puce && h('span', { class: 'puce ' + (o.tonPuce || '') }, o.puce), o.clic && icone('suite'));
 const vide = (nomIcone, t, d) => h('div', { class: 'carte vide' }, icone(nomIcone), h('h2', {}, t), h('p', { class: 'muet' }, d));
 
 /* icônes des applications, chargées à la demande */
 const icones = new Map();
 function vignetteApplication(paquet, nom) {
   const v = h('span', { class: 'vignette' }, (nom || paquet).slice(0, 1).toUpperCase());
-  const poser = src => { if (src) v.replaceChildren(h('img', { src, alt: '' })); };
+  const poser = src => { if (src) remplacer(v, h('img', { src, alt: '' })); };
   if (icones.has(paquet)) poser(icones.get(paquet));
   else new IntersectionObserver((vus, o) => {
     if (!vus[0].isIntersecting) return;
@@ -223,10 +232,10 @@ VUES.applications = async () => {
     const f = FILTRES.find(x => x[0] === filtre)[2];
     const q = recherche.toLowerCase();
     const l = toutes.filter(x => f(x) && (!q || (x.label + ' ' + x.package).toLowerCase().includes(q)));
-    zone.replaceChildren(l.length
+    remplacer(zone, l.length
       ? h('section', { class: 'liste' }, l.map(x => ligne({
         court: true, vignette: vignetteApplication(x.package, x.label), nom: x.label,
-        detail: x.confiance ? 'Vous lui faites confiance' : x.threats[0]?.name ?? (x.level === 'sain' ? ORIGINES[x.origin] : x.reasons[0]?.text),
+        detail: x.confiance ? 'Vous lui faites confiance' : x.threats.length ? x.threats[0].name : x.level === 'sain' ? ORIGINES[x.origin] : x.reasons[0].text,
         puce: NIVEAUX[x.level], tonPuce: x.level, clic: () => aller('application', x.package),
       })))
       : filtre === 'verifier' && !q ? vide('ok', 'Aucune application à vérifier', `${pluriel(toutes.length, 'application analysée', 'applications analysées')}.`)
