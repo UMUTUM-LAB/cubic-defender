@@ -285,5 +285,8 @@ for r in f:
 print(f'::notice::{len(a)} applications analysées, {len(f)} fausse alerte')
 sys.exit(bool(f))
 PY
-adb logcat -d | grep -A12 "FATAL EXCEPTION" && rate "ÉCHEC : plantage relevé" || true
+# Seuls nos plantages comptent : l'écran système de l'émulateur Android 8 plante parfois de lui-même.
+adb logcat -d | grep -A12 "FATAL EXCEPTION" > /tmp/plantages || true
+if grep -qE "Process: com\.(umutumlab|exemple)" /tmp/plantages; then cat /tmp/plantages; rate "ÉCHEC : plantage relevé"; fi
+[ ! -s /tmp/plantages ] || note "Plantage d'Android, pas de Nguba : $(grep -o 'Process: [a-z.]*' /tmp/plantages | sort -u | tr '\n' ' ')"
 note "OK : essai terminé"

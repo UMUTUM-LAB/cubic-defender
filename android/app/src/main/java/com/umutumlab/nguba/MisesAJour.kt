@@ -11,13 +11,24 @@ object MisesAJour {
     private const val BASE = "https://raw.githubusercontent.com/UMUTUM-LAB/cubic-defender-updates/main/"
     private const val MAX = 48 * 1024 * 1024
 
-    private fun telecharger(nom: String): ByteArray {
+    /** Serveur débordé un instant (erreur 5xx) : un second essai suffit presque toujours. */
+    private fun telecharger(nom: String): ByteArray = try {
+        demander(nom)
+    } catch (e: Occupe) {
+        Thread.sleep(3000)
+        demander(nom)
+    }
+
+    private class Occupe(m: String) : IOException(m)
+
+    private fun demander(nom: String): ByteArray {
         val c = URL(BASE + nom).openConnection() as HttpsURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 30_000
         c.setRequestProperty("User-Agent", "Nguba")
         try {
             if (c.responseCode == 404) throw FileNotFoundException(nom)
+            if (c.responseCode >= 500) throw Occupe("réponse ${c.responseCode} du serveur")
             if (c.responseCode != 200) throw IOException("réponse ${c.responseCode} du serveur")
             val out = ByteArrayOutputStream()
             val tampon = ByteArray(64 * 1024)
