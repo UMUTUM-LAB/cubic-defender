@@ -50,7 +50,7 @@ class AlarmeService : Service(), SensorEventListener {
         val photo = Memoire.photoVoleur && Photo.permise(this)
         val camera = if (photo && Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
         if (Build.VERSION.SDK_INT >= 34) startForeground(Alertes.ALARME, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or camera)
-        else if (camera != 0) startForeground(Alertes.ALARME, n, camera)
+        else if (Build.VERSION.SDK_INT >= 30 && camera != 0) startForeground(Alertes.ALARME, n, camera)
         else startForeground(Alertes.ALARME, n)
         if (phase != "") return START_NOT_STICKY
         phase = "attente"
