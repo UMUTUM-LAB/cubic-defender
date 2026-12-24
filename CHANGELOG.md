@@ -5,7 +5,7 @@ Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.corre
 
 ## 0.29.0 — 24/12/2026 — SMS, appels et téléphone perdu sur Android
 
-- **Nguba SMS** : petite application à part, facultative et sans accès à Internet, qui a seule le droit de lire les SMS. Google Play Protect peut refuser une application venue d'Internet qui lit les SMS : Nguba reste installable sans elle.
+- **Nguba SMS** : petite application à part, installée par un bouton de Nguba, facultative et sans accès à Internet, qui a seule le droit de lire les SMS. Google Play Protect peut refuser une application venue d'Internet qui lit les SMS : Nguba reste installable sans elle.
 - **SMS suspects** : chaque SMS est vérifié à son arrivée, avec une alerte qui dit pourquoi. Il n'est ni gardé, ni envoyé. Les SMS écrits sans accents sont mieux compris.
 - **Mot secret** : envoyé par SMS depuis un autre téléphone, il fait sonner la sirène, l'arrête ou renvoie la position (cinq réponses par heure au plus).
 - **Appels** (Android 10 et plus) : refus des numéros masqués, d'un autre pays, de débuts de numéro ou de tous les inconnus ; liste noire et liste blanche. Les contacts et les numéros courts passent toujours. Nguba ne lit ni les contacts, ni le journal d'appels.

@@ -33,9 +33,11 @@ object Distance {
 
     private fun accorde(droit: String) = ctx.packageManager.checkPermission(droit, MODULE) == PackageManager.PERMISSION_GRANTED
 
+    private fun version(p: String) = ctx.packageManager.getPackageInfo(p, 0).versionName
+
     fun etat(): JSONObject {
         val la = installe()
-        return JSONObject().put("installe", la).put("alertes", Memoire.smsAlertes).put("secret", Memoire.secret.isNotEmpty())
+        return JSONObject().put("installe", la).put("aJour", la && version(MODULE) == version(ctx.packageName)).put("alertes", Memoire.smsAlertes).put("secret", Memoire.secret.isNotEmpty())
             .put("recevoir", la && accorde("android.permission.RECEIVE_SMS")).put("envoyer", la && accorde("android.permission.SEND_SMS"))
             .put("position", la && accorde("android.permission.ACCESS_FINE_LOCATION") && (android.os.Build.VERSION.SDK_INT < 29 || accorde("android.permission.ACCESS_BACKGROUND_LOCATION")))
     }

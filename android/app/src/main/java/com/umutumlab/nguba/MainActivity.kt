@@ -117,6 +117,7 @@ class MainActivity : Activity() {
             if (i.getBooleanExtra("essai_simulation", false)) { Memoire.photoVoleur = true; AlarmeService.demarrer(this, simulation = true) }
             if (i.getBooleanExtra("essai_photo", false)) Memoire.photoVoleur = true
             i.getStringExtra("essai_secret")?.let { Memoire.secret = it }
+            if (i.getBooleanExtra("essai_module", false)) startActivity(ModuleJoint.installer(this))
             i.getStringExtra("essai_refus")?.let { FiltreAppels.lister("blocked", it, true) }
             if (i.getBooleanExtra("essai_ecoute", false)) appels.execute {
                 NgubaApp.noyau()
@@ -356,6 +357,10 @@ class MainActivity : Activity() {
                 Memoire.journal(if (m.isEmpty()) "attention" else "ok", if (m.isEmpty()) "Ordres par SMS désactivés" else "Mot secret enregistré")
                 // La sirène à distance a besoin que Nguba reste éveillé.
                 if (m.isNotEmpty()) { Memoire.garde = true; runOnUiThread { GardeService.appliquer(this) } }
+            }
+            "installerModule" -> {
+                val i = ModuleJoint.installer(this)
+                runOnUiThread { runCatching { startActivity(i) }.onFailure { envoyer("bulle", "Android n'a pas ouvert l'installation") } }
             }
             "ouvrirModule" -> runOnUiThread { runCatching { startActivity(Intent().setClassName(Distance.MODULE, "${Distance.MODULE}.SmsActivity")) }.onFailure { envoyer("bulle", "Nguba SMS n'est pas installé") } }
             "alarmeActiver" -> runOnUiThread { if (a.getBoolean("oui")) AlarmeService.demarrer(this) else AlarmeService.arreter(this) }

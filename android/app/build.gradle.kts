@@ -1,3 +1,8 @@
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -50,4 +55,24 @@ android {
     }
     dependenciesInfo { includeInApk = false }
     lint { disable += listOf("QueryAllPackagesPermission", "ScopedStorage") }
+}
+
+/** Joint le module « Nguba SMS » à l'APK : Nguba l'installe à la demande, avec l'accord d'Android. */
+abstract class JoindreModule : DefaultTask() {
+    @get:InputDirectory abstract val source: DirectoryProperty
+    @get:OutputDirectory abstract val cible: DirectoryProperty
+
+    @TaskAction fun joindre() {
+        val apk = source.get().asFile.listFiles()!!.single { it.extension == "apk" }
+        apk.copyTo(cible.get().file("nguba-sms.apk").asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants { v ->
+    val nom = v.name.replaceFirstChar(Char::uppercase)
+    val t = tasks.register<JoindreModule>("joindreModule$nom") {
+        dependsOn(":sms:assemble$nom")
+        source.set(rootDir.resolve("sms/build/outputs/apk/${v.name}"))
+    }
+    v.sources.assets?.addGeneratedSourceDirectory(t, JoindreModule::cible)
 }

@@ -29,6 +29,8 @@
     <permission android:name="com.umutumlab.nguba.permission.INTERNE" android:protectionLevel="signature" />
     <uses-permission android:name="com.umutumlab.nguba.permission.INTERNE" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <!-- Bouton « Installer Nguba SMS » : Android demande toujours confirmation. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Alarme antivol : capteur de mouvement écran éteint, et vibration. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -108,6 +110,13 @@
             android:authorities="com.umutumlab.nguba.relais"
             android:exported="true"
             android:permission="com.umutumlab.nguba.permission.INTERNE" />
+
+        <!-- Remet le module à l'installateur d'Android, et rien d'autre. -->
+        <provider
+            android:name=".ModuleJoint"
+            android:authorities="com.umutumlab.nguba.module"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- Protection réseau : VPN local, seul Android peut s'y relier. -->
         <service

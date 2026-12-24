@@ -188,6 +188,16 @@ lire comportements.json | grep -q "Nguba utilise" && rate "ÉCHEC : Nguba signal
 
 # 8. Module SMS : message suspect signalé, message ordinaire ignoré, ordres secrets.
 if [ -n "${4:-}" ]; then
+  # Le bouton de Nguba ouvre bien l'installateur d'Android, avec le module joint.
+  adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+  adb shell am start -W -n $P/.MainActivity --ez essai_module true
+  for i in $(seq 20); do adb shell dumpsys activity activities | grep -qiE "ResumedActivity.*packageinstaller" && break; sleep 1; [ "$i" -lt 20 ] || rate "ÉCHEC : l'installateur du module ne s'ouvre pas"; done
+  note "OK : Nguba propose d'installer le module"
+  capture 6b-installer-module
+  adb shell run-as $P sha256sum cache/nguba-sms.apk | cut -c1-64 | tr -d '\r\n' > /tmp/joint
+  [ "$(cat /tmp/joint)" = "$(sha256sum "$4" | cut -c1-64)" ] || note "Module joint différent du module à part (deux constructions)"
+  adb shell input keyevent KEYCODE_BACK
+  # Installé ici par adb pour accorder les droits sans toucher l'écran.
   adb install -g "$4"
   # Sur un émulateur, Android 10 et plus demande un accord séparé pour la position en arrière-plan.
   [ "$API" -lt 29 ] || adb shell pm grant $P.sms android.permission.ACCESS_BACKGROUND_LOCATION || true

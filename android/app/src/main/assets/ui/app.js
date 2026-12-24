@@ -480,11 +480,13 @@ VUES.sms = async () => {
   return [
     titre('SMS et téléphone perdu'),
     !s.installe ? h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Installez le module Nguba SMS'),
-      h('p', {}, 'Lire les SMS demande un module séparé, livré avec Nguba : le fichier « nguba-sms ». Il n\'a pas accès à Internet.'),
-      h('p', { class: 'muet' }, 'Google peut refuser d\'installer une application venue d\'Internet qui lit les SMS. Si c\'est le cas, tout le reste de Nguba continue de marcher.'))
+      h('p', {}, 'Lire les SMS demande un petit module à part, déjà fourni dans Nguba. Il n\'a pas accès à Internet.'),
+      h('p', { class: 'muet' }, 'Android vous demandera d\'autoriser Nguba à installer une application, puis de confirmer. Google peut refuser un module qui lit les SMS : tout le reste de Nguba continue alors de marcher.'),
+      patient('Installer Nguba SMS', 'Préparation', () => appel('installerModule'), 'fort'))
     : !s.recevoir ? h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Autorisez Nguba SMS'), h('p', {}, 'Le module est installé, mais il ne peut pas encore recevoir les SMS.'),
       h('button', { class: 'btn fort', clic: () => appel('ouvrirModule').catch(echec) }, 'Ouvrir Nguba SMS'))
     : h('section', { class: 'liste' }, bascule(s.alertes, 'Alerter sur les SMS suspects', 'Chaque SMS est vérifié à son arrivée, sans être gardé ni envoyé', oui => appel('smsAlertes', { oui }))),
+    s.installe && !s.aJour && h('section', { class: 'carte' }, h('h2', {}, 'Nouvelle version de Nguba SMS'), patient('Mettre à jour le module', 'Préparation', () => appel('installerModule'), 'fort')),
     h('h2', {}, 'Si vous perdez votre téléphone'),
     h('section', { class: 'carte' }, h('h2', {}, 'Mot secret'),
       h('p', {}, s.secret ? 'Un mot secret est enregistré. Envoyez-le depuis un autre téléphone, suivi d\'un ordre :' : 'Choisissez un mot que vous seul connaissez, d\'au moins 8 caractères avec des lettres et des chiffres. Envoyé depuis un autre téléphone, il commande celui-ci :'),

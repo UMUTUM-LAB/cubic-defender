@@ -60,7 +60,7 @@ if (cas === 'ok') {
 }
 const visage = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 120"><rect width="90" height="120" fill="#28324d"/><circle cx="45" cy="48" r="20" fill="#7d8cb0"/><path d="M10 120c0-30 15-42 35-42s35 12 35 42z" fill="#7d8cb0"/></svg>');
 donnees.alarme = { phase: cas === 'alerte' ? 'armee' : '', verrouillage: cas !== 'ok', photo: cas === 'analyse', photos: cas === 'analyse' ? [{ date: T - 6e5, image: visage }, { date: T - 603e3, image: visage }] : [] };
-donnees.sms = { installe: cas !== 'ok', recevoir: cas === 'alerte', envoyer: cas === 'alerte', position: cas === 'alerte', alertes: true, secret: cas === 'alerte' };
+donnees.sms = { installe: cas !== 'ok', aJour: true, recevoir: cas === 'alerte', envoyer: cas === 'alerte', position: cas === 'alerte', alertes: true, secret: cas === 'alerte' };
 donnees.appels = { possible: cas !== 'analyse', actif: cas === 'alerte', regles: { unknown: false, hidden: cas === 'alerte', foreign: false, blocked: cas === 'alerte' ? ['677 00 00 00'] : [], prefixes: cas === 'alerte' ? ['+999'] : [], allowed: [] },
   refuses: cas === 'alerte' ? [{ date: T - 4e6, numero: '+999 555 01 00', raison: 'Début de numéro bloqué' }, { date: T - 2e5, numero: '', raison: 'Numéro masqué' }] : [] };
 donnees.coffre = { ouvert: cas === 'alerte', existe: cas !== 'ok', sauvegarde: false, originaux: 2, elements: [
