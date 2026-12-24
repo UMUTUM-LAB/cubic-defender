@@ -770,6 +770,7 @@ jobs:
           foreach ($rule in "uac_bypass", "account_created", "remote_exec", "password_theft") {
             if (-not ($ev | Where-Object { $_ -match "`"rule`":`"$rule`"" })) { throw "non détecté : $rule" }
           }
+          if ($ev | Where-Object { $_ -match 'ngubaessai Ng-' }) { throw "mot de passe écrit dans le journal" }
           if (-not $stopped) { throw "outil renommé non arrêté" }
           if ($p.ExitCode -ne 49374) { throw "outil renommé terminé sans être arrêté (code $($p.ExitCode))" }
           if (Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue) { throw "commande à distance non arrêtée" }

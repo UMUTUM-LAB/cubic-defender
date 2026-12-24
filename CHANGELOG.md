@@ -13,6 +13,7 @@ Mesurée contre les techniques de Decepticon, un outil d'attaque piloté par des
 - **Accès gardé** : logiciel de prise de contrôle installé en silence (AnyDesk, ScreenConnect, Atera...), compte Windows créé, compte ajouté aux administrateurs et programme temporaire mis au démarrage sont signalés. Une installation faite depuis la fenêtre d'AnyDesk ne déclenche rien.
 - **Tunnels cachés** reconnus même quand l'outil est renommé.
 - **Commandes très courtes** : Nguba ne pouvait pas toujours lire la commande d'un programme terminé en quelques millisecondes (`reg`, `net`, `sc`...). Il la reçoit maintenant du noyau de Windows.
+- Un mot de passe écrit dans une commande (`net user nom motdepasse /add`) est masqué dans le journal, et une commande déjà terminée n'est plus décrite comme un « processus vital de Windows ».
 ## 0.29.1 — 24/12/2026 — Autorisation des SMS sur Android
 
 - **Nguba SMS** : quand Android refuse l'accès aux SMS (« paramètre restreint », pour toute application installée hors du Play Store), le module montre les étapes pour lever ce blocage, et garde ce guide affiché jusqu'à l'accord.
