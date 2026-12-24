@@ -147,7 +147,7 @@ object Reseau {
             }
         }
         return JSONObject().put("active", GardeReseau.active).put("obstacle", obstacle() ?: JSONObject.NULL)
-            .put("autorisee", VpnService.prepare(ctx) == null)
+            .put("identifiable", Build.VERSION.SDK_INT >= 29).put("autorisee", VpnService.prepare(ctx) == null)
             .put("liaison", Noyau.objet(Noyau.liaison(liaison().toString()))).put("applications", applications)
     }
 

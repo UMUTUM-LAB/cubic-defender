@@ -132,6 +132,16 @@ attendre 900 journal.json "Analyse complète terminée" "analyse complète termi
 note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
 capture 4-fin
 
+# 5. « Suis-je sur écoute ? » réunit ce qui précède.
+adb shell am start -W -n $P/.MainActivity --ez essai_ecoute true --es vue ecoute
+attendre 30 essai.txt '"id":"systeme"' "« Suis-je sur écoute ? » répond"
+lire essai.txt | cut -c1-2500
+NIVEAU=attention; [ "$API" -lt 29 ] || NIVEAU=danger
+lire essai.txt | grep -q "\"level\":\"$NIVEAU\"" || rate "ÉCHEC : écoute, niveau attendu $NIVEAU"
+lire essai.txt | grep -q "serveur d'espion ou de virus a été contacté" || rate "ÉCHEC : écoute, serveur d'espion oublié"
+capture 5-ecoute
+note "OK : « Suis-je sur écoute ? » signale l'application factice ($NIVEAU)"
+
 lire fichiers.json | grep -q nguba.apk && { lire fichiers.json | cut -c1-900; rate "ÉCHEC : Nguba se prend pour un virus"; }
 note "OK : l'installateur de Nguba n'est pas signalé"
 

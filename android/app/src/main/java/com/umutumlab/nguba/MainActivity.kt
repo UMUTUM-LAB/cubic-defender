@@ -97,9 +97,16 @@ class MainActivity : Activity() {
 
     private fun traiter(i: Intent) {
         i.getStringExtra("vue")?.let { envoyer("vue", it) }
-        // Version d'essai seulement : analyse complète lancée par adb.
-        if (i.getBooleanExtra("essai_analyse", false) && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Analyse.lancer(true)
-        if (i.getBooleanExtra("essai_reseau", false) && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) activerReseau()
+        // Version d'essai seulement : actions lancées par adb.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            if (i.getBooleanExtra("essai_analyse", false)) Analyse.lancer(true)
+            if (i.getBooleanExtra("essai_reseau", false)) activerReseau()
+            if (i.getBooleanExtra("essai_ecoute", false)) appels.execute {
+                NgubaApp.noyau()
+                val r = runCatching { "ecoute ${Telephone.ecoute()}\nreseau ${Reseau.resume().getJSONObject("liaison")}" }
+                File(filesDir, "essai.txt").writeText(r.getOrElse { "erreur $it" })
+            }
+        }
         if (i.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
             (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let(::verifier)
