@@ -49,17 +49,25 @@ attendre 40 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Télécha
 adb shell input keyevent KEYCODE_BACK || true
 adb shell am force-stop $P
 adb shell am start -W -n $P/.MainActivity
-sleep 8
-adb shell uiautomator dump /sdcard/ui.xml >/dev/null
-adb shell cat /sdcard/ui.xml > /tmp/ui.xml
-XY=$(python3 -I - <<'PY'
+# La page n'est décrite à uiautomator qu'après une première demande : on réessaie.
+XY=
+for _ in $(seq 15); do
+  sleep 3
+  adb shell uiautomator dump /sdcard/ui.xml >/tmp/dump.log 2>&1 || true
+  adb shell cat /sdcard/ui.xml > /tmp/ui.xml 2>/dev/null || true
+  XY=$(python3 -I - <<'PY'
 import re
 s = open('/tmp/ui.xml', encoding='utf-8').read()
-m = re.search(r'text="Analyse complète"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
-print((int(m[1]) + int(m[3])) // 2, (int(m[2]) + int(m[4])) // 2) if m else None
+for n in re.findall(r'<node [^>]*>', s):
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
+    if b and re.search(r'(text|content-desc)="Analyse complète"', n):
+        print((int(b[1]) + int(b[3])) // 2, (int(b[2]) + int(b[4])) // 2)
+        break
 PY
 )
-[ -n "$XY" ] || rate "ÉCHEC : bouton « Analyse complète » introuvable"
+  [ -z "$XY" ] || break
+done
+[ -n "$XY" ] || { echo "::error::$(cat /tmp/dump.log) $(grep -oE '(text|content-desc)="[^"]+"' /tmp/ui.xml | head -30 | tr '\n' ' ')"; rate "ÉCHEC : bouton « Analyse complète » introuvable"; }
 adb shell input tap $XY
 capture 3-analyse
 attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
