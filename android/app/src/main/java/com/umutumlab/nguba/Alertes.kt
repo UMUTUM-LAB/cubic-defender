@@ -9,6 +9,7 @@ import android.content.Intent
 
 object Alertes {
     const val GARDE = 1
+    const val ALARME = 3
     private const val CANAL_GARDE = "garde"
     private const val CANAL_ALERTES = "alertes"
 
@@ -33,6 +34,10 @@ object Alertes {
         .setContentTitle("Nguba vous protège")
         .setContentText("Applications, téléchargements, caméra et micro surveillés")
         .setOngoing(true).build()
+
+    /** Sans bouton « Arrêter » : il serait utilisable par le voleur sur l'écran verrouillé. */
+    fun alarme(c: Context, titre: String, texte: String): Notification = base(c, CANAL_GARDE, "alarme")
+        .setContentTitle(titre).setContentText(texte).setOngoing(true).build()
 
     /** Une alerte par sujet : la suivante sur le même sujet la remplace. */
     fun prevenir(c: Context, sujet: String, titre: String, texte: String, vue: String = "applications") {

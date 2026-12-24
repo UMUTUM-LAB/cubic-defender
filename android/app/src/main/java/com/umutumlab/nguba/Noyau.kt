@@ -30,6 +30,15 @@ object Noyau {
     @JvmStatic external fun installerSites(contenu: ByteArray, signature: String): String
     @JvmStatic external fun message(texte: String): String
     @JvmStatic external fun comptes(applications: String): String
+    @JvmStatic external fun qrLire(gris: ByteArray, largeur: Int, hauteur: Int, pas: Int): String
+    @JvmStatic external fun qrVerifier(contenu: String): String
+    @JvmStatic external fun coffreExiste(dossier: String): String
+    @JvmStatic external fun coffreOuvrir(dossier: String, motDePasse: String, creer: Boolean): String
+    @JvmStatic external fun coffreFermer(): String
+    @JvmStatic external fun coffreListe(): String
+    @JvmStatic external fun coffreAjouter(chemin: String, nom: String, type: String, date: Long): String
+    @JvmStatic external fun coffreExtraire(id: String, cible: String): String
+    @JvmStatic external fun coffreSupprimer(id: String): String
     @JvmStatic external fun quarantaineAjouter(chemin: String, motif: String): String
     @JvmStatic external fun quarantaineListe(): String
     @JvmStatic external fun quarantaineRestaurer(id: String): String

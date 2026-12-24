@@ -137,14 +137,41 @@ capture 4-fin
 adb shell pm grant com.exemple.leurre android.permission.RECEIVE_SMS
 adb shell appops set com.exemple.leurre SYSTEM_ALERT_WINDOW allow
 adb shell "am start -W -n $P/.MainActivity --ez essai_ecoute true --es vue ecoute --es android.intent.extra.TEXT 'Orange : voir http://mon-espace-orange.info/x'"
-attendre 30 essai.txt 'Très probablement une arnaque' "« Suis-je sur écoute ? », comptes et message vérifiés"
+attendre 90 essai.txt 'Très probablement une arnaque' "« Suis-je sur écoute ? », comptes et message vérifiés"
 lire essai.txt | grep '^comptes' | grep -q '"package":"com.exemple.leurre","label":"WhatsApp","level":"danger"' || { lire essai.txt | grep '^comptes' | cut -c1-600; rate "ÉCHEC : comptes, application factice oubliée"; }
 lire essai.txt | cut -c1-2500
+lire essai.txt | grep -q '^coffre intact' || rate "ÉCHEC : coffre, le fichier rendu diffère"
+note "OK : coffre, fichier chiffré puis rendu intact, mauvais mot de passe refusé"
+# Vrai réseau intact ; faux certificat reconnu ; certificat seulement périmé ignoré.
+lire essai.txt | grep '^piege' > /tmp/piege; cat /tmp/piege
+python3 -I - <<'PY' || rate "ÉCHEC : test du Wi-Fi piégé $(cat /tmp/piege)"
+import json, sys
+s, d, r = open('/tmp/piege').read()[6:], json.JSONDecoder(), []
+while s.strip():
+    x, n = d.raw_decode(s.lstrip()); r.append(x); s = s.lstrip()[n:]
+vrai, faux, perime = r
+ok = not vrai['forged'] and not vrai['hijacked'] and not vrai['altered'] and vrai['good'] == 2 and not perime['forged']
+# Le site d'essai extérieur peut être en panne : il ne compte que s'il a répondu.
+sys.exit(not ok or faux['good'] > 0)
+PY
+note "OK : test du réseau, $(grep -o '"forged":\[[^]]*\]' /tmp/piege | tr '\n' ' ')"
 NIVEAU=attention; [ "$API" -lt 29 ] || NIVEAU=danger
 lire essai.txt | grep -q "\"level\":\"$NIVEAU\"" || rate "ÉCHEC : écoute, niveau attendu $NIVEAU"
 lire essai.txt | grep -q "serveur d'espion ou de virus a été contacté" || rate "ÉCHEC : écoute, serveur d'espion oublié"
 capture 5-ecoute
 note "OK : « Suis-je sur écoute ? » signale l'application factice ($NIVEAU)"
+
+# 6. Alarme antivol : le téléphone posé est pris en main.
+adb emu sensor set acceleration 0:0:9.81 || true
+adb shell am start -W -n $P/.MainActivity --ez essai_alarme true --es vue alarme
+attendre 40 journal.json "Alarme antivol armée" "alarme antivol armée"
+sleep 6
+lire journal.json | grep -q "Alarme antivol déclenchée" && rate "ÉCHEC : alarme déclenchée sans mouvement"
+capture 6-alarme
+adb emu sensor set acceleration 6:4:6
+attendre 30 journal.json "Alarme antivol déclenchée" "sirène après un mouvement"
+adb shell dumpsys audio | grep -A3 "AudioPlaybackConfiguration" | grep -q "USAGE_ALARM.*state:started\|state:started.*USAGE_ALARM" && note "OK : la sirène sonne" || note "Son de la sirène non relevé"
+adb shell am force-stop $P
 
 lire fichiers.json | grep -q nguba.apk && { lire fichiers.json | cut -c1-900; rate "ÉCHEC : Nguba se prend pour un virus"; }
 note "OK : l'installateur de Nguba n'est pas signalé"

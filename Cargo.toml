@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/nguba-engine", "crates/nguba-cli", "crates/nguba-monitor", "crates/nguba-service", "crates/nguba-ui", "crates/nguba-update", "crates/nguba-behavior", "crates/nguba-testtools", "crates/nguba-net", "crates/nguba-osint", "crates/nguba-privacy", "crates/nguba-intel", "crates/nguba-ml", "crates/nguba-voice", "crates/nguba-mobile"]
 
 [workspace.package]
-version = "0.27.0"
+version = "0.28.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["METSIEM Éric Gabriel"]
@@ -38,3 +38,16 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 lto = "thin"
 
 strip = true
+
+# Calculs du coffre : trop lents sans optimisation, même pour des essais.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+
+[profile.dev.package.rqrr]
+opt-level = 3

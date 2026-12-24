@@ -242,6 +242,45 @@ pub struct Link {
     pub user_cas: Option<u32>,
     /// Un autre VPN est actif.
     pub other_vpn: bool,
+    /// Résultat du test du réseau, s'il a été fait.
+    pub probe: Option<Probe>,
+}
+
+/// Essais faits sur le réseau : un réseau honnête ne change rien en chemin.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Probe {
+    /// Émetteurs des certificats que le téléphone refuse, un par site essayé. Un
+    /// certificat refusé pour sa seule date n'est pas là (horloge déréglée).
+    pub forged: Vec<String>,
+    /// Vrais sites que le réseau envoie vers une adresse privée.
+    pub hijacked: Vec<String>,
+    /// Une page non chiffrée est arrivée changée.
+    pub altered: bool,
+    /// Sites joints normalement.
+    pub good: u32,
+}
+
+/// Détournement relevé par le test. Une page de connexion (hôtel, café) détourne
+/// aussi tout avant l'inscription : ce n'est pas un piège.
+fn hijack(l: &Link) -> Option<LinkVerdict> {
+    let p = l.probe.as_ref()?;
+    let v = |level, title: &str, detail: String| Some(LinkVerdict { level, title: title.into(), detail });
+    let bad = !p.forged.is_empty() || !p.hijacked.is_empty() || p.altered;
+    if bad && (l.captive || p.good == 0 && p.altered) {
+        return v("info", "Ce réseau attend une inscription", "Il retient toutes vos connexions jusqu'à ce que vous passiez sa page d'accueil. N'y tapez jamais un mot de passe que vous utilisez ailleurs, puis refaites le test.".into());
+    }
+    if let Some(e) = p.forged.first() {
+        let e = if e.is_empty() { String::new() } else { format!(" (faux certificat au nom de « {} »)", e.chars().take(80).collect::<String>()) };
+        return v("danger", "Ce réseau ouvre vos connexions chiffrées", format!("Quelqu'un se place entre vous et les sites{e}. Quittez ce réseau tout de suite, et n'acceptez aucun avertissement de certificat. Seul un réseau d'entreprise ou d'école peut le faire en vous l'ayant dit."));
+    }
+    if let Some(h) = p.hijacked.first() {
+        return v("danger", "Ce réseau envoie de fausses adresses", format!("Il mène {h} vers un appareil du réseau au lieu du vrai site. Quittez-le : une fausse page de banque pourrait s'afficher à la place de la vraie."));
+    }
+    if p.altered {
+        return v("attention", "Ce réseau modifie des pages", "Une page non chiffrée est arrivée changée. Utilisez seulement des sites en « https » ici, et évitez la banque et le mobile money.".into());
+    }
+    None
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -254,6 +293,9 @@ pub struct LinkVerdict {
 
 pub fn link(l: &Link) -> LinkVerdict {
     let v = |level, title: &str, detail: &str| LinkVerdict { level, title: title.into(), detail: detail.into() };
+    if let Some(h) = hijack(l) {
+        return h;
+    }
     let proxy = l.proxy.as_deref().filter(|p| !p.is_empty());
     let wifi = l.transport == "wifi";
     let weak = wifi && matches!(l.security.as_deref(), Some("ouvert" | "wep"));
@@ -403,5 +445,18 @@ mod tests {
         assert_eq!(link(&l("mobile", None)).level, "ok");
         let p = |cas| link(&Link { proxy: Some("192.0.2.1:8080".into()), user_cas: Some(cas), ..l("wifi", Some("protege")) }).level;
         assert_eq!((p(0), p(1)), ("attention", "danger"));
+    }
+
+    #[test]
+    fn trapped_networks() {
+        let r = |captive, probe| link(&Link { transport: "wifi".into(), security: Some("protege".into()), captive, probe: Some(probe), ..Default::default() });
+        let forged = || Probe { forged: vec!["Faux".into()], good: 1, ..Default::default() };
+        assert_eq!(r(false, forged()).level, "danger");
+        assert!(r(false, forged()).detail.contains("« Faux »"));
+        assert_eq!(r(true, forged()).level, "info");
+        assert_eq!(r(false, Probe { hijacked: vec!["a.com".into()], ..Default::default() }).level, "danger");
+        assert_eq!(r(false, Probe { altered: true, good: 2, ..Default::default() }).level, "attention");
+        assert_eq!(r(false, Probe { altered: true, forged: vec![String::new()], ..Default::default() }).level, "info");
+        assert_eq!(r(false, Probe::default()).level, "ok");
     }
 }

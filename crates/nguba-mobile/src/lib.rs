@@ -16,7 +16,9 @@ mod jni_api;
 pub mod manifest;
 pub mod message;
 pub mod network;
+pub mod qr;
 pub mod sites;
+pub mod vault;
 pub mod wiretap;
 
 use app::{AppReport, Context};
@@ -135,6 +137,12 @@ impl Core {
     pub fn check_message(&self, text: &str) -> message::MessageReport {
         let l = self.get();
         message::check(text, &l.sites, &l.indicators)
+    }
+
+    /// Contenu d'un QR code : où mène-t-il ?
+    pub fn check_qr(&self, text: &str) -> qr::QrReport {
+        let l = self.get();
+        qr::check(text, &l.sites, &l.indicators)
     }
 
     /// Analyse un fichier ; `None` s'il est sain.

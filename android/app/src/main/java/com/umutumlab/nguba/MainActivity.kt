@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
@@ -17,6 +18,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -84,6 +86,16 @@ class MainActivity : Activity() {
         envoyer("retour")
     }
 
+    override fun onStart() {
+        super.onStart()
+        Coffre.revenir()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Coffre.quitter(choix)
+    }
+
     override fun onDestroy() {
         appels.shutdown()
         web.destroy()
@@ -101,9 +113,10 @@ class MainActivity : Activity() {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             if (i.getBooleanExtra("essai_analyse", false)) Analyse.lancer(true)
             if (i.getBooleanExtra("essai_reseau", false)) activerReseau()
+            if (i.getBooleanExtra("essai_alarme", false)) AlarmeService.demarrer(this)
             if (i.getBooleanExtra("essai_ecoute", false)) appels.execute {
                 NgubaApp.noyau()
-                val r = runCatching { "ecoute ${Telephone.ecoute()}\nreseau ${Reseau.resume().getJSONObject("liaison")}\ncomptes ${Comportements.comptes()}\nmaj ${MisesAJour.chercher()}\nmessage ${Noyau.message(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")}" }
+                val r = runCatching { "ecoute ${Telephone.ecoute()}\nreseau ${Reseau.resume().getJSONObject("liaison")}\ncomptes ${Comportements.comptes()}\nmaj ${MisesAJour.chercher()}\npiege ${Piege.tester(Reseau.reseauReel()!!)} ${Piege.tester(Reseau.reseauReel()!!, listOf("self-signed.badssl.com"))} ${Piege.tester(Reseau.reseauReel()!!, listOf("expired.badssl.com"))}\ncoffre ${essaiCoffre()}\nmessage ${Noyau.message(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")}" }
                 File(filesDir, "essai.txt").writeText(r.getOrElse { "erreur $it" })
             }
         }
@@ -116,6 +129,21 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         val fichier = if (i.action == Intent.ACTION_SEND) i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
         if (fichier != null) verifier(fichier) else if (!texte.isNullOrBlank()) envoyer("message", texte.take(20_000))
+    }
+
+    /** Aller-retour dans un coffre provisoire (version d'essai seulement). */
+    private fun essaiCoffre(): String {
+        val d = File(cacheDir, "essai-coffre").apply { deleteRecursively() }
+        val (a, b) = File(cacheDir, "essai.a") to File(cacheDir, "essai.b")
+        a.writeBytes(ByteArray(300_000) { (it * 7).toByte() })
+        Noyau.lire(Noyau.coffreOuvrir(d.path, "essai de coffre", true))
+        val id = Noyau.objet(Noyau.coffreAjouter(a.path, "a.jpg", "image/jpeg", 1)).getString("id")
+        Noyau.lire(Noyau.coffreFermer())
+        val refuse = runCatching { Noyau.lire(Noyau.coffreOuvrir(d.path, "mauvais mot", false)) }.isFailure
+        Noyau.lire(Noyau.coffreOuvrir(d.path, "essai de coffre", false))
+        Noyau.lire(Noyau.coffreExtraire(id, b.path))
+        Noyau.lire(Noyau.coffreFermer())
+        return if (refuse && a.readBytes().contentEquals(b.readBytes())) "intact" else "abîmé"
     }
 
     private fun verifier(uri: Uri) {
@@ -131,11 +159,70 @@ class MainActivity : Activity() {
     @Deprecated("API simple, sans dépendance AndroidX")
     override fun onActivityResult(code: Int, resultat: Int, data: Intent?) {
         super.onActivityResult(code, resultat, data)
+        choix = false
+        if (code == LIRE_QR) data?.getStringExtra(QrActivity.TEXTE)?.let { t ->
+            if (resultat == RESULT_OK) montrerQr(t) else envoyer("bulle", t)
+        }
+        if (code == IMAGE_QR && resultat == RESULT_OK) data?.data?.let { u ->
+            appels.execute { runCatching { lireImage(u) }.getOrNull()?.let(::montrerQr) ?: envoyer("bulle", "Aucun QR code lisible dans cette image") }
+        }
+        if (code == AJOUTER && resultat == RESULT_OK && data != null) {
+            val l = data.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
+            appels.execute {
+                val r = runCatching { Coffre.ajouter(l) { envoyer("bulle", "Chiffrement ${it + 1} sur ${l.size}") } }
+                envoyer("bulle", r.getOrElse { it.message ?: "Ajout impossible" })
+                envoyer("retour")
+            }
+        }
         if (code == CHOISIR && resultat == RESULT_OK) data?.data?.let(::verifier)
         if (code == ACCORD_VPN) {
             if (resultat == RESULT_OK) reseauAccorde() else envoyer("bulle", "Sans votre accord, la protection réseau reste arrêtée")
         }
     }
+
+    private fun montrerQr(texte: String) = appels.execute {
+        NgubaApp.noyau()
+        runCatching { Noyau.objet(Noyau.qrVerifier(texte)) }.onSuccess { envoyer("qr", it) }.onFailure { envoyer("bulle", "QR code illisible") }
+    }
+
+    private fun lireImage(u: Uri): String? {
+        if (u.scheme != "content") return null
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, o) }
+        o.inSampleSize = generateSequence(1) { it * 2 }.first { maxOf(o.outWidth, o.outHeight) / it <= 2000 }
+        o.inJustDecodeBounds = false
+        val b = contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, o) } ?: return null
+        val p = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        // Un fond transparent compte comme blanc.
+        val gris = ByteArray(p.size) { i -> p[i].let { c -> if (Color.alpha(c) < 128) 255 else (Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c)) / 10 }.toByte() }
+        return Noyau.lire(Noyau.qrLire(gris, b.width, b.height, b.width)) as String?
+    }
+
+    private fun scanner() {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+            return requestPermissions(arrayOf(android.Manifest.permission.CAMERA), CAMERA)
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, QrActivity::class.java), LIRE_QR)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, droits: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, droits, r)
+        if (code != CAMERA || r.isEmpty()) return
+        if (r[0] == PackageManager.PERMISSION_GRANTED) scanner() else envoyer("bulle", "Sans l'appareil photo, choisissez une image du QR code")
+    }
+
+    private fun choisir(type: String, code: Int, plusieurs: Boolean = false) {
+        choix = true
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, plusieurs), code) }
+            .onFailure { choix = false; envoyer("bulle", "Aucun gestionnaire de fichiers") }
+    }
+
+    /** Vrai pendant qu'une autre application sert à choisir un fichier. */
+    private var choix = false
+
+    /** Les écrans du coffre n'apparaissent ni dans les captures ni dans les applications récentes. */
+    private fun discret(oui: Boolean) = if (oui) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
     /** Envoie un évènement à l'interface (gardé jusqu'à ce qu'elle soit prête). */
     private fun envoyer(nom: String, valeur: Any? = null) = runOnUiThread {
@@ -209,15 +296,36 @@ class MainActivity : Activity() {
             }
             "ecoute" -> { NgubaApp.noyau(); return Telephone.ecoute() }
             "composer" -> runOnUiThread { composer(a.getString("code")) }
+            "scannerQr" -> runOnUiThread(::scanner)
+            "imageQr" -> runOnUiThread { choisir("image/*", IMAGE_QR) }
+            "ouvrirLien" -> {
+                val u = Uri.parse(a.getString("adresse"))
+                require(u.scheme?.lowercase() in setOf("http", "https")) { "adresse refusée" }
+                runOnUiThread { runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }.onFailure { envoyer("bulle", "Aucun navigateur") } }
+            }
+            "testerReseau" -> { NgubaApp.noyau(); return Reseau.tester() }
+            "discret" -> runOnUiThread { discret(a.getBoolean("oui")) }
+            "coffre" -> { NgubaApp.noyau(); return Coffre.etat() }
+            "coffreOuvrir" -> Coffre.ouvrir(a.getString("motDePasse"), a.getBoolean("creer"))
+            "coffreFermer" -> Coffre.fermer()
+            "coffreAjouter" -> runOnUiThread { choisir("*/*", AJOUTER, true) }
+            "coffreOriginaux" -> return if (a.getBoolean("supprimer")) Coffre.supprimerOriginaux() else { Coffre.garderOriginaux(); null }
+            "coffreVoir" -> {
+                val p = Coffre.pages(a.getString("id"), a.getString("type"), resources.displayMetrics.widthPixels.coerceAtMost(1440))
+                runOnUiThread { if (!isFinishing) Coffre.montrer(this, p) }
+            }
+            "coffreSortir" -> return Coffre.sortir(a.getString("id"), a.getString("nom"))
+            "coffreSupprimer" -> Coffre.supprimer(a.getString("id"))
+            "coffreSauvegarder" -> return Coffre.sauvegarder()
+            "coffreReprendre" -> Coffre.reprendre()
+            "alarme" -> return JSONObject().put("phase", AlarmeService.phase).put("verrouillage", AlarmeService.verrouillage(this))
+            "alarmeActiver" -> runOnUiThread { if (a.getBoolean("oui")) AlarmeService.demarrer(this) else AlarmeService.arreter(this) }
             "journal" -> return Memoire.lignesJournal()
             "confiance" -> Memoire.faireConfiance(paquet(), a.getBoolean("oui"))
             "desinstaller" -> runOnUiThread { runCatching { startActivity(Analyse.intentionDesinstaller(paquet())) } }
             "reglagesApplication" -> runOnUiThread { ouvrir(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, paquet()) }
             "majSignatures" -> return MisesAJour.chercher()
-            "choisirFichier" -> runOnUiThread {
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), CHOISIR)
-            }
+            "choisirFichier" -> runOnUiThread { choisir("*/*", CHOISIR) }
             "quarantaine" -> { NgubaApp.noyau(); return Noyau.liste(Noyau.quarantaineListe()) }
             "isoler" -> {
                 val r = Noyau.objet(Noyau.quarantaineAjouter(a.getString("chemin"), a.getString("motif")))
@@ -297,7 +405,7 @@ class MainActivity : Activity() {
             .put("derniereAnalyse", Memoire.derniereAnalyse.ifEmpty { null }?.let(::JSONObject) ?: JSONObject.NULL)
             .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
             .put("derniereMaj", Memoire.derniereMaj)
-            .put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
+            .put("coffreOuvert", Coffre.ouvert).put("alarme", AlarmeService.phase).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
             .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
                 .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
             .put("autorisations", JSONObject()
@@ -332,6 +440,7 @@ class MainActivity : Activity() {
                     requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
                 } else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
             "utilisation" -> ouvrir(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            "verrouillage" -> ouvrir(android.app.admin.DevicePolicyManager.ACTION_SET_NEW_PASSWORD)
             "restriction" -> ouvrir(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageName)
             "batterie" -> ouvrir(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         }
@@ -371,6 +480,10 @@ class MainActivity : Activity() {
     companion object {
         private const val CHOISIR = 7
         private const val ACCORD_VPN = 8
+        private const val LIRE_QR = 9
+        private const val IMAGE_QR = 10
+        private const val AJOUTER = 11
+        private const val CAMERA = 12
         /** Renvoi d'appel : voir s'il existe, puis tout annuler. */
         private val CODES = setOf("*#21#", "*#62#", "##002#")
     }

@@ -188,18 +188,30 @@ pub fn check(text: &str, sites: &Sites, known: &Indicators) -> MessageReport {
     if text.contains('*') && text.split_whitespace().any(|w| w.starts_with(['*', '#']) && w.trim_end_matches(['.', ',']).ends_with('#') && w.chars().filter(char::is_ascii_digit).count() >= 2) {
         add("attention", "Il contient un code à composer. Certains codes envoient de l'argent ou renvoient vos appels : ne le composez pas sans savoir à quoi il sert.".into());
     }
-    let count = |l: &str| reasons.iter().filter(|r| r.level == l).count();
-    // Deux signes différents valent plus que chacun séparément.
-    let level = if count("danger") > 0 || count("attention") >= 3 { "danger" } else if count("attention") > 0 { "attention" } else { "info" };
-    reasons.sort_by_key(|r| ["danger", "attention", "info"].iter().position(|x| *x == r.level));
-    let (title, advice) = match level {
-        "danger" => ("Très probablement une arnaque", "N'ouvrez pas le lien, ne répondez pas et supprimez le message. Si vous avez déjà donné un code, prévenez tout de suite votre banque ou votre opérateur."),
-        "attention" => ("Méfiez-vous", "En cas de doute, contactez l'expéditeur par un numéro ou un site que vous connaissez déjà, jamais par le lien du message."),
-        _ => ("Rien de suspect trouvé", "Cela ne prouve pas que le message est sûr : une arnaque récente peut ne pas être connue."),
-    };
     let mut hosts: Vec<String> = links.into_iter().map(|l| l.host).collect();
     hosts.dedup();
-    MessageReport { level, title, advice, hosts, reasons }
+    MessageReport::new(hosts, reasons)
+}
+
+impl MessageReport {
+    fn new(hosts: Vec<String>, mut reasons: Vec<Reason>) -> Self {
+        let count = |l: &str| reasons.iter().filter(|r| r.level == l).count();
+        // Deux signes différents valent plus que chacun séparément.
+        let level = if count("danger") > 0 || count("attention") >= 3 { "danger" } else if count("attention") > 0 { "attention" } else { "info" };
+        reasons.sort_by_key(|r| ["danger", "attention", "info"].iter().position(|x| *x == r.level));
+        let (title, advice) = match level {
+            "danger" => ("Très probablement une arnaque", "N'ouvrez pas le lien, ne répondez pas et supprimez le message. Si vous avez déjà donné un code, prévenez tout de suite votre banque ou votre opérateur."),
+            "attention" => ("Méfiez-vous", "En cas de doute, contactez l'expéditeur par un numéro ou un site que vous connaissez déjà, jamais par le lien du message."),
+            _ => ("Rien de suspect trouvé", "Cela ne prouve pas que le message est sûr : une arnaque récente peut ne pas être connue."),
+        };
+        Self { level, title, advice, hosts, reasons }
+    }
+
+    /// Même avis, avec une raison de plus.
+    pub(crate) fn with(mut self, reason: Reason) -> Self {
+        self.reasons.push(reason);
+        Self::new(self.hosts, self.reasons)
+    }
 }
 
 #[cfg(test)]

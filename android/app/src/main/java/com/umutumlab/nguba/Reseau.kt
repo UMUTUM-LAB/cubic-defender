@@ -148,6 +148,7 @@ object Reseau {
             }
         }
         return JSONObject().put("active", GardeReseau.active).put("obstacle", obstacle() ?: JSONObject.NULL)
+            .put("teste", essai?.let { it.first == reseauReel() } == true)
             .put("identifiable", Build.VERSION.SDK_INT >= 29).put("autorisee", VpnService.prepare(ctx) == null)
             .put("liaison", Noyau.objet(Noyau.liaison(liaison().toString()))).put("applications", applications)
     }
@@ -190,6 +191,19 @@ object Reseau {
             .put("proxy", relais() ?: JSONObject.NULL)
             .put("user_cas", runCatching(::certificatsAjoutes).getOrNull() ?: JSONObject.NULL)
             .put("other_vpn", caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
+            .put("probe", essai?.takeIf { it.first == reseauReel() }?.second ?: JSONObject.NULL)
+    }
+
+    /** Dernier test du réseau (voir [Piege]), valable tant que le téléphone y reste. */
+    @Volatile private var essai: Pair<Network, JSONObject>? = null
+
+    /** Cherche un piège sur le réseau utilisé. Quelques secondes ; pas sur le fil d'affichage. */
+    fun tester(): JSONObject {
+        val n = reseauReel() ?: throw java.io.IOException("Le téléphone n'est relié à aucun réseau")
+        val r = Piege.tester(n)
+        if (r.getInt("good") == 0 && r.getJSONArray("forged").length() == 0 && !r.getBoolean("altered")) throw java.io.IOException("Internet ne répond pas : test impossible")
+        essai = n to r
+        return Noyau.objet(Noyau.liaison(liaison().toString()))
     }
 
     /** Protection du Wi-Fi : Android ne la donne sans la position que depuis la version 12. */
@@ -225,10 +239,13 @@ object Reseau {
     private fun verifierLiaison() {
         try {
             NgubaApp.noyau()
+            // Seuls les Wi-Fi sont testés d'office ; une panne d'Internet n'est pas une alerte.
+            if (cm.getNetworkCapabilities(reseauReel())?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) runCatching { tester() }
             val v = Noyau.objet(Noyau.liaison(liaison().toString()))
             if (v.getString("level") !in setOf("attention", "danger")) return
             val titre = v.getString("title")
-            if (!Memoire.nouvelleAlerte("liaison $titre", 12 * HEURE)) return
+            // Un réseau piégé est signalé à chaque fois qu'on le rejoint.
+            if (!Memoire.nouvelleAlerte("liaison $titre", if (v.getString("level") == "danger") HEURE / 6 else 12 * HEURE)) return
             Memoire.journal(v.getString("level"), titre, v.getString("detail"))
             Alertes.prevenir(ctx, "liaison", titre, v.getString("detail"), "reseau")
         } catch (e: Exception) {

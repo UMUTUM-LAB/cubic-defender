@@ -14,6 +14,11 @@ const VUES = [
   ['17-ecoute-danger', 'alerte', 'cobalt', 'ecoute'], ['18-ecoute-ok', 'ok', 'cobalt', 'ecoute'], ['19-ecoute-en-cours', 'analyse', 'clair', 'ecoute'],
   ['20-message', 'alerte', 'cobalt', 'message', 'Orange Money : félicitations, vous avez gagné 50 000 F ! http://orange-money-promo.example'], ['21-comptes', 'alerte', 'cobalt', 'comptes'], ['22-comptes-ok', 'ok', 'clair', 'comptes'],
   ['23-serveur', 'alerte', 'violet', 'serveur', { nom: 'orange-money-promo.example', du: "d'un site d'arnaque connu" }],
+  ['24-qr', 'ok', 'cobalt', 'qr'], ['25-qr-danger', 'alerte', 'cobalt', 'qr', { level: 'danger', title: 'QR code dangereux', advice: 'Ne l\'ouvrez pas. S\'il est collé dans un lieu public ou sur une facture, prévenez le responsable : les escrocs recouvrent les vrais codes.', hosts: ['orange-money-promo.example'], reasons: [{ level: 'danger', text: 'orange-money-promo.example est un site d\'arnaque connu.' }], text: 'http://orange-money-promo.example/gagner', kind: 'site' }],
+  ['26-qr-ok', 'ok', 'clair', 'qr', { level: 'info', title: 'Rien de suspect trouvé', advice: 'Cela ne prouve pas que le code est sûr. Lisez l\'adresse avant d\'ouvrir.', hosts: ['exemple.org'], reasons: [], text: 'https://exemple.org/menu', open: 'https://exemple.org/menu', kind: 'site' }],
+  ['27-coffre-nouveau', 'ok', 'cobalt', 'coffre'], ['28-coffre-ferme', 'analyse', 'cobalt', 'coffre'], ['29-coffre-ouvert', 'alerte', 'cobalt', 'coffre'],
+  ['30-coffre-element', 'alerte', 'violet', 'element', { id: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 840e3, added: 1766500000 }],
+  ['31-alarme', 'ok', 'cobalt', 'alarme'], ['32-alarme-armee', 'alerte', 'cobalt', 'alarme'],
 ];
 (async () => {
   const b = await chromium.launch();

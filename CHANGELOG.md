@@ -3,6 +3,13 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.28.0 — 24/12/2026 — QR codes, Wi-Fi piégés, coffre et alarme sur Android
+
+- **QR code** : lu par l'appareil photo ou dans une image, vérifié comme un message. Nguba montre où il mène et n'ouvre rien tout seul. Il reconnaît aussi les codes qui relient à un Wi-Fi, composent un numéro ou préparent un SMS ou un paiement.
+- **Wi-Fi piégé** : à chaque Wi-Fi rejoint, ou sur demande, Nguba vérifie que les certificats, les adresses et une page témoin arrivent intacts. Une page d'inscription d'hôtel n'est pas prise pour une attaque.
+- **Coffre** : photos et documents chiffrés (XChaCha20-Poly1305, clé protégée par Argon2id), relus en entier avant de proposer de supprimer les originaux, affichés sans capture d'écran possible, avec une sauvegarde chiffrée dans Documents. Un mot de passe oublié ne peut pas être retrouvé.
+- **Alarme antivol** : sirène au maximum si le téléphone posé est déplacé ou débranché, jusqu'à son déverrouillage.
+
 ## 0.27.0 — 24/12/2026 — Arnaques et vols de comptes sur Android
 
 - **Sites d'arnaque** : 380 000 faux sites connus (Phishing.Database, licence MIT) sont bloqués quand la protection réseau est active. Les vrais sites très visités ont été retirés de la liste, et un site bloqué à tort se rouvre d'un bouton.

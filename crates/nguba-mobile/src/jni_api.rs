@@ -1,16 +1,19 @@
 //! Pont JNI : `com.umutumlab.nguba.Noyau`. Tout passe en JSON ; une erreur ou
 //! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
 
-use crate::{app::Context, behavior, device, guard, network, wiretap, Core};
+use crate::vault::Vault;
+use crate::{app::Context, behavior, device, guard, network, qr, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jbyteArray, jint, jstring};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
 use serde::Serialize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static CORE: OnceLock<Core> = OnceLock::new();
+/// Coffre ouvert ; `None` : fermé, sa clé n'est plus en mémoire.
+static VAULT: Mutex<Option<Vault>> = Mutex::new(None);
 
 type Res<T> = Result<T, String>;
 
@@ -151,6 +154,54 @@ export!(Java_com_umutumlab_nguba_Noyau_message(env, message: JString<'l>) {
 export!(Java_com_umutumlab_nguba_Noyau_comptes(env, facts: JString<'l>) {
     let l: Vec<guard::Holder> = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
     Ok(guard::assess(&l))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_qrLire(env, luma: JByteArray<'l>, width: jint, height: jint, stride: jint) {
+    let b = env.convert_byte_array(&luma).map_err(err)?;
+    let n = |v: jint| usize::try_from(v).map_err(err);
+    Ok(qr::read(&b, n(width)?, n(height)?, n(stride)?))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_qrVerifier(env, content: JString<'l>) {
+    let t = text(env, &content)?;
+    Ok(core()?.check_qr(&t))
+});
+
+fn vault<T>(f: impl FnOnce(&Vault) -> std::io::Result<T>) -> Res<T> {
+    f(VAULT.lock().map_err(err)?.as_ref().ok_or("Le coffre est fermé")?).map_err(err)
+}
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreExiste(env, dir: JString<'l>) {
+    Ok(crate::vault::exists(Path::new(&text(env, &dir)?)))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreOuvrir(env, dir: JString<'l>, password: JString<'l>, create: jboolean) {
+    let (d, p) = (text(env, &dir)?, zeroize::Zeroizing::new(text(env, &password)?));
+    let v = if create != 0 { Vault::create(Path::new(&d), &p) } else { Vault::open(Path::new(&d), &p) }.map_err(err)?;
+    *VAULT.lock().map_err(err)? = Some(v);
+    Ok(true)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreFermer(_env) {
+    *VAULT.lock().map_err(err)? = None;
+    Ok(true)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreListe(_env) { vault(|v| v.list()) });
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreAjouter(env, path: JString<'l>, name: JString<'l>, mime: JString<'l>, date: jlong) {
+    let (p, n, m) = (text(env, &path)?, text(env, &name)?, text(env, &mime)?);
+    vault(|v| v.add(Path::new(&p), &n, &m, date.max(0) as u64))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreExtraire(env, id: JString<'l>, target: JString<'l>) {
+    let (i, t) = (text(env, &id)?, text(env, &target)?);
+    vault(|v| v.extract(&i, Path::new(&t)))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_coffreSupprimer(env, id: JString<'l>) {
+    let i = text(env, &id)?;
+    vault(|v| v.delete(&i))
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_quarantaineAjouter(env, path: JString<'l>, reason: JString<'l>) {

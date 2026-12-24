@@ -58,8 +58,11 @@ if (cas === 'ok') {
     { id: 'micro', state: 'ok', title: 'Aucune utilisation cachée du micro ni de la caméra', detail: 'Sur les 7 derniers jours, tant que la surveillance était active.' },
     { id: 'reseau', state: 'inconnu', title: 'Connexions non vérifiées', detail: 'Activez la protection réseau pour voir qui contacte quel serveur.' }, ...donnees.ecoute.checks.slice(4)] });
 }
+donnees.alarme = { phase: cas === 'alerte' ? 'armee' : '', verrouillage: cas !== 'ok' };
+donnees.coffre = { ouvert: cas === 'alerte', existe: cas !== 'ok', sauvegarde: false, originaux: 2, elements: [
+  { id: '1', name: 'Carte nationale d\'identité.jpg', mime: 'image/jpeg', size: 2.4e6, added: T / 1e3 - 60 }, { id: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 840e3, added: T / 1e3 - 9e4 }] };
 const etatFictif = {
-  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.27.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.28.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
   derniereAnalyse: { date: T - 2e5, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
   reglages: { garde: true, telechargements: true, comportements: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },

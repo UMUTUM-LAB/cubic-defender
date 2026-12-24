@@ -17,6 +17,7 @@ class NgubaApp : Application() {
         instance = this
         Alertes.creerCanaux(this)
         Thread(chargement, "nguba-noyau").start()
+        Coffre.vider()
         Analyse.revoir()
         TacheQuotidienne.planifier(this)
     }

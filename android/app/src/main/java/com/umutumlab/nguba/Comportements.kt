@@ -57,7 +57,7 @@ object Comportements {
     private val ecouteCamera = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(id: String) {
             cameras.add(id)
-            if (camera == null) camera = Usage(System.currentTimeMillis()).also { plusTard(it, true, false) }
+            if (camera == null && !QrActivity.active) camera = Usage(System.currentTimeMillis()).also { plusTard(it, true, false) }
         }
 
         override fun onCameraAvailable(id: String) {
