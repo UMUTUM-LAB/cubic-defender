@@ -795,7 +795,7 @@ jobs:
           Expand-Archive "$f.zip" $f -Force
           $out = & $cli scan --sans-cache --rules $f "$PWD\target\release\nguba.exe" $svc "$PWD\target\release\nguba-ui.exe"
           $out | Write-Host
-          if ($out -match "MENACE") { throw "un de nos programmes est accusé à tort" }
+          if ($LASTEXITCODE -ne 0 -or $out -cmatch "MENACE ") { throw "un de nos programmes est accusé à tort" }
           $global:LASTEXITCODE = 0
 
       - name: Préparer le paquet
