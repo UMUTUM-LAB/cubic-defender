@@ -4,6 +4,8 @@
 
     <!-- Mises à jour des signatures (seul usage d'Internet). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Exigée depuis Android 14 pour une tâche quotidienne qui attend une connexion. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Voir les applications à analyser, et les fichiers du téléphone. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
