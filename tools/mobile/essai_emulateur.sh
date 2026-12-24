@@ -9,6 +9,8 @@ rate() {
   echo "::error::$1"
   # Dernières lignes utiles, visibles sans télécharger le journal complet.
   adb shell "ps -A | grep -E 'nguba|leurre'; run-as $P ls -l files" 2>&1 | tail -20 | sed 's/^/::error::/' || true
+  adb shell dumpsys activity exit-info $P 2>/dev/null | grep -E "reason=|description=" | head -6 | sed 's/^/::error::/' || true
+  adb logcat -b crash -d -v brief | tail -40 | sed 's/^/::error::/' || true
   adb logcat -d -v brief | grep -iE "nguba|leurre|FATAL|lowmemory|libc  " | grep -v StrictMode | tail -25 | sed 's/^/::error::/' || true
   adb exec-out screencap -p > "$CAP/echec.png" || true
   exit 1
@@ -31,9 +33,11 @@ adb install -g "$1"
 [ "$API" -lt 30 ] || adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
 adb shell appops set $P GET_USAGE_STATS allow
 adb shell settings put global animator_duration_scale 0
-adb shell am start -W -n $P/.MainActivity
+DEPART=$(adb shell am start -W -n $P/.MainActivity 2>&1 | tr '\n' ' '); echo "$DEPART"
 # Le noyau écrit son cache de règles une fois chargé.
-for i in $(seq 420); do adb shell run-as $P ls files | grep -q rules.cache && break; sleep 1; [ "$i" -lt 420 ] || rate "ÉCHEC : le noyau n'a pas démarré"; done
+for i in $(seq 420); do adb shell run-as $P ls files | grep -q rules.cache && break; sleep 1
+  [ -n "$(adb shell pidof $P)" ] || [ "$i" -lt 30 ] || rate "ÉCHEC : l'application s'est arrêtée au démarrage ($DEPART)"
+  [ "$i" -lt 420 ] || rate "ÉCHEC : le noyau n'a pas démarré"; done
 note "OK : noyau démarré en moins de $i s (API $API, $(adb shell getprop ro.product.cpu.abi))"
 capture 1-accueil
 
