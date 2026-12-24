@@ -48,6 +48,8 @@ class GardeService : Service() {
     private val supports = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             val d = File(i.data?.path ?: return)
+            // Le stockage interne est annoncé de la même façon.
+            if (d.startsWith(Environment.getExternalStorageDirectory())) return
             if (i.action != Intent.ACTION_MEDIA_MOUNTED) return Analyse.supportRetire(d)
             // Au démarrage du téléphone, la carte mémoire est montée aussi : l'analyse de nuit s'en charge.
             if (Memoire.telechargements && Analyse.accesFichiers() && SystemClock.elapsedRealtime() > 180_000) Analyse.support(d)
@@ -188,7 +190,8 @@ class TacheQuotidienne : JobService() {
                 }
             }
             runCatching { Telephone.bilan() }
-            if (Memoire.garde) Analyse.lancer(complete = false, automatique = true)
+            // Inutile juste après une analyse complète, comme celle de la nuit.
+            if (Memoire.garde && !Analyse.completeRecente()) Analyse.lancer(complete = false, automatique = true)
             // L'analyse est la tâche suivante de la même file : la fin est annoncée après elle.
             NgubaApp.fond.execute { jobFinished(p, false) }
         }

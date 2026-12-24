@@ -148,6 +148,11 @@ object Analyse {
         if (supportEnCours == racine) Noyau.annuler()
     }
 
+    fun completeRecente(): Boolean {
+        val d = JSONObject(Memoire.derniereAnalyse.ifEmpty { return false })
+        return d.getBoolean("complete") && !d.getBoolean("arretee") && System.currentTimeMillis() - d.getLong("date") in 0 until 12 * 3_600_000L
+    }
+
     /** Nombre d'éléments qui demandent l'attention de l'utilisateur. */
     fun alertes(): Int {
         val confiance = Memoire.confiance

@@ -139,6 +139,11 @@ else
   adb shell am start -n $P/.MainActivity --ez essai_analyse true
 fi
 capture 3-analyse
+# La vérification quotidienne d'Android peut démarrer juste avant l'appui : « Arrêter » a alors pris la place du bouton.
+if lire journal.json | grep -q "Analyse rapide arrêtée"; then
+  note "Appui tombé sur « Arrêter » pendant la vérification quotidienne : analyse complète relancée"
+  adb shell am start -n $P/.MainActivity --ez essai_analyse true
+fi
 attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
 note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
 capture 4-fin
@@ -282,13 +287,13 @@ for i in $(seq 120); do [ "$(lire journal.json | grep -o "Analyse complète term
 sleep 1
 DERNIERE=$(adb shell run-as $P cat shared_prefs/reglages.xml | grep -o 'derniereAnalyse">[^<]*' | sed 's/&quot;/"/g')
 note "Analyse de nuit : $DERNIERE"
-echo "$DERNIERE" | grep -q '"inchanges":[1-9]' || rate "ÉCHEC : aucun fichier inchangé sauté"
+echo "$DERNIERE" | grep -q '"complete":true.*"inchanges":[1-9]' || rate "ÉCHEC : aucun fichier inchangé sauté"
 note "OK : fichiers inchangés sautés"
 adb shell dumpsys jobscheduler $P 2>/dev/null | grep -q "TacheNuit" || rate "ÉCHEC : analyse de nuit non planifiée"
 # APK reçue : avis avant l'installation, dans Téléchargements puis dans un dossier apparu ensuite.
 adb push "$2" /sdcard/Download/recue.apk >/dev/null
-attendre 90 journal.json "recue.apk\|APK vérifiée" "APK reçue vérifiée avant l'installation"
-adb shell dumpsys notification --noredact 2>/dev/null | grep -m1 -E "Avant d.installer|APK vérifiée|N.installez pas" | cut -c1-200 | while read -r t; do note "Notification : $t"; done
+attendre 90 journal.json "recue.apk\|APK vérifiée : WhatsApp" "APK reçue vérifiée avant l'installation"
+adb shell dumpsys notification --noredact 2>/dev/null | grep -m1 -E "Avant d.installer|APK vérifiée|N.installez pas" | cut -c1-200 | while read -r t; do note "Notification : $t"; done || true
 adb shell mkdir -p /sdcard/Xender/app
 adb push /tmp/eicar.com /sdcard/Xender/app/partage.com >/dev/null
 attendre 120 journal.json "partage.com" "fichier reçu par Xender vérifié"
@@ -313,6 +318,7 @@ if [ "$API" -ge 30 ]; then
   DISQUE=$(adb shell sm list-disks | tr -d '\r' | head -1)
   [ -z "$DISQUE" ] || adb shell sm partition "$DISQUE" public || true
   for _ in $(seq 40); do lire journal.json | grep -q "Clé USB ou carte" && break; sleep 1; done
+  lire journal.json | grep -q 'Clé USB ou carte[^}]*[1-9][0-9]* fichier(s) à vérifier' && rate "ÉCHEC : le stockage interne est pris pour une clé USB"
   note "Clé USB imitée : $(lire journal.json | grep -o 'Clé USB ou carte[^}]*' | tail -1) ; volumes : $(adb shell sm list-volumes all | tr '\r\n' '  ' | cut -c1-200)"
 fi
 
