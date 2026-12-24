@@ -9,6 +9,8 @@ rate() {
   echo "::error::$1"
   # Dernières lignes utiles, visibles sans télécharger le journal complet.
   adb shell "ps -A | grep -E 'nguba|leurre'; run-as $P ls -l files" 2>&1 | tail -20 | sed 's/^/::error::/' || true
+  adb shell appops get $P | tr '\n' ';' | cut -c1-600 | sed 's/^/::error::/' || true
+  adb shell ls -la /sdcard/Download 2>&1 | sed 's/^/::error::/' || true
   adb shell dumpsys activity exit-info $P 2>/dev/null | grep -E "reason=|description=" | head -6 | sed 's/^/::error::/' || true
   adb logcat -b crash -d -v brief | tail -40 | sed 's/^/::error::/' || true
   adb logcat -d -v brief | grep -E "ActivityManager|ActivityTaskManager|WindowManager" | grep nguba | tail -15 | sed 's/^/::error::/' || true
@@ -31,7 +33,7 @@ adb uninstall $P >/dev/null 2>&1 || true
 adb uninstall com.exemple.leurre >/dev/null 2>&1 || true
 adb logcat -c || true
 adb install -g "$1"
-[ "$API" -lt 30 ] || adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+[ "$API" -lt 30 ] || adb shell appops set --uid $P MANAGE_EXTERNAL_STORAGE allow
 adb shell appops set $P GET_USAGE_STATS allow
 adb shell settings put global animator_duration_scale 0
 # Android 15 : les services finissent de démarrer bien après la fin annoncée.
