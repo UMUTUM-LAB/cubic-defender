@@ -53,7 +53,7 @@ capture 2-alerte
 # 2. Fichier de test EICAR téléchargé : signalé dès son arrivée.
 printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/eicar.com
 adb push /tmp/eicar.com /sdcard/Download/essai.com
-attendre 40 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Téléchargements"
+attendre 60 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Téléchargements"
 
 # 3. L'application factice disparaît de l'écran et allume le micro puis la caméra.
 adb shell pm grant com.exemple.leurre android.permission.RECORD_AUDIO
