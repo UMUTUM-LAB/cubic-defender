@@ -25,7 +25,7 @@ impl Sites {
     fn parse(data: Cow<'static, [u8]>) -> io::Result<Self> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "liste de sites illisible");
         let body = data.get(HEADER..).ok_or_else(invalid)?;
-        if !data.starts_with(MAGIC) || body.len() % LEN != 0 || !body.chunks_exact(LEN).is_sorted() {
+        if !data.starts_with(MAGIC) || body.len() % LEN != 0 || !body.as_chunks::<LEN>().0.is_sorted() {
             return Err(invalid());
         }
         let version = u64::from_le_bytes(data[8..HEADER].try_into().expect("longueur fixe"));

@@ -42,13 +42,29 @@ pub fn decoy_file() -> PathBuf {
     data_dir().join("decoys.json")
 }
 
+/// Charge la posture et efface, une seule fois, les programmes retenus à tort
+/// avant la 0.24.2 : un logiciel d'archives comme 7-Zip était pris pour un
+/// rançongiciel et aurait été arrêté à chaque lancement pendant un an. Un vrai
+/// rançongiciel oublié ici est de nouveau reconnu à son comportement.
+fn load_posture(file: &Path) -> Posture {
+    let mut p = Posture::load(file);
+    if p.revision < 1 {
+        p.revision = 1;
+        p.learned.retain(|l| l.reason != RANSOMWARE_STOPPED && !(l.kind == "exe_sha256" && nguba_engine::allow::is_own_program(&l.value)));
+        let _ = p.save(file);
+    }
+    p
+}
+
+const RANSOMWARE_STOPPED: &str = "rançongiciel arrêté";
+
 /// Bouclier partagé par toute la protection.
 pub fn global() -> Arc<Shield> {
     static S: OnceLock<Arc<Shield>> = OnceLock::new();
     S.get_or_init(|| {
         let (pf, df) = (posture_file(), decoy_file());
         Arc::new(Shield {
-            posture: Mutex::new(Posture::load(&pf)),
+            posture: Mutex::new(load_posture(&pf)),
             decoys: RwLock::new(DecoySet::load(&df)),
             posture_file: pf,
             decoy_file: df,
@@ -70,7 +86,7 @@ fn base(p: &str) -> String {
 
 /// Programme qu'il est raisonnable de retenir comme coupable : hors de
 /// Windows, pas un interpréteur, pas un agent d'IA (outil de l'utilisateur
-/// qui a pu être manipulé), et non signé.
+/// qui a pu être manipulé), non signé et non autorisé par l'utilisateur.
 pub fn learnable(image: &str) -> bool {
     if image.is_empty() || under_windows(image) || nguba_behavior::agentic::is_ai_agent(image, "") {
         return false;
@@ -79,7 +95,7 @@ pub fn learnable(image: &str) -> bool {
     if b.starts_with("nguba") || matches!(b.as_str(), "python.exe" | "python3.exe" | "node.exe" | "java.exe" | "javaw.exe" | "pwsh.exe" | "bash.exe" | "explorer.exe") {
         return false;
     }
-    !nguba_privacy::signature::check_cached(Path::new(image)).is_trusted()
+    !nguba_privacy::signature::check_cached(Path::new(image)).is_trusted() && !nguba_engine::allow::contains_file(&data_dir(), Path::new(image))
 }
 
 impl Shield {
@@ -109,6 +125,11 @@ impl Shield {
         if image.is_empty() || under_windows(image) {
             return None;
         }
+        let reason = self.learned_reason(image)?;
+        (!nguba_engine::allow::contains_file(&data_dir(), Path::new(image))).then_some(reason)
+    }
+
+    fn learned_reason(&self, image: &str) -> Option<String> {
         let by_path = self.posture.lock().unwrap().known("exe_path", image).map(|l| l.reason.clone());
         if by_path.is_some() {
             return by_path;
@@ -224,7 +245,7 @@ pub fn wrap(inner: Sink, adaptive: bool) -> Sink {
             }
             MonitorEvent::Behavior { verdict, actions, .. } if killed(actions) => {
                 if let Some(img) = &verdict.image {
-                    sh.learn_exe(&inner, &img.to_string_lossy(), "rançongiciel arrêté");
+                    sh.learn_exe(&inner, &img.to_string_lossy(), RANSOMWARE_STOPPED);
                 }
             }
             MonitorEvent::LogonAttack { finding, .. } if finding.severity != "moyenne" && finding.source.parse::<std::net::IpAddr>().is_ok() => {

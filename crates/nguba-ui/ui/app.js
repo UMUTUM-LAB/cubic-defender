@@ -696,8 +696,17 @@ async function loadQuarantine() {
     showMsg($("#q-msg"), "Erreur : " + e, true);
     $("#q-msg").dataset.load = "1";
   }
+  const allowed = await invoke("list_allowed").catch(() => []);
+  $("#q-allowed").hidden = !allowed.length;
+  $("#q-allowed-table tbody").innerHTML = allowed.map((a) => `
+      <tr>
+        <td class="date">${fmtDate(a.added)}</td>
+        <td class="path">${esc(a.path)}</td>
+        <td><span class="tag">${esc(a.rules.map((r) => r.split(":").pop()).join(", ") || "manuel")}</span></td>
+        <td class="actions"><button class="btn small" data-act="disallow" data-id="${esc(a.sha256)}">Ne plus autoriser</button></td>
+      </tr>`).join("");
 }
-$("#q-table").addEventListener("click", async (ev) => {
+for (const table of ["#q-table", "#q-allowed-table"]) $(table).addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-act]");
   if (!b) return;
   // Confirmation en deux clics, sans boîte de dialogue.

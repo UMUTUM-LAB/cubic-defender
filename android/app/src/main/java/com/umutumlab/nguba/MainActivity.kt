@@ -103,7 +103,7 @@ class MainActivity : Activity() {
             if (i.getBooleanExtra("essai_reseau", false)) activerReseau()
             if (i.getBooleanExtra("essai_ecoute", false)) appels.execute {
                 NgubaApp.noyau()
-                val r = runCatching { "ecoute ${Telephone.ecoute()}\nreseau ${Reseau.resume().getJSONObject("liaison")}" }
+                val r = runCatching { "ecoute ${Telephone.ecoute()}\nreseau ${Reseau.resume().getJSONObject("liaison")}\ncomptes ${Comportements.comptes()}\nmaj ${MisesAJour.chercher()}\nmessage ${Noyau.message(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")}" }
                 File(filesDir, "essai.txt").writeText(r.getOrElse { "erreur $it" })
             }
         }

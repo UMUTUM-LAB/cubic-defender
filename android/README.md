@@ -13,6 +13,7 @@ node tools/mobile/apercu/captures.js dossier  # captures de l'interface avec des
 - `app/` : l'application. `Noyau.kt` est le pont vers Rust, `Analyse.kt` les analyses, `Surveillance.kt` la garde permanente.
 - `Comportements.kt` : caméra, micro, nouveaux droits et envois en arrière-plan ; le verdict vient de `behavior.rs`.
 - `Reseau.kt` et `GardeReseau.kt` : protection réseau. Un VPN local ne reçoit que les questions DNS (lues et fabriquées par `network.rs`), note qui les pose et refuse les serveurs connus ; sécurité du Wi-Fi.
+- `message.rs` et `sites.rs` : liens et messages douteux, sites d'arnaque (`tools/mobile/build_sites.py`) ; `guard.rs` : droits qui permettent de voler un compte.
 - « Suis-je sur écoute ? » : faits réunis par `Telephone.kt`, réponse de `wiretap.rs`.
 - `leurre/` : application factice qui demande les droits d'un cheval de Troie et allume caméra et micro en arrière-plan, sans rien garder. Sert aux essais, jamais distribuée.
 - Familles malveillantes connues : `python3 -I tools/mobile/build_indicators.py DOSSIER_DES_DEPOTS AAAAMMJJNN crates/nguba-mobile/indicators/mobile-indicators.json`.

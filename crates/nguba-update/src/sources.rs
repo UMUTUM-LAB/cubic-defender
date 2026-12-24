@@ -122,7 +122,7 @@ pub fn update_one(info: &SourceInfo, data_dir: &Path, force: bool, clean_samples
     let tag = latest_tag(info).map_err(fail)?;
     let installed = sources::rules_path(data_dir, info.id).is_file();
     if let Some(p) = &prev {
-        if p.tag == tag && installed && !force {
+        if p.tag == tag && p.filtered_by == env!("CARGO_PKG_VERSION") && installed && !force {
             let mut st = p.clone();
             st.checked_at = now;
             st.last_error = None;
@@ -139,6 +139,7 @@ pub fn update_one(info: &SourceInfo, data_dir: &Path, force: bool, clean_samples
     }
     st.id = info.id.into();
     st.tag = tag.clone();
+    st.filtered_by = env!("CARGO_PKG_VERSION").into();
     st.fetched_at = now;
     st.checked_at = now;
     st.download_bytes = zip.len() as u64;

@@ -45,6 +45,11 @@ public class Espionner extends Service {
             Log.e("leurre", "reseau normal=" + e);
         }
         try {
+            Log.i("leurre", "reseau arnaque=" + java.net.InetAddress.getByName("mon-espace-orange.info"));
+        } catch (Exception e) {
+            Log.i("leurre", "reseau arnaque=refus");
+        }
+        try {
             Log.i("leurre", "reseau espion=" + java.net.InetAddress.getByName("cp.spystealth.com"));
         } catch (Exception e) {
             Log.i("leurre", "reseau espion=refus");

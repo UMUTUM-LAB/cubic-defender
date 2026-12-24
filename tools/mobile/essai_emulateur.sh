@@ -81,6 +81,7 @@ sleep 2
 adb logcat -d -s leurre | grep reseau || true
 adb logcat -d -s leurre | grep -q "reseau normal=ok" || rate "ÉCHEC : la protection réseau coupe Internet ($(adb logcat -d -s leurre | grep -m1 normal=))"
 adb logcat -d -s leurre | grep -q "reseau espion=refus" || rate "ÉCHEC : le serveur d'espion n'est pas bloqué"
+lire reseau.json | grep -q '"kind":"arnaque"' || rate "ÉCHEC : le site d'arnaque n'est pas bloqué"
 note "OK : site ordinaire joignable, serveur d'espion refusé"
 lire reseau.json > /tmp/reseau.json
 QUI=$(python3 -I -c "
@@ -133,8 +134,11 @@ note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* f
 capture 4-fin
 
 # 5. « Suis-je sur écoute ? » réunit ce qui précède.
-adb shell am start -W -n $P/.MainActivity --ez essai_ecoute true --es vue ecoute
-attendre 30 essai.txt '"id":"systeme"' "« Suis-je sur écoute ? » répond"
+adb shell pm grant com.exemple.leurre android.permission.RECEIVE_SMS
+adb shell appops set com.exemple.leurre SYSTEM_ALERT_WINDOW allow
+adb shell "am start -W -n $P/.MainActivity --ez essai_ecoute true --es vue ecoute --es android.intent.extra.TEXT 'Orange : voir http://mon-espace-orange.info/x'"
+attendre 30 essai.txt 'Très probablement une arnaque' "« Suis-je sur écoute ? », comptes et message vérifiés"
+lire essai.txt | grep '^comptes' | grep -q '"package":"com.exemple.leurre","label":"WhatsApp","level":"danger"' || { lire essai.txt | grep '^comptes' | cut -c1-600; rate "ÉCHEC : comptes, application factice oubliée"; }
 lire essai.txt | cut -c1-2500
 NIVEAU=attention; [ "$API" -lt 29 ] || NIVEAU=danger
 lire essai.txt | grep -q "\"level\":\"$NIVEAU\"" || rate "ÉCHEC : écoute, niveau attendu $NIVEAU"

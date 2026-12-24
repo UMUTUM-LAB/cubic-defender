@@ -172,18 +172,25 @@ impl Quarantine {
     /// Restaure un élément vers `dest` (ou son emplacement d'origine). Refuse
     /// d'écraser un fichier existant.
     pub fn restore(&self, id: &str, dest: Option<&Path>) -> io::Result<PathBuf> {
+        self.restore_with(id, dest, crate::safefs::read_with_owner)
+    }
+
+    /// `read` lit la fiche et dit si elle a été écrite par le système.
+    fn restore_with(&self, id: &str, dest: Option<&Path>, read: impl Fn(&Path) -> io::Result<(Vec<u8>, bool)>) -> io::Result<PathBuf> {
         if id.is_empty() || id.contains(['/', '\\', '.']) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "identifiant invalide"));
         }
         let meta = self.dir.join(format!("{id}.json"));
         let bin = self.dir.join(format!("{id}.bin"));
-        let entry: QuarantineEntry =
-            serde_json::from_slice(&fs::read(&meta)?).map_err(io::Error::other)?;
+        let (json, by_system) = read(&meta)?;
+        let entry: QuarantineEntry = serde_json::from_slice(&json).map_err(io::Error::other)?;
         let target = dest.map(Path::to_path_buf).unwrap_or(entry.original_path.clone());
         // Le dossier de quarantaine accepte des dépôts d'utilisateurs : un faux
         // élément pourrait viser un dossier système. Sans destination choisie
-        // explicitement, on refuse de restaurer dans un dossier protégé.
-        if dest.is_none() && is_protected_location(&target) {
+        // explicitement, on refuse de restaurer dans un dossier protégé, sauf si
+        // la fiche a été écrite par le service (un programme installé dans
+        // Program Files doit pouvoir y revenir).
+        if dest.is_none() && !by_system && is_protected_location(&target) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("{} est dans un dossier protégé : choisissez une autre destination", target.display()),
@@ -204,6 +211,14 @@ impl Quarantine {
         fs::remove_file(&bin)?;
         fs::remove_file(&meta)?;
         Ok(target)
+    }
+
+    /// Fiche d'un élément.
+    pub fn entry(&self, id: &str) -> io::Result<QuarantineEntry> {
+        if id.is_empty() || id.contains(['/', '\\', '.']) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "identifiant invalide"));
+        }
+        serde_json::from_slice(&fs::read(self.dir.join(format!("{id}.json")))?).map_err(io::Error::other)
     }
 
     /// Supprime définitivement un élément.
@@ -308,9 +323,15 @@ mod tests {
         xor(&mut payload);
         fs::write(q.dir().join("faux-1.bin"), &payload).unwrap();
         fs::write(q.dir().join("faux-1.json"), serde_json::to_vec(&entry).unwrap()).unwrap();
-        let err = q.restore("faux-1", None).unwrap_err();
+        // Fiche écrite par un utilisateur ordinaire (l'essai Windows vérifie la
+        // lecture du vrai propriétaire avec un compte standard).
+        let by = |system: bool| move |p: &Path| Ok((fs::read(p)?, system));
+        let err = q.restore_with("faux-1", None, by(false)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         assert!(!system.join("version.dll").exists());
+        // La même fiche écrite par le service : le programme revient à sa place.
+        q.restore_with("faux-1", None, by(true)).unwrap();
+        assert!(system.join("version.dll").exists());
         // Chemin relatif ou avec « .. » : refusé aussi.
         assert!(is_protected_location(Path::new("relatif.dll")));
         assert!(is_protected_location(&work.path().join("a").join("..").join("Windows").join("x.dll")));

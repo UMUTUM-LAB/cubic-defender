@@ -167,7 +167,9 @@ pub fn scan(cfg: &Config, kind: &str, reason: &str, targets: &[PathBuf], threads
                     scanned += 1;
                     if r.is_infected() {
                         threats += 1;
+                        let held = nguba_monitor::hold_back(&r.path, &r.detections);
                         let (qid, qerr) = match &vault {
+                            Some(_) if held.is_some() => (None, held),
                             Some(v) => match v.add(&r.path, &r.detections) {
                                 Ok(e) => (Some(e.id), None),
                                 Err(e) => (None, Some(e.to_string())),

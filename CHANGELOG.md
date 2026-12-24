@@ -3,6 +3,13 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.27.0 — 24/12/2026 — Arnaques et vols de comptes sur Android
+
+- **Sites d'arnaque** : 380 000 faux sites connus (Phishing.Database, licence MIT) sont bloqués quand la protection réseau est active. Les vrais sites très visités ont été retirés de la liste, et un site bloqué à tort se rouvre d'un bouton.
+- **Vérifier un message** : collez un SMS ou un lien, ou partagez-le avec Nguba depuis n'importe quelle application. Il reconnaît les sites connus, les adresses qui imitent une marque (Orange, MTN, WhatsApp, banques, livreurs), les demandes de code, les faux dépôts et les faux gains. Rien n'est ouvert, envoyé ni gardé.
+- **Mes comptes** : applications qui peuvent lire l'écran, les SMS, les notifications ou le clavier, ou s'afficher par-dessus votre banque, avec un bouton qui ouvre le réglage pour retirer chaque droit.
+- Les listes de familles et de sites se mettent à jour toutes seules une fois par jour.
+
 ## 0.26.0 — 24/12/2026 — Protection réseau et « Suis-je sur écoute ? » sur Android
 
 - **Protection réseau** (désactivée par défaut, un bouton dans « Réseau ») : un VPN qui reste dans le téléphone note quelle application contacte quel serveur et refuse les serveurs des espions et des virus connus (5 295 serveurs). Les outils honnêtes de suivi sont signalés sans être coupés. Historique de 7 jours, gardé sur le téléphone et effaçable. Le contenu des connexions n'est jamais lu. Sur Android 8 et 9, le nom de l'application n'est pas connu. Un seul VPN à la fois : c'est une limite d'Android.
@@ -26,6 +33,17 @@ Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.corre
 - **Comportements** : chaque allumage de la caméra ou du micro est noté, avec l'application probable, la durée et une alerte si elle n'est pas à l'écran ou si l'écran est éteint. Alerte aussi quand une application obtient un droit de contrôle (accessibilité, administration, notifications, SMS, clavier) ou envoie beaucoup de données en arrière-plan. Android ne donne pas le nom de l'application : Nguba le déduit avec l'accès aux données d'utilisation (Android 10 et plus pour les applications cachées).
 - **Bilan du téléphone** noté de A à E : verrouillage, correctifs, débogage USB et sans fil, root, certificats ajoutés, droits spéciaux accordés.
 - Tout est analysé sur le téléphone. Une application Android n'a pas accès aux autres programmes en cours : la surveillance des processus, le pare-feu et le Bouclier IA restent propres à Windows.
+
+## 0.24.2 — 24/12/2026 — Beaucoup moins de fausses alertes
+
+- **7-Zip n'est plus pris pour un rançongiciel.** La protection comptait tous les fichiers écrits par un programme, y compris ceux qu'il venait de créer : une décompression d'une cinquantaine de fichiers suffisait à arrêter 7-Zip et à le mettre en quarantaine. Elle suit maintenant qui a créé chaque fichier et ne compte que les fichiers *existants* modifiés, renommés ou effacés. Un fichier en cours d'écriture (encore rempli de zéros) n'est plus jugé « chiffré », `Cargo.lock` ou `yarn.lock` ne sont plus des extensions de rançongiciel, compresser des journaux ou renommer des photos `.jpeg` en `.jpg` ne déclenche plus rien.
+- Les rançongiciels restent bloqués : réécriture sur place, copie chiffrée puis effacement de l'original (mieux reconnue qu'avant, même avec une extension inconnue), renommage en plusieurs étapes, fichier-piège modifié.
+- **Nguba ne se met plus lui-même en quarantaine.** `nguba-service.exe` 0.24.1 contenait en clair des noms d'outils qu'il recherche et une règle communautaire le prenait pour Mimikatz. Ces noms et les signatures intégrées sont maintenant brouillés ou compressés, et l'exécutable 0.24.1 est reconnu par son empreinte. Les règles communautaires sont de nouveau contrôlées après chaque mise à jour du logiciel.
+- **Un fichier restauré n'est plus repris** : sortir un fichier de quarantaine l'autorise (par son empreinte : modifié, il est de nouveau analysé). Nouvelle liste « Fichiers autorisés » dans l'écran Quarantaine, avec un bouton pour retirer l'autorisation ; commandes `nguba quarantine allowed` et `nguba quarantine disallow`.
+- Un programme installé dans Program Files et mis en quarantaine par le service peut être restauré à sa place ; auparavant la restauration était refusée.
+- Les programmes retenus à tort comme « rançongiciel arrêté » par l'apprentissage sont oubliés une fois à la mise à jour : sinon 7-Zip aurait été arrêté à chaque lancement pendant un an.
+- Un fichier portant la signature valide d'un éditeur et accusé seulement par une règle communautaire est signalé, sans quarantaine automatique.
+- Un simple changement d'attribut sur un fichier-piège (logiciels de sauvegarde ou de synchronisation) n'est plus pris pour une attaque.
 
 ## 0.24.1 — 22/12/2026 — Correctif de l'écran Quarantaine
 
