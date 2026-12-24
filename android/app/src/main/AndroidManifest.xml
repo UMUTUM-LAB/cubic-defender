@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Mises à jour des signatures, et questions DNS transmises par la protection réseau. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Exigée depuis Android 14 pour une tâche quotidienne qui attend une connexion. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Savoir si le Wi-Fi utilisé est protégé par un mot de passe. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Voir les applications à analyser, et les fichiers du téléphone. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <!-- Savoir quelle application est active quand la caméra ou le micro s'allume. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <!-- Surveillance permanente et alertes. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lire un QR code, seulement quand l'utilisateur le demande. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Photo du voleur par l'alarme, seulement si l'utilisateur l'a acceptée. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- Lien avec le module « Nguba SMS » : réservé aux applications signées par la même clé. -->
+    <permission android:name="com.umutumlab.nguba.permission.INTERNE" android:protectionLevel="signature" />
+    <uses-permission android:name="com.umutumlab.nguba.permission.INTERNE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <!-- Bouton « Installer Nguba SMS » : Android demande toujours confirmation. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Alarme antivol : capteur de mouvement écran éteint, et vibration. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" />
+    <!-- Bouton « Désinstaller » (Android demande toujours confirmation). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <application
+        android:name=".NgubaApp"
+        android:allowBackup="false"
+        android:hasFragileUserData="true"
+        android:hardwareAccelerated="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Nguba"
+        android:requestLegacyExternalStorage="true"
+        android:theme="@style/Nguba"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- « Partager » un fichier vers Nguba pour l'analyser. -->
+            <intent-filter android:label="Analyser avec Nguba">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- Texte sélectionné dans une autre application : « Vérifier avec Nguba ». -->
+            <intent-filter android:label="Vérifier avec Nguba">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".GardeService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Antivirus : analyse chaque application dès son installation, les fichiers téléchargés et l'usage de la caméra et du micro" />
+        </service>
+
+        <activity
+            android:name=".QrActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <service
+            android:name=".AlarmeService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|camera">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Alarme antivol : sonne si le téléphone posé est déplacé, activée par l'utilisateur" />
+        </service>
+
+        <!-- Filtrage des appels : actif seulement si l'utilisateur choisit Nguba dans Android. -->
+        <service
+            android:name=".FiltreAppels"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name=".Relais"
+            android:authorities="com.umutumlab.nguba.relais"
+            android:exported="true"
+            android:permission="com.umutumlab.nguba.permission.INTERNE" />
+
+        <!-- Remet le module à l'installateur d'Android, et rien d'autre. -->
+        <provider
+            android:name=".ModuleJoint"
+            android:authorities="com.umutumlab.nguba.module"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- Protection réseau : VPN local, seul Android peut s'y relier. -->
+        <service
+            android:name=".GardeReseau"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".TacheQuotidienne"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".Demarrage"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

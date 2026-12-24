@@ -7,6 +7,7 @@ comme paquet de mise à jour signé.
 |---|---|---|
 | `nguba/` | Règles propres à NGUBA (dont EICAR) | Apache 2.0 |
 | `third_party/reversinglabs/` | Règles ReversingLabs (rançongiciels, chevaux de Troie...) | MIT |
+| `third_party/android/` | Applications Android malveillantes (Telekom, Volexity, WithSecure, Sekoia.io) | MIT, BSD, DRL 1.1 |
 
 `VERSION` : numéro du jeu de règles (AAAAMMJJNN). **À augmenter à chaque
 modification**, sinon les PC déjà installés ne prendront pas la mise à jour.

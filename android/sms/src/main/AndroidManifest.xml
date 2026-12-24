@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Pas d'accès à Internet : rien de ce qui est lu ici ne peut partir ailleurs que par SMS. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Défaut d'Android 8.0, corrigé en 8.1 : envoyer un SMS y exige aussi ce droit. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" android:maxSdkVersion="26" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <permission android:name="com.umutumlab.nguba.permission.INTERNE" android:protectionLevel="signature" />
+    <uses-permission android:name="com.umutumlab.nguba.permission.INTERNE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+    <queries>
+        <package android:name="com.umutumlab.nguba" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Nguba SMS"
+        android:theme="@style/Nguba">
+
+        <activity android:name=".SmsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Seul le système peut envoyer cette annonce. -->
+        <receiver
+            android:name=".ReceveurSms"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".PositionService"
+            android:exported="true"
+            android:permission="com.umutumlab.nguba.permission.INTERNE" />
+    </application>
+</manifest>

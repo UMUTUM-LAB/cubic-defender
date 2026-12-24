@@ -3,6 +3,57 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.29.1 — 24/12/2026 — Autorisation des SMS sur Android
+
+- **Nguba SMS** : quand Android refuse l'accès aux SMS (« paramètre restreint », pour toute application installée hors du Play Store), le module montre les étapes pour lever ce blocage, et garde ce guide affiché jusqu'à l'accord.
+
+## 0.29.0 — 24/12/2026 — SMS, appels et téléphone perdu sur Android
+
+- **Nguba SMS** : petite application à part, installée par un bouton de Nguba, facultative et sans accès à Internet, qui a seule le droit de lire les SMS. Google Play Protect peut refuser une application venue d'Internet qui lit les SMS : Nguba reste installable sans elle.
+- **SMS suspects** : chaque SMS est vérifié à son arrivée, avec une alerte qui dit pourquoi. Il n'est ni gardé, ni envoyé. Les SMS écrits sans accents sont mieux compris.
+- **Mot secret** : envoyé par SMS depuis un autre téléphone, il fait sonner la sirène, l'arrête ou renvoie la position (cinq réponses par heure au plus).
+- **Appels** (Android 10 et plus) : refus des numéros masqués, d'un autre pays, de débuts de numéro ou de tous les inconnus ; liste noire et liste blanche. Les contacts et les numéros courts passent toujours. Nguba ne lit ni les contacts, ni le journal d'appels.
+- **Alarme antivol** : photos par la caméra avant quand la sirène sonne, si l'utilisateur l'accepte, et essai sans la sirène. Bouton vers la localisation de Google.
+- **Faux sites** : un nom qui associe une banque, un opérateur ou un grand service à un mot de piège (« orange-money-cadeau ») est bloqué avant l'ouverture, même s'il n'est dans aucune liste. Aucune fausse alerte sur le million de sites les plus visités.
+
+## 0.28.0 — 24/12/2026 — QR codes, Wi-Fi piégés, coffre et alarme sur Android
+
+- **QR code** : lu par l'appareil photo ou dans une image, vérifié comme un message. Nguba montre où il mène et n'ouvre rien tout seul. Il reconnaît aussi les codes qui relient à un Wi-Fi, composent un numéro ou préparent un SMS ou un paiement.
+- **Wi-Fi piégé** : à chaque Wi-Fi rejoint, ou sur demande, Nguba vérifie que les certificats, les adresses et une page témoin arrivent intacts. Une page d'inscription d'hôtel n'est pas prise pour une attaque.
+- **Coffre** : photos et documents chiffrés (XChaCha20-Poly1305, clé protégée par Argon2id), relus en entier avant de proposer de supprimer les originaux, affichés sans capture d'écran possible, avec une sauvegarde chiffrée dans Documents. Un mot de passe oublié ne peut pas être retrouvé.
+- **Alarme antivol** : sirène au maximum si le téléphone posé est déplacé ou débranché, jusqu'à son déverrouillage.
+
+## 0.27.0 — 24/12/2026 — Arnaques et vols de comptes sur Android
+
+- **Sites d'arnaque** : 380 000 faux sites connus (Phishing.Database, licence MIT) sont bloqués quand la protection réseau est active. Les vrais sites très visités ont été retirés de la liste, et un site bloqué à tort se rouvre d'un bouton.
+- **Vérifier un message** : collez un SMS ou un lien, ou partagez-le avec Nguba depuis n'importe quelle application. Il reconnaît les sites connus, les adresses qui imitent une marque (Orange, MTN, WhatsApp, banques, livreurs), les demandes de code, les faux dépôts et les faux gains. Rien n'est ouvert, envoyé ni gardé.
+- **Mes comptes** : applications qui peuvent lire l'écran, les SMS, les notifications ou le clavier, ou s'afficher par-dessus votre banque, avec un bouton qui ouvre le réglage pour retirer chaque droit.
+- Les listes de familles et de sites se mettent à jour toutes seules une fois par jour.
+
+## 0.26.0 — 24/12/2026 — Protection réseau et « Suis-je sur écoute ? » sur Android
+
+- **Protection réseau** (désactivée par défaut, un bouton dans « Réseau ») : un VPN qui reste dans le téléphone note quelle application contacte quel serveur et refuse les serveurs des espions et des virus connus (5 295 serveurs). Les outils honnêtes de suivi sont signalés sans être coupés. Historique de 7 jours, gardé sur le téléphone et effaçable. Le contenu des connexions n'est jamais lu. Sur Android 8 et 9, le nom de l'application n'est pas connu. Un seul VPN à la fois : c'est une limite d'Android.
+- **Sécurité de la connexion** : alerte sur un Wi-Fi sans mot de passe ou mal protégé (Android 12 et plus), et sur un relais (proxy) qui voit passer les connexions.
+- **« Suis-je sur écoute ? »** : réunit logiciels espions connus, usage caché du micro et de la caméra, serveurs contactés, applications qui lisent l'écran ou invisibles, et réglages dangereux, avec une réponse claire. Codes pour vérifier les renvois d'appel. Les limites sont écrites : ni l'écoute chez l'opérateur, ni les fausses antennes, ni les espions les plus avancés ne se voient depuis une application.
+- Six serveurs partagés avec des applications saines (mesure d'audience Umeng, démonstration de Google, tunnels et machines loués à tous) retirés de la liste des espions.
+
+## 0.25.1 — 24/12/2026 — Moins de fausses alertes sur Android
+
+- Nguba ne prend plus son propre installateur pour un virus : les règles intégrées sont compressées et les règles Android ne s'appliquent qu'aux fichiers Android. Le défaut touchait aussi la version Windows à venir.
+- L'identifiant d'une application ne suffit plus à la dire espionne quand sa signature n'est pas celle de l'espion : certains copient l'identifiant de vraies applications (exemple : une application de yoga du Play Store).
+- Les morceaux d'application (langue, écran, processeur) copiés par Xender et autres ne sont plus jugés seuls ; un fichier seulement « à surveiller » n'est plus signalé.
+- Outils honnêtes de suivi ou d'antivol (Traccar, Find My Kids, Cerberus...) : signalés comme outils de suivi, plus comme logiciels espions.
+- Menaces nommées en clair (« logiciel espion BadBazaar ») au lieu du nom technique de la règle. Après une mise à jour, les anciennes alertes sont revérifiées toutes seules.
+
+## 0.25.0 — 24/12/2026 — Nguba pour Android
+
+- **Application Android** (Android 8 et plus, téléphones 64 et 32 bits), bâtie sur le même noyau Rust que la version Windows : mêmes règles YARA signées, mêmes mises à jour, même quarantaine, mêmes modèles d'apprentissage pour les programmes Windows trouvés sur le téléphone.
+- **Analyse des applications installées** : contenu de l'APK (code DEX, bibliothèques, applications cachées dans l'application), certificats, 181 familles malveillantes ou espionnes connues (654 identifiants, 485 certificats, 882 empreintes, 5 301 serveurs ; listes d'Echap, ESET, MVT, Amnesty International et PRODAFT) et 21 règles YARA pour Android (Telekom Security, Volexity, WithSecure, Sekoia.io), puis indices expliqués et additionnés : contrôle de l'écran, faux écrans, lecture des SMS, absence d'icône, code chiffré, imitation d'une marque, installation hors magasin. Les indices seuls ne donnent jamais « dangereuse ».
+- **Surveillance** : chaque application est analysée dès son installation et chaque fichier dès son arrivée dans Téléchargements, avec une notification en cas de danger. Signatures et analyse rapide une fois par jour.
+- **Comportements** : chaque allumage de la caméra ou du micro est noté, avec l'application probable, la durée et une alerte si elle n'est pas à l'écran ou si l'écran est éteint. Alerte aussi quand une application obtient un droit de contrôle (accessibilité, administration, notifications, SMS, clavier) ou envoie beaucoup de données en arrière-plan. Android ne donne pas le nom de l'application : Nguba le déduit avec l'accès aux données d'utilisation (Android 10 et plus pour les applications cachées).
+- **Bilan du téléphone** noté de A à E : verrouillage, correctifs, débogage USB et sans fil, root, certificats ajoutés, droits spéciaux accordés.
+- Tout est analysé sur le téléphone. Une application Android n'a pas accès aux autres programmes en cours : la surveillance des processus, le pare-feu et le Bouclier IA restent propres à Windows.
+
 ## 0.24.3 — 24/12/2026 — Aucune attaque rendue invisible
 
 - La réduction des fausses alertes de la 0.24.2 laissait passer quatre formes d'attaque que la 0.24.1 signalait, sauf si un fichier-piège était touché. Elles sont de nouveau arrêtées : copie chiffrée déplacée par-dessus l'original, documents remplis de zéros, documents remplacés par du texte codé, copies chiffrées par un programme pendant qu'un autre efface les originaux.

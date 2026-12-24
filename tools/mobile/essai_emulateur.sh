@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# Essai de bout en bout sur un émulateur ou un téléphone branché (adb).
+# Usage : essai_emulateur.sh APP_DEBUG.apk LEURRE.apk [DOSSIER_CAPTURES] [NGUBA_SMS.apk]
+set -euo pipefail
+P=com.umutumlab.nguba
+CAP=${3:-/tmp/captures}; mkdir -p "$CAP"
+note() { echo "$1"; [ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice::$1"; }
+rate() {
+  echo "::error::$1"
+  # Dernières lignes utiles, visibles sans télécharger le journal complet.
+  adb shell "ps -A | grep -E 'nguba|leurre'; run-as $P ls -l files" 2>&1 | tail -20 | sed 's/^/::error::/' || true
+  adb shell appops get $P | tr '\n' ';' | cut -c1-600 | sed 's/^/::error::/' || true
+  adb shell ls -la /sdcard/Download 2>&1 | sed 's/^/::error::/' || true
+  adb shell dumpsys activity exit-info $P 2>/dev/null | grep -E "reason=|description=" | head -6 | sed 's/^/::error::/' || true
+  adb logcat -b crash -d -v brief | tail -40 | sed 's/^/::error::/' || true
+  adb logcat -d -v brief | grep -E "ActivityManager|ActivityTaskManager|WindowManager" | grep nguba | tail -15 | sed 's/^/::error::/' || true
+  adb logcat -d -v brief | grep -iE "nguba|leurre|FATAL|lowmemory|libc  " | grep -v StrictMode | tail -25 | sed 's/^/::error::/' || true
+  adb exec-out screencap -p > "$CAP/echec.png" || true
+  exit 1
+}
+lire() { adb shell run-as $P cat "files/$1" 2>/dev/null || true; }
+# attendre SECONDES FICHIER MOTIF DESCRIPTION
+attendre() {
+  for _ in $(seq "$1"); do lire "$2" | grep -q -- "$3" && { note "OK : $4"; return; }; sleep 1; done
+  echo "$2 : $(lire "$2" | tail -c 1500)"
+  rate "ÉCHEC : $4"
+}
+# Écran décrit par Android ; vide si l'émulateur ne sait pas le lire.
+ecran() { adb shell uiautomator dump /sdcard/ecran.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ecran.xml 2>/dev/null | tr '>' '\n' || true; }
+# toucher TEXTE : touche le premier élément qui porte exactement ce texte.
+toucher() {
+  local b; b=$(ecran | grep -i "text=\"$1\"" | head -1 | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+  [ -n "$b" ] || return 1
+  # shellcheck disable=SC2086
+  set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+capture() { sleep 3; adb exec-out screencap -p > "$CAP/$1.png"; }
+
+adb wait-for-device
+API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+adb uninstall $P >/dev/null 2>&1 || true
+adb uninstall $P.sms >/dev/null 2>&1 || true
+adb uninstall com.exemple.leurre >/dev/null 2>&1 || true
+adb logcat -c || true
+adb install -g "$1"
+[ "$API" -lt 30 ] || adb shell appops set --uid $P MANAGE_EXTERNAL_STORAGE allow
+adb shell appops set $P GET_USAGE_STATS allow
+adb shell settings put global animator_duration_scale 0
+# Android 15 : les services finissent de démarrer bien après la fin annoncée.
+[ "$API" -lt 33 ] || sleep 45
+DEPART=$(adb shell am start -W -n $P/.MainActivity 2>&1 | tr '\n' ' '); echo "$DEPART"
+# Le noyau écrit son cache de règles une fois chargé.
+for i in $(seq 420); do adb shell run-as $P ls files | grep -q rules.cache && break; sleep 1
+  [ -n "$(adb shell pidof $P)" ] || [ "$i" -lt 30 ] || rate "ÉCHEC : l'application s'est arrêtée au démarrage ($DEPART)"
+  [ "$i" -lt 420 ] || rate "ÉCHEC : le noyau n'a pas démarré"; done
+note "OK : noyau démarré en moins de $i s (API $API, $(adb shell getprop ro.product.cpu.abi))"
+capture 1-accueil
+
+# 1. Application inquiétante installée hors magasin : analysée toute seule.
+adb install "$2"
+attendre 60 journal.json "suspecte" "application factice signalée à son installation"
+lire applications.json | grep -q '"level":"suspect"' || rate "ÉCHEC : niveau attendu « suspect »"
+capture 2-alerte
+
+# 2. Fichier de test EICAR téléchargé : signalé dès son arrivée.
+printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/eicar.com
+adb push /tmp/eicar.com /sdcard/Download/essai.com
+attendre 60 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Téléchargements"
+
+# Notre propre installateur, gardé sur le téléphone, ne doit jamais être pris pour un virus.
+adb push "$1" /sdcard/Download/nguba.apk
+
+# Protection réseau : VPN local, accord donné d'avance.
+adb shell appops set $P ACTIVATE_VPN allow
+adb shell am start -W -n $P/.MainActivity --ez essai_reseau true
+attendre 30 journal.json "Protection réseau activée" "protection réseau demandée"
+for i in $(seq 40); do adb shell ip addr show 2>/dev/null | grep -q 10.111.222.1 && break; sleep 1; [ "$i" -lt 40 ] || rate "ÉCHEC : le VPN local ne démarre pas"; done
+note "OK : VPN local actif"
+capture 2b-reseau
+if [ "$API" -ge 31 ]; then
+  # Le Wi-Fi des émulateurs n'a pas de mot de passe.
+  attendre 30 journal.json "Wi-Fi ouvert" "Wi-Fi sans mot de passe signalé"
+fi
+
+# 3. L'application factice disparaît de l'écran et allume le micro puis la caméra.
+adb shell pm grant com.exemple.leurre android.permission.RECORD_AUDIO
+adb shell pm grant com.exemple.leurre android.permission.CAMERA
+adb shell am start -W -n com.exemple.leurre/.Ouvrir
+attendre 60 reseau.json 'cp.spystealth.com' "serveur d'espion relevé par la protection réseau"
+sleep 2
+adb logcat -d -s leurre | grep reseau || true
+adb logcat -d -s leurre | grep -q "reseau normal=ok" || rate "ÉCHEC : la protection réseau coupe Internet ($(adb logcat -d -s leurre | grep -m1 normal=))"
+adb logcat -d -s leurre | grep -q "reseau espion=refus" || rate "ÉCHEC : le serveur d'espion n'est pas bloqué"
+lire reseau.json | grep -q '"kind":"arnaque"' || rate "ÉCHEC : le site d'arnaque n'est pas bloqué"
+note "OK : site ordinaire joignable, serveur d'espion refusé"
+lire reseau.json > /tmp/reseau.json
+QUI=$(python3 -I -c "
+import json
+r = json.load(open('/tmp/reseau.json'))
+print(','.join(p or 'inconnue' for p, l in r.items() if l.get('cp.spystealth.com', {}).get('bloque')))")
+note "Serveur d'espion attribué à : $QUI ; applications relevées : $(python3 -I -c "import json; print(len(json.load(open('/tmp/reseau.json'))))")"
+[ "$API" -lt 29 ] || [ "$QUI" = com.exemple.leurre ] || rate "ÉCHEC : application non reconnue"
+attendre 20 journal.json "serveur du logiciel espion SpyStealth" "alerte serveur d'espion"
+if [ "$API" -ge 29 ]; then
+  attendre 40 comportements.json "WhatsApp utilise le micro en cachette" "micro utilisé en arrière-plan attribué à l'application factice"
+  attendre 40 comportements.json "WhatsApp utilise la caméra en cachette" "caméra utilisée en arrière-plan attribuée à l'application factice"
+else
+  # Android 8 et 9 ne disent pas quels services tournent : l'usage est noté sans nom.
+  attendre 40 comportements.json "Micro utilisé" "micro utilisé en arrière-plan relevé"
+  attendre 40 comportements.json "Caméra utilisée" "caméra utilisée en arrière-plan relevée"
+fi
+attendre 30 comportements.json '"duree"' "durée d'utilisation relevée"
+
+# 4. Analyse complète, lancée depuis l'écran d'accueil.
+adb shell input keyevent KEYCODE_BACK || true
+adb shell am force-stop $P
+adb shell am start -W -n $P/.MainActivity
+# La page n'est décrite à uiautomator qu'après une première demande : on réessaie.
+XY=
+for _ in $(seq 8); do
+  sleep 3
+  adb shell uiautomator dump /sdcard/ui.xml >/tmp/dump.log 2>&1 || true
+  adb shell cat /sdcard/ui.xml > /tmp/ui.xml 2>/dev/null || true
+  XY=$(python3 -I - <<'PY'
+import re
+s = open('/tmp/ui.xml', encoding='utf-8').read()
+for n in re.findall(r'<node [^>]*>', s):
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
+    if b and re.search(r'(text|content-desc)="Analyse complète"', n):
+        print((int(b[1]) + int(b[3])) // 2, (int(b[2]) + int(b[4])) // 2)
+        break
+PY
+)
+  [ -z "$XY" ] || break
+done
+if [ -n "$XY" ]; then adb shell input tap $XY
+else
+  note "Écran illisible par uiautomator ($(tr -d '\n' </tmp/dump.log)) : analyse lancée par adb"
+  adb shell am start -n $P/.MainActivity --ez essai_analyse true
+fi
+capture 3-analyse
+attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
+note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
+capture 4-fin
+
+# 5. « Suis-je sur écoute ? » réunit ce qui précède.
+adb shell pm grant com.exemple.leurre android.permission.RECEIVE_SMS
+adb shell appops set com.exemple.leurre SYSTEM_ALERT_WINDOW allow
+adb shell "am start -W -n $P/.MainActivity --ez essai_ecoute true --es vue ecoute --es android.intent.extra.TEXT 'Orange : voir http://mon-espace-orange.info/x'"
+attendre 90 essai.txt 'Très probablement une arnaque' "« Suis-je sur écoute ? », comptes et message vérifiés"
+lire essai.txt | grep '^comptes' | grep -q '"package":"com.exemple.leurre","label":"WhatsApp","level":"danger"' || { lire essai.txt | grep '^comptes' | cut -c1-600; rate "ÉCHEC : comptes, application factice oubliée"; }
+lire essai.txt | cut -c1-2500
+lire essai.txt | grep -q '^coffre intact' || rate "ÉCHEC : coffre, le fichier rendu diffère"
+note "OK : coffre, fichier chiffré puis rendu intact, mauvais mot de passe refusé"
+# Vrai réseau intact ; faux certificat reconnu ; certificat seulement périmé ignoré.
+lire essai.txt | grep '^piege' > /tmp/piege; cat /tmp/piege
+python3 -I - <<'PY' || rate "ÉCHEC : test du Wi-Fi piégé $(cat /tmp/piege)"
+import json, sys
+s, d, r = open('/tmp/piege').read()[6:], json.JSONDecoder(), []
+while s.strip():
+    x, n = d.raw_decode(s.lstrip()); r.append(x); s = s.lstrip()[n:]
+vrai, faux, perime = r
+ok = not vrai['forged'] and not vrai['hijacked'] and not vrai['altered'] and vrai['good'] == 2 and not perime['forged']
+# Le site d'essai extérieur peut être en panne : il ne compte que s'il a répondu.
+sys.exit(not ok or faux['good'] > 0)
+PY
+note "OK : test du réseau, $(grep -o '"forged":\[[^]]*\]' /tmp/piege | tr '\n' ' ')"
+NIVEAU=attention; [ "$API" -lt 29 ] || NIVEAU=danger
+lire essai.txt | grep -q "\"level\":\"$NIVEAU\"" || rate "ÉCHEC : écoute, niveau attendu $NIVEAU"
+lire essai.txt | grep -q "serveur d'espion ou de virus a été contacté" || rate "ÉCHEC : écoute, serveur d'espion oublié"
+capture 5-ecoute
+note "OK : « Suis-je sur écoute ? » signale l'application factice ($NIVEAU)"
+
+# 6. Alarme antivol : le téléphone posé est pris en main.
+adb emu sensor set acceleration 0:0:9.81 || true
+adb shell am start -W -n $P/.MainActivity --ez essai_alarme true --es vue alarme
+attendre 40 journal.json "Alarme antivol armée" "alarme antivol armée"
+sleep 6
+lire journal.json | grep -q "Alarme antivol déclenchée" && rate "ÉCHEC : alarme déclenchée sans mouvement"
+capture 6-alarme
+adb emu sensor set acceleration 6:4:6
+attendre 30 journal.json "Alarme antivol déclenchée" "sirène après un mouvement"
+adb shell dumpsys audio | grep -A3 "AudioPlaybackConfiguration" | grep -q "USAGE_ALARM.*state:started\|state:started.*USAGE_ALARM" && note "OK : la sirène sonne" || note "Son de la sirène non relevé"
+adb shell am force-stop $P
+
+# 7. Simulation de l'alarme, avec la photo par la caméra avant.
+adb emu sensor set acceleration 0:0:9.81 || true
+sleep 1
+adb shell am start -W -n $P/.MainActivity --ez essai_simulation true --es vue alarme
+attendre 30 journal.json "Simulation de l'alarme antivol" "simulation démarrée"
+sleep 3
+adb emu sensor set acceleration 6:4:6
+attendre 30 journal.json "Simulation réussie" "simulation : pas de sirène, avis affiché"
+if adb shell dumpsys media.camera 2>/dev/null | grep -qi "Facing: *Front"; then
+  if [ "$API" -gt 26 ]; then attendre 30 journal.json "photos prises pendant\|Une photo prise" "photo prise par la caméra avant"
+  # La caméra virtuelle d'Android 8.0 plante d'elle-même.
+  else sleep 9; note "Photo sur Android 8.0 : $(lire journal.json | grep -o '[A-Z0-9][a-z]* photos\? prises\?' | tail -1)"; fi
+else note "Pas de caméra avant sur cet émulateur : photo non essayée"; fi
+lire comportements.json | grep -q "Nguba utilise" && rate "ÉCHEC : Nguba signale sa propre photo"
+
+# 8. Module SMS : message suspect signalé, message ordinaire ignoré, ordres secrets.
+if [ -n "${4:-}" ]; then
+  # Le bouton de Nguba ouvre bien l'installateur d'Android, avec le module joint.
+  adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+  adb shell am start -W -n $P/.MainActivity --ez essai_module true
+  for i in $(seq 20); do adb shell dumpsys activity activities | grep -qiE "ResumedActivity.*packageinstaller" && break; sleep 1; [ "$i" -lt 20 ] || rate "ÉCHEC : l'installateur du module ne s'ouvre pas"; done
+  note "OK : Nguba propose d'installer le module"
+  capture 6b-installer-module
+  adb shell run-as $P sha256sum cache/nguba-sms.apk | cut -c1-64 | tr -d '\r\n' > /tmp/joint
+  [ "$(cat /tmp/joint)" = "$(sha256sum "$4" | cut -c1-64)" ] || note "Module joint différent du module à part (deux constructions)"
+  adb shell input keyevent KEYCODE_BACK
+  # Refus d'Android (« paramètre restreint » simulé à partir d'Android 15) : le module doit guider.
+  adb install "$4"
+  [ "$API" -lt 35 ] || adb shell appops set $P.sms ACCESS_RESTRICTED_SETTINGS deny || true
+  adb shell am start -W -n $P.sms/.SmsActivity
+  sleep 2
+  toucher "Autoriser" || rate "ÉCHEC : bouton Autoriser absent du module"
+  sleep 3
+  note "Réponse d'Android : $(ecran | grep -o 'text="[^"]\+"' | head -5 | tr '\n' ' ' || true)"
+  if [ "$API" -ge 35 ]; then adb shell input keyevent KEYCODE_BACK
+  else toucher "Deny" || toucher "Don.t allow" || adb shell input keyevent KEYCODE_BACK; fi
+  sleep 2
+  if ecran | grep -q "à débloquer"; then note "OK : le module explique comment débloquer les SMS"
+  elif [ "$API" -ge 35 ]; then rate "ÉCHEC : pas de guide après le refus d'Android"
+  else note "Guide non relevé après un refus simple"; fi
+  adb shell appops set $P.sms ACCESS_RESTRICTED_SETTINGS allow || true
+  # Installé ici par adb pour accorder les droits sans toucher l'écran.
+  adb install -r -g "$4"
+  # Sur un émulateur, Android 10 et plus demande un accord séparé pour la position en arrière-plan.
+  [ "$API" -lt 29 ] || adb shell pm grant $P.sms android.permission.ACCESS_BACKGROUND_LOCATION || true
+  adb shell am start -W -n $P.sms/.SmsActivity
+  capture 7-module-sms
+  adb shell am start -W -n $P/.MainActivity --es essai_secret Baobab2047 --es essai_refus 5550199
+  adb emu geo fix 9.70432 4.05123 || true
+  sleep 3
+  adb shell input keyevent KEYCODE_HOME
+  adb emu sms send 5550101 "Bonsoir, je suis bien rentre, a demain"
+  adb emu sms send 5550102 "Votre compte Orange Money est suspendu. Confirmez votre code secret sur http://orange-money-verif.xyz"
+  attendre 40 journal.json "SMS suspect de.*5550102" "SMS d'arnaque signalé à son arrivée"
+  lire journal.json | grep -q "SMS suspect de.*5550101" && rate "ÉCHEC : SMS ordinaire signalé"
+  capture 8-alerte-sms
+  adb emu sms send 5550103 "Mauvais2047 alarme"
+  sleep 4
+  lire journal.json | grep -q "Sirène déclenchée par SMS" && rate "ÉCHEC : sirène avec un mauvais mot secret"
+  adb emu sms send 5550103 "baobab2047 alarme"
+  attendre 30 journal.json "Sirène déclenchée par SMS" "sirène commandée par SMS"
+  sleep 2
+  adb shell dumpsys audio | grep -A3 "AudioPlaybackConfiguration" | grep -q "USAGE_ALARM.*state:started\|state:started.*USAGE_ALARM" && note "OK : la sirène à distance sonne" || note "Son de la sirène à distance non relevé"
+  adb emu sms send 5550103 "baobab2047 stop"
+  attendre 30 journal.json "Sirène à distance arrêtée" "sirène arrêtée par SMS"
+  adb emu geo fix 9.70432 4.05123 || true
+  adb emu sms send 5550103 "baobab2047 position"
+  attendre 80 journal.json "Position envoyée par SMS" "réponse à une demande de position"
+  note "Réponse : $(lire journal.json | grep -o 'Au [^"]*Batterie[^"]*' | tail -1)"
+  adb shell dumpsys package $P.sms | grep -q "android.permission.INTERNET" && rate "ÉCHEC : le module SMS a accès à Internet"
+  note "OK : le module SMS n'a pas accès à Internet"
+fi
+
+# 9. Appels : le numéro de la liste noire est refusé, un autre passe.
+if [ "$API" -ge 29 ]; then
+  adb shell cmd role add-role-holder android.app.role.CALL_SCREENING $P 2>&1 || true
+  adb emu gsm call 5550199
+  attendre 30 journal.json "Appel refusé" "appel de la liste noire refusé"
+  adb emu gsm cancel 5550199 || true
+  adb emu gsm call 5550104
+  sleep 5
+  SONNE=$(adb shell dumpsys telephony.registry | grep -m1 -o "mCallState=[0-9]")
+  [ "$SONNE" = "mCallState=1" ] || rate "ÉCHEC : un appel ordinaire ne sonne pas ($SONNE)"
+  note "OK : un autre numéro sonne normalement"
+  adb emu gsm cancel 5550104 || true
+fi
+adb shell am force-stop $P
+
+lire fichiers.json | grep -q nguba.apk && { lire fichiers.json | cut -c1-900; rate "ÉCHEC : Nguba se prend pour un virus"; }
+note "OK : l'installateur de Nguba n'est pas signalé"
+
+# Aucune application du système ne doit être signalée.
+lire applications.json > /tmp/applications.json
+python3 -I - <<'PY' || rate "ÉCHEC : fausses alertes"
+import json, sys
+a = [v['rapport'] for v in json.load(open('/tmp/applications.json')).values()]
+f = [r for r in a if r['level'] != 'sain' and r['package'] != 'com.exemple.leurre']
+for r in f:
+    print('::error::fausse alerte', r['package'], r['score'], r['level'], json.dumps(r['threats'] + r['reasons'], ensure_ascii=False))
+print(f'::notice::{len(a)} applications analysées, {len(f)} fausse alerte')
+sys.exit(bool(f))
+PY
+# Seuls nos plantages comptent : l'écran système de l'émulateur Android 8 plante parfois de lui-même.
+adb logcat -d | grep -A12 "FATAL EXCEPTION" > /tmp/plantages || true
+if grep -qE "Process: com\.(umutumlab|exemple)" /tmp/plantages; then cat /tmp/plantages; rate "ÉCHEC : plantage relevé"; fi
+[ ! -s /tmp/plantages ] || note "Plantage d'Android, pas de Nguba : $(grep -o 'Process: [a-z.]*' /tmp/plantages | sort -u | tr '\n' ' ')"
+note "OK : essai terminé"
