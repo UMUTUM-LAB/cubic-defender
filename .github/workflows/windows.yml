@@ -375,16 +375,22 @@ jobs:
           Set-Content "$prive\secret.txt" "secret"
           icacls $prive /inheritance:r /grant "*S-1-5-32-544:(OI)(CI)F" | Out-Null
           AsUser "mklink /J `"$qdir\piege.json`" `"$prive`"" | Out-Null
+          # Windows refuse déjà ce lien à l'utilisateur ; on le crée en administrateur pour essayer aussi la garde du service.
+          if ((AsUser "mklink /H `"$qdir\piege2.json`" `"$prive\secret.txt`"").code -eq 0) { throw "lien physique créé par un utilisateur standard" }
           New-Item -ItemType HardLink -Path "$qdir\piege2.json" -Target "$prive\secret.txt" | Out-Null
-          $avant = (Get-Acl $prive).Sddl + (Get-Acl "$prive\secret.txt").Sddl
+          $avant = (Get-Acl $prive).Sddl
 
           # Le démarrage du service répare la fiche sans toucher aux pièges.
           & $svc start; if ($LASTEXITCODE) { throw "redémarrage" }
           Start-Sleep 3
           $r = AsUser "$pub\nguba.exe quarantine list"
           if ($r.text -notlike "*eicar.com*") { throw "droits non réparés au démarrage du service" }
-          $apres = (Get-Acl $prive).Sddl + (Get-Acl "$prive\secret.txt").Sddl
-          if ($avant -ne $apres) { throw "droits d'un fichier protégé modifiés par un piège :`n$avant`n$apres" }
+          $apres = (Get-Acl $prive).Sddl
+          if ($avant -ne $apres) { throw "droits d'un dossier protégé modifiés par un piège :`n$avant`n$apres" }
+          # Le fichier lié peut recevoir les droits hérités du dossier (SYSTEM, administrateurs), jamais ceux des utilisateurs.
+          $lien = (Get-Acl "$prive\secret.txt").Sddl
+          if ($lien -match ';;;(BU|WD|AU|IU)\)') { throw "fichier protégé ouvert aux utilisateurs par un lien physique : $lien" }
+          if ((AsUser "type `"$qdir\piege2.json`"").code -eq 0) { throw "fichier protégé lisible par un lien physique" }
 
           & $svc stop; & $svc uninstall
           if (Test-Path "$qdir\piege.json") { cmd /c rmdir "$qdir\piege.json" }
