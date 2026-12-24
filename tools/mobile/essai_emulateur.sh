@@ -182,7 +182,10 @@ attendre 30 journal.json "Simulation de l'alarme antivol" "simulation démarrée
 sleep 3
 adb emu sensor set acceleration 6:4:6
 attendre 30 journal.json "Simulation réussie" "simulation : pas de sirène, avis affiché"
-if adb shell dumpsys media.camera 2>/dev/null | grep -qi "Facing: *Front"; then attendre 30 journal.json "photos\? prise" "photo prise par la caméra avant"
+if adb shell dumpsys media.camera 2>/dev/null | grep -qi "Facing: *Front"; then
+  if [ "$API" -gt 26 ]; then attendre 30 journal.json "photos prises pendant\|Une photo prise" "photo prise par la caméra avant"
+  # La caméra virtuelle d'Android 8.0 plante d'elle-même.
+  else sleep 9; note "Photo sur Android 8.0 : $(lire journal.json | grep -o '[A-Z0-9][a-z]* photos\? prises\?' | tail -1)"; fi
 else note "Pas de caméra avant sur cet émulateur : photo non essayée"; fi
 lire comportements.json | grep -q "Nguba utilise" && rate "ÉCHEC : Nguba signale sa propre photo"
 

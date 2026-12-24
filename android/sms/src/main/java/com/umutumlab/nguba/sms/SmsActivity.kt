@@ -83,7 +83,9 @@ class SmsActivity : Activity() {
         carte(texte("Nguba SMS", 24f, gras = true), texte("Ce module aide Nguba à repérer les SMS d'arnaque et à retrouver votre téléphone. Il n'a pas accès à Internet : vos SMS restent sur ce téléphone."))
         if (!Nguba.present(this)) return carte(texte("Installez d'abord Nguba", 18f, gras = true), texte("Ce module ne fait rien sans l'application Nguba.", couleur = GRIS))
         val sms = accorde(Manifest.permission.RECEIVE_SMS)
-        etape("1. SMS", "Pour vérifier chaque SMS à son arrivée, et répondre à votre mot secret. Une réponse coûte le prix d'un SMS.", sms && accorde(Manifest.permission.SEND_SMS), Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        // Android 8.0 exige aussi l'état du téléphone pour envoyer un SMS.
+        val envoi = listOfNotNull(Manifest.permission.SEND_SMS, if (Build.VERSION.SDK_INT == 26) Manifest.permission.READ_PHONE_STATE else null)
+        etape("1. SMS", "Pour vérifier chaque SMS à son arrivée, et répondre à votre mot secret. Une réponse coûte le prix d'un SMS.", sms && envoi.all(::accorde), Manifest.permission.RECEIVE_SMS, *envoi.toTypedArray())
         val pres = accorde(Manifest.permission.ACCESS_FINE_LOCATION)
         val fond = Build.VERSION.SDK_INT < 29 || accorde(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         if (!pres) etape("2. Position, au choix", "Pour envoyer la position à qui connaît votre mot secret, et à personne d'autre. Choisissez la position exacte.", false, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
