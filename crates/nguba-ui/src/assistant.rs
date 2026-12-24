@@ -164,20 +164,19 @@ fn sev_fr(v: &serde_json::Value) -> String {
 fn gather_facts(engine: Option<Arc<Engine>>) -> Facts {
     let tz = TZ_MIN.load(Ordering::Relaxed);
     let cfg = read_config();
-    let quarantine: Vec<QuarantineItem> = Quarantine::open(quarantine_dir())
-        .and_then(|q| q.list())
-        .map(|l| {
-            l.into_iter()
-                .rev()
-                .map(|e| QuarantineItem {
-                    name: e.original_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                    threat: e.rules.join(", "),
-                    time: e.quarantined_at,
-                    original: e.original_path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
-                })
-                .collect()
+    let in_quarantine = Quarantine::open(quarantine_dir()).and_then(|q| q.contents()).unwrap_or_default();
+    let quarantine_count = in_quarantine.entries.len() + in_quarantine.locked.len();
+    let quarantine: Vec<QuarantineItem> = in_quarantine
+        .entries
+        .into_iter()
+        .rev()
+        .map(|e| QuarantineItem {
+            name: e.original_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            threat: e.rules.join(", "),
+            time: e.quarantined_at,
+            original: e.original_path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
         })
-        .unwrap_or_default();
+        .collect();
     let recent = read_events(&["threat", "behavior", "self_protection", "exploit_behavior", "risky_file", "files_restored", "script_threat", "decoy_touched", "logon_attack", "posture_changed", "exfiltration_suspected", "scan_finished"], 40);
     let ov = crate::intel::overview_now();
     let ovj = serde_json::to_value(&ov).unwrap_or_default();
@@ -220,7 +219,7 @@ fn gather_facts(engine: Option<Arc<Engine>>) -> Facts {
         rules_date: engine.as_ref().and_then(|e| rules_date(e.rules_version())),
         rules_version: engine.as_ref().map(|e| e.rules_version().to_string()),
         engine_error: None,
-        quarantine_count: quarantine.len(),
+        quarantine_count,
         quarantine,
         threats_total: read_threat_events().len(),
         recent,

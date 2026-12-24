@@ -20,6 +20,12 @@ Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.corre
 - **Bilan du téléphone** noté de A à E : verrouillage, correctifs, débogage USB et sans fil, root, certificats ajoutés, droits spéciaux accordés.
 - Tout est analysé sur le téléphone. Une application Android n'a pas accès aux autres programmes en cours : la surveillance des processus, le pare-feu et le Bouclier IA restent propres à Windows.
 
+## 0.24.1 — 22/12/2026 — Correctif de l'écran Quarantaine
+
+- **« Erreur : Accès refusé (os error 5) »** dans l'écran Quarantaine : les fiches des fichiers isolés par le service n'étaient lisibles que par les administrateurs, et une seule suffisait à bloquer toute la page (l'accueil et l'assistant annonçaient en plus une quarantaine vide). Les fiches (nom, date, menace) sont maintenant lisibles par les utilisateurs, en lecture seule. Le contenu des fichiers isolés reste fermé.
+- Installations existantes : le service corrige les droits des fiches déjà présentes à son démarrage. En attendant, les éléments protégés sont affichés avec les informations du journal au lieu d'une erreur.
+- Les droits sont posés après vérification du fichier ouvert : un lien, une jonction ou un lien physique déposé dans la quarantaine est refusé.
+
 ## 0.24.0 — 21/12/2026 — Assistant vocal (façon « Jarvis »)
 
 - **Assistant vocal**, désactivé par défaut et activable dans Réglages : dites « Nguba » puis votre question (« état de la protection », « lance une analyse rapide », « mets à jour les signatures », « quelles sont les dernières alertes », « explique la dernière alerte », « qu'y a-t-il en quarantaine », « qui est connecté à Internet », « y a-t-il une attaque », « isole ce programme », « coupe Internet », « ouvre le journal »…), ou cliquez sur le micro. Réponses à voix haute avec les voix françaises de Windows, conversation écrite dans la nouvelle vue « Assistant vocal », bulle de réponse sur les autres écrans, annonce de la fin d'une analyse lancée à la voix.

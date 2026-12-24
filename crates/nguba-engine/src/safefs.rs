@@ -188,6 +188,84 @@ pub fn take_verified(path: &Path) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Droits d'une fiche de quarantaine : SYSTEM, administrateurs et créateur
+/// tout, utilisateurs lecture seule.
+pub const SHARED_READ_SDDL: &str = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)(A;;FR;;;BU)";
+
+/// Rend un fichier lisible (et seulement lisible) par les utilisateurs.
+///
+/// Appelé par le service dans un dossier où un utilisateur peut déposer des
+/// éléments : les droits sont posés sur le handle vérifié, jamais par le
+/// chemin, et un lien, une jonction ou un fichier à plusieurs noms (lien
+/// physique) est refusé. Sinon un faux élément ferait ouvrir la lecture d'un
+/// fichier protégé situé ailleurs.
+#[cfg(windows)]
+pub fn share_read_only(path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+    use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL, WRITE_DAC,
+    };
+
+    check_no_links(path)?;
+    let f = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    verify_handle(&f, path)?;
+    if !f.metadata()?.is_file() {
+        return Err(refused(format!("{} n'est pas un fichier", path.display())));
+    }
+    // SAFETY: structure de sortie valide (que des entiers), handle ouvert.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.nNumberOfLinks != 1 {
+        return Err(refused(format!("{} a plusieurs noms (lien physique) : opération refusée", path.display())));
+    }
+    let sddl: Vec<u16> = std::ffi::OsStr::new(SHARED_READ_SDDL).encode_wide().chain(Some(0)).collect();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: chaîne terminée par zéro, pointeurs de sortie valides ; `sd` libéré par LocalFree
+    // après le dernier usage de `dacl`, qui pointe dedans.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let (mut present, mut defaulted) = (0, 0);
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let res = if GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            match SetSecurityInfo(
+                f.as_raw_handle() as _,
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null(),
+            ) {
+                ERROR_SUCCESS => Ok(()),
+                e => Err(io::Error::from_raw_os_error(e as i32)),
+            }
+        };
+        LocalFree(sd as _);
+        res
+    }
+}
+
+#[cfg(not(windows))]
+pub fn share_read_only(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 #[cfg(windows)]
 fn delete_handle(f: &File, _path: &Path) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
@@ -363,6 +441,29 @@ mod tests {
     fn dotdot_refused() {
         let d = tempfile::tempdir().unwrap();
         assert!(check_no_links(&d.path().join("a").join("..").join("b")).is_err());
+    }
+
+    /// Les utilisateurs lisent la fiche, sans aucun droit d'écriture.
+    #[test]
+    fn shared_metadata_is_read_only_for_users() {
+        assert!(SHARED_READ_SDDL.starts_with("D:P("));
+        let others: Vec<&str> = SHARED_READ_SDDL.split('(').skip(1).filter(|a| !["SY)", "BA)", "OW)"].iter().any(|w| a.ends_with(w))).collect();
+        assert_eq!(others, ["A;;FR;;;BU)"]);
+    }
+
+    /// Un lien physique vers un fichier d'ailleurs ne doit pas en ouvrir la lecture.
+    #[cfg(windows)]
+    #[test]
+    fn sharing_refuses_hard_links_and_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let secret = d.path().join("secret.txt");
+        fs::write(&secret, b"secret").unwrap();
+        share_read_only(&secret).unwrap();
+        let piege = d.path().join("piege.json");
+        fs::hard_link(&secret, &piege).unwrap();
+        assert_eq!(share_read_only(&piege).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        fs::create_dir(d.path().join("dossier.json")).unwrap();
+        assert!(share_read_only(&d.path().join("dossier.json")).is_err());
     }
 
     #[cfg(unix)]
