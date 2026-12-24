@@ -502,12 +502,20 @@ enum ScopeAction {
 enum QuarantineAction {
     /// Liste les fichiers en quarantaine
     List,
-    /// Restaure un fichier (à son emplacement d'origine, ou vers --to)
+    /// Restaure un fichier (à son emplacement d'origine, ou vers --to) et l'autorise :
+    /// tant qu'il ne change pas, il ne sera plus signalé
     Restore {
         id: String,
         #[arg(long)]
         to: Option<PathBuf>,
+        /// Restaure sans autoriser : le fichier pourra être repris aussitôt
+        #[arg(long)]
+        sans_autoriser: bool,
     },
+    /// Liste les fichiers autorisés après une restauration
+    Allowed,
+    /// N'autorise plus un fichier (SHA-256) : il sera de nouveau analysé
+    Disallow { sha256: String },
     /// Supprime définitivement un fichier de la quarantaine
     Delete { id: String },
 }
@@ -783,9 +791,43 @@ fn run() -> Result<ExitCode> {
                         println!("{}  (détails réservés à l'administrateur)", e.id);
                     }
                 }
-                QuarantineAction::Restore { id, to } => {
-                    let p = vault.restore(&id, to.as_deref())?;
+                QuarantineAction::Restore { id, to, sans_autoriser } => {
+                    let data = nguba_engine::data_dir();
+                    let entry = vault.entry(&id)?;
+                    // Autorisé AVANT de reparaître : la protection en temps réel
+                    // analyse le fichier moins d'une seconde après son retour.
+                    let allowed = if sans_autoriser { Ok(false) } else { allow_restored(&data, &entry, to.as_deref()) };
+                    let p = match vault.restore(&id, to.as_deref()) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            if matches!(allowed, Ok(true)) {
+                                let _ = nguba_engine::allow::remove(&data, &entry.sha256);
+                            }
+                            return Err(e.into());
+                        }
+                    };
                     println!("Restauré vers {}", p.display());
+                    match allowed {
+                        Ok(_) if !sans_autoriser => println!("NGUBA ne le signalera plus tant qu'il ne change pas."),
+                        Err(e) => eprintln!("Autorisation non enregistrée ({e}) : la protection peut reprendre ce fichier."),
+                        _ => {}
+                    }
+                }
+                QuarantineAction::Allowed => {
+                    let l = nguba_engine::allow::list(&nguba_engine::data_dir());
+                    if l.is_empty() {
+                        println!("Aucun fichier autorisé.");
+                    }
+                    for a in l {
+                        println!("{}  {}  [{}]", a.sha256, a.path.display(), a.rules.join(", "));
+                    }
+                }
+                QuarantineAction::Disallow { sha256 } => {
+                    if nguba_engine::allow::remove(&nguba_engine::data_dir(), &sha256)? {
+                        println!("Ce fichier sera de nouveau analysé.");
+                    } else {
+                        println!("Ce fichier n'était pas autorisé.");
+                    }
                 }
                 QuarantineAction::Delete { id } => {
                     vault.delete(&id)?;
@@ -795,6 +837,21 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Autorise un fichier que l'on sort de quarantaine, et demande au service
+/// d'oublier qu'il l'avait retenu comme dangereux. `true` s'il vient d'être ajouté.
+fn allow_restored(data: &std::path::Path, e: &nguba_engine::quarantine::QuarantineEntry, to: Option<&std::path::Path>) -> std::io::Result<bool> {
+    use std::io::Write;
+    let path = to.map(std::path::Path::to_path_buf).unwrap_or_else(|| e.original_path.clone());
+    let added = nguba_engine::allow::add(
+        data,
+        nguba_engine::allow::Allowed { sha256: e.sha256.clone(), path, rules: e.rules.clone(), added: nguba_privacy::now_secs() },
+    )?;
+    // Lu par le service chaque minute (voir `shield::apply_forgets`).
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(data.join("posture-forget.txt"))?;
+    write!(f, "exe_sha256\t{}\nexe_path\t{}\n", e.sha256, e.original_path.to_string_lossy().to_lowercase())?;
+    Ok(added)
 }
 
 fn ago(t: Option<u64>) -> String {

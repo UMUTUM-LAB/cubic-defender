@@ -292,6 +292,10 @@ pub fn responder(quarantine: Option<nguba_engine::quarantine::Quarantine>) -> Re
             actions.push(format!("processus {pid} protégé (Windows) : non arrêté"));
             return actions;
         }
+        if image.as_deref().is_some_and(|i| nguba_engine::allow::contains_file(&nguba_engine::data_dir(), i)) {
+            actions.push("programme autorisé par vous (sorti de quarantaine) : alerte seulement".into());
+            return actions;
+        }
         match kill(pid) {
             Ok(()) => actions.push(nguba_monitor::killed_action(pid)),
             Err(e) => actions.push(format!("arrêt du processus {pid} impossible : {e}")),

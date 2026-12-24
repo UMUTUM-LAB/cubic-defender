@@ -103,6 +103,9 @@ pub struct Posture {
     pub learned: Vec<Learned>,
     /// Dernières causes (source, points, date).
     pub recent: Vec<(String, u32, u64)>,
+    /// Dernier nettoyage des indicateurs retenus à tort (voir le service).
+    #[serde(default)]
+    pub revision: u32,
 }
 
 /// Points d'une alerte selon sa gravité (moyenne, haute, critique...).

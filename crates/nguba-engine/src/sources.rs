@@ -279,6 +279,10 @@ pub struct SourceState {
     pub authors: usize,
     pub sha256: String,
     pub last_error: Option<String>,
+    /// Version de NGUBA qui a filtré la base : après une mise à jour du
+    /// logiciel, les fausses alertes doivent être recherchées de nouveau.
+    #[serde(default)]
+    pub filtered_by: String,
 }
 
 /// Score minimal gardé (barème YARA Forge / Neo23x0 : 75 et plus = malveillant ;

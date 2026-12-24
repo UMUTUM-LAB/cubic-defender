@@ -30,6 +30,10 @@ fn main() {
         })
         .collect();
     let bundle = serde_json::json!({ "format": 1, "version": version, "files": entries });
-    let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("embedded_rules.json");
-    std::fs::write(out, serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("embedded_rules.json.gz");
+    // Compressé : en clair, ces textes feraient passer nos propres programmes pour les
+    // logiciels malveillants qu'ils décrivent.
+    let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(out).unwrap(), flate2::Compression::best());
+    serde_json::to_writer(&mut gz, &bundle).unwrap();
+    gz.finish().unwrap();
 }
