@@ -9,15 +9,19 @@ pub mod apk;
 pub mod behavior;
 pub mod app;
 pub mod device;
+pub mod guard;
 pub mod indicators;
 #[cfg(target_os = "android")]
 mod jni_api;
 pub mod manifest;
+pub mod message;
 pub mod network;
+pub mod sites;
 pub mod wiretap;
 
 use app::{AppReport, Context};
 use indicators::Indicators;
+use sites::Sites;
 use nguba_engine::quarantine::{Quarantine, QuarantineEntry};
 use nguba_engine::{bundle, risk, Detection, Engine, ScanEvent};
 use serde::Serialize;
@@ -34,6 +38,7 @@ const MAX_FILE: u64 = 32 << 20;
 struct Loaded {
     engine: Engine,
     indicators: Indicators,
+    sites: Sites,
 }
 
 pub struct Core {
@@ -51,6 +56,9 @@ pub struct Status {
     /// Familles d'applications malveillantes et d'espions connues.
     pub families: usize,
     pub families_version: u64,
+    /// Sites d'arnaque connus.
+    pub sites: usize,
+    pub sites_version: u64,
     /// Change quand il faut réanalyser (règles ou familles différentes).
     pub fingerprint: String,
 }
@@ -91,7 +99,7 @@ impl Core {
         // Le dossier de l'application est privé : le cache de règles compilées y est sûr.
         let mut engine = Engine::load_cached(data_dir, &data_dir.join("rules.cache")).map_err(io::Error::other)?;
         engine.set_max_file_size(MAX_FILE);
-        Ok(Loaded { engine, indicators: Indicators::load(data_dir) })
+        Ok(Loaded { engine, indicators: Indicators::load(data_dir), sites: Sites::load(data_dir) })
     }
 
     fn get(&self) -> Arc<Loaded> {
@@ -106,6 +114,8 @@ impl Core {
             rules_version: l.engine.rules_version(),
             families: l.indicators.families,
             families_version: l.indicators.version,
+            sites: l.sites.len(),
+            sites_version: l.sites.version,
             fingerprint: format!("{}-{}-{}", env!("CARGO_PKG_VERSION"), l.engine.fingerprint(), l.indicators.version),
         }
     }
@@ -117,7 +127,14 @@ impl Core {
 
     /// Question DNS contenue dans un paquet du VPN local.
     pub fn dns_query(&self, packet: &[u8]) -> Option<network::Query> {
-        network::query(packet, &self.get().indicators)
+        let l = self.get();
+        network::query(packet, &l.indicators, &l.sites)
+    }
+
+    /// Lien ou message reçu : arnaque ?
+    pub fn check_message(&self, text: &str) -> message::MessageReport {
+        let l = self.get();
+        message::check(text, &l.sites, &l.indicators)
     }
 
     /// Analyse un fichier ; `None` s'il est sain.
@@ -204,6 +221,13 @@ impl Core {
 
     pub fn install_indicators(&self, bytes: &[u8], sig: &str) -> io::Result<Status> {
         if Indicators::install(&self.data_dir, bytes, sig)? > self.get().indicators.version {
+            self.reload()?;
+        }
+        Ok(self.status())
+    }
+
+    pub fn install_sites(&self, bytes: &[u8], sig: &str) -> io::Result<Status> {
+        if Sites::install(&self.data_dir, bytes, sig)? > self.get().sites.version {
             self.reload()?;
         }
         Ok(self.status())

@@ -47,6 +47,15 @@ object Memoire {
         prefs.edit().putStringSet("confiance", s).apply()
     }
 
+    /** Serveurs bloqués que l'utilisateur a choisi de rouvrir. */
+    val sitesAutorises: Set<String> get() = prefs.getStringSet("sites", emptySet())!!
+
+    fun autoriserSite(nom: String, oui: Boolean) {
+        val s = sitesAutorises.toMutableSet()
+        if (oui) s.add(nom) else s.remove(nom)
+        prefs.edit().putStringSet("sites", s).apply()
+    }
+
     /** Vrai si [sujet] n'a pas été signalé depuis [repos] ms, même après un redémarrage. */
     fun nouvelleAlerte(sujet: String, repos: Long): Boolean {
         val maintenant = System.currentTimeMillis()

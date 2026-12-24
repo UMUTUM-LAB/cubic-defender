@@ -21,7 +21,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    fn bad(&self) -> bool {
+    pub(crate) fn bad(&self) -> bool {
         !self.trusted && matches!(self.level.as_str(), "suspect" | "malveillant")
     }
 }
@@ -181,9 +181,16 @@ pub fn contact(c: &Contact) -> Option<Verdict> {
     let what = &k.du;
     let end = if c.blocked { "Connexion bloquée." } else { "Connexion laissée passer : cet outil peut avoir été installé volontairement." };
     let detail = |more: &str| format!("Serveur {}. {end}{more}", c.domain);
+    if k.kind == "arnaque" && c.app.is_none() {
+        return Some(verdict("attention", format!("Site d'arnaque bloqué : {}", c.domain), "N'y donnez ni code, ni mot de passe, ni numéro de carte.", &[]));
+    }
     let Some(a) = &c.app else {
         return Some(verdict("attention", format!("Un serveur {what} a été contacté"), &detail(" Android n'a pas dit par quelle application."), &[]));
     };
+    if k.kind == "arnaque" {
+        // Le plus souvent un lien touché ou une publicité : l'application n'y est pour rien.
+        return Some(verdict("attention", format!("Site d'arnaque bloqué : {}", c.domain), &format!("Demandé par {}. N'y donnez ni code, ni mot de passe, ni numéro de carte.", a.label), &[a]));
+    }
     if c.browser {
         return Some(verdict("attention", format!("{} : site {what}", a.label), &detail(" Fermez cette page et n'installez rien qu'elle propose."), &[a]));
     }
@@ -266,6 +273,8 @@ mod tests {
         assert_eq!(c(Some(app("A", "suspect")), false, "maliciel").level, "danger");
         assert_eq!(c(Some(Actor { external: true, ..app("Navigateur", "sain") }), true, "espion").level, "attention");
         assert_eq!(c(Some(Actor { trusted: true, ..app("Traccar", "sain") }), false, "suivi").level, "info");
+        assert_eq!(c(Some(app("Chrome", "sain")), true, "arnaque").title, "Site d'arnaque bloqué : x.example");
+        assert_eq!(c(None, false, "arnaque").level, "attention");
         let v = c(None, false, "espion");
         assert_eq!(v.title, "Un serveur du logiciel espion X a été contacté");
         assert!(v.detail.contains("Connexion bloquée"));

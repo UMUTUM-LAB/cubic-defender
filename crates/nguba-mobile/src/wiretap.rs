@@ -163,7 +163,8 @@ fn uses(f: &Facts) -> Check {
 
 fn contacts(f: &Facts) -> Check {
     let c = |s, t: String, d: String| check("reseau", s, t, d);
-    let of = |spy: bool| f.contacts.iter().filter(|x| (x.known.kind != "suivi") == spy).collect::<Vec<_>>();
+    // Un site d'arnaque vole de l'argent, il n'écoute pas.
+    let of = |spy: bool| f.contacts.iter().filter(|x| x.known.kind != "arnaque").filter(|x| (x.known.kind != "suivi") == spy).collect::<Vec<_>>();
     let (bad, tools) = (of(true), of(false));
     let say = |l: &[&Contact]| (list(l.iter().map(|x| x.label.as_str())), list(l.iter().map(|x| x.domain.as_str())));
     if !bad.is_empty() {

@@ -5,6 +5,7 @@
 //! serveur ? », jamais le contenu des connexions.
 
 use crate::indicators::{Indicators, Kind, Known};
+use crate::sites::Sites;
 use serde::{Deserialize, Serialize};
 
 const UDP: u8 = 17;
@@ -96,7 +97,7 @@ pub struct Query {
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KnownServer {
     pub family: String,
-    /// `espion`, `maliciel` ou `suivi`.
+    /// `espion`, `maliciel`, `suivi` ou `arnaque`.
     pub kind: String,
     /// « du logiciel espion X ».
     pub du: String,
@@ -109,20 +110,21 @@ impl From<&Known> for KnownServer {
 }
 
 /// Lit un paquet du tunnel ; `None` si ce n'est pas une question DNS.
-pub fn query(packet: &[u8], known: &Indicators) -> Option<Query> {
+pub fn query(packet: &[u8], known: &Indicators, sites: &Sites) -> Option<Query> {
     let p = parse(packet)?;
     let (port, dns) = dns_payload(&p)?;
     let (name, qtype, _) = question(dns)?;
     let start = (packet[0] & 15) as usize * 4 + 8;
     let k = known.domain(&name);
+    let scam = k.is_none() && sites.contains(&name);
     Some(Query {
         port,
         qtype,
         start,
         end: start + dns.len(),
         // Un outil de suivi honnête peut être voulu : on prévient sans couper.
-        block: k.is_some_and(|k| k.kind != Kind::Tracker),
-        known: k.map(Into::into),
+        block: scam || k.is_some_and(|k| k.kind != Kind::Tracker),
+        known: k.map(Into::into).or_else(|| scam.then(|| KnownServer { family: "Site d'arnaque".into(), kind: "arnaque".into(), du: "d'un site d'arnaque connu".into() })),
         name,
     })
 }
@@ -326,28 +328,30 @@ mod tests {
 
     #[test]
     fn reads_and_judges_questions() {
-        let i = Indicators::embedded();
-        let q = query(&udp(&dns_query("Www.Example.com", 28)), &i).unwrap();
+        let (i, s) = (Indicators::embedded(), Sites::embedded());
+        let q = query(&udp(&dns_query("Www.Example.com", 28)), &i, &s).unwrap();
         assert_eq!((q.port, q.name.as_str(), q.qtype, q.block, &q.known), (40000, "www.example.com", 28, false, &None));
         assert_eq!((q.start, q.end), (28, 28 + 33));
-        let q = query(&udp(&dns_query("cp.spystealth.com", 1)), &i).unwrap();
+        let q = query(&udp(&dns_query("cp.spystealth.com", 1)), &i, &s).unwrap();
         assert!(q.block);
         assert_eq!(q.known.unwrap().family, "SpyStealth");
+        let q = query(&udp(&dns_query("www.mon-espace-orange.info", 1)), &i, &s).unwrap();
+        assert_eq!((q.block, q.known.unwrap().kind.as_str()), (true, "arnaque"));
     }
 
     #[test]
     fn broken_packets_are_ignored() {
-        let i = Indicators::embedded();
+        let (i, s) = (Indicators::embedded(), Sites::embedded());
         let good = udp(&dns_query("a.example", 1));
         for n in 0..good.len() {
-            assert!(query(&good[..n], &i).is_none(), "{n}");
+            assert!(query(&good[..n], &i, &s).is_none(), "{n}");
         }
         // Octets modifiés un à un : jamais de panique.
         for n in 0..good.len() {
             for v in [0, 1, 0x3f, 0x40, 0xc0, 0xff] {
                 let mut p = good.clone();
                 p[n] = v;
-                let _ = (query(&p, &i), refuse(&p, NXDOMAIN), answer(&p, &[0x80; 40]), reset(&p));
+                let _ = (query(&p, &i, &s), refuse(&p, NXDOMAIN), answer(&p, &[0x80; 40]), reset(&p));
             }
         }
         assert!(reset(&good).is_none());

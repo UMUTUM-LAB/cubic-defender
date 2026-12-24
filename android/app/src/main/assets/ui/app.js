@@ -191,11 +191,14 @@ VUES.accueil = async () => {
         h('button', { class: 'btn', disabled: !etat.noyau, clic: () => analyser(true) }, 'Analyse complète')),
     manque && h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), manque[1]), h('p', {}, manque[2]),
       h('button', { class: 'btn', clic: () => appel('autoriser', { quoi: manque[0] }).catch(echec) }, 'Autoriser')),
-    h('button', { class: 'btn', disabled: !etat.noyau, clic: () => aller('ecoute') }, icone('oreille'), h('span', {}, 'Suis-je sur écoute ?')),
+    h('div', { class: 'boutons' },
+      h('button', { class: 'btn', disabled: !etat.noyau, clic: () => aller('message') }, icone('lien'), h('span', {}, 'Vérifier un message')),
+      h('button', { class: 'btn', disabled: !etat.noyau, clic: () => aller('ecoute') }, icone('oreille'), h('span', {}, 'Suis-je sur écoute ?'))),
     h('section', { class: 'liste' },
       ligne({ icone: 'oeil', ton: etat.gardeActive ? 'ok' : 'attention', nom: 'Surveillance', detail: etat.gardeActive ? 'Chaque nouvelle application est analysée' : 'Arrêtée', clic: () => aller('reglages') }),
       ligne({ icone: 'camera', ton: etat.gardeActive && etat.reglages.comportements ? 'ok' : 'attention', nom: 'Comportements', detail: etat.reglages.comportements ? 'Caméra, micro et droits sensibles' : 'Surveillance arrêtée', clic: () => aller('comportements') }),
-      ligne({ icone: 'reseau', ton: etat.reseauActif ? 'ok' : '', nom: 'Réseau', detail: etat.reseauActif ? 'Serveurs d\'espions et de virus connus bloqués' : 'Voir qui contacte quel serveur et bloquer les espions', clic: () => aller('reseau') }),
+      ligne({ icone: 'cle', nom: 'Mes comptes', detail: 'Qui peut lire vos codes, vos SMS ou votre écran', clic: () => aller('comptes') }),
+      ligne({ icone: 'reseau', ton: etat.reseauActif ? 'ok' : '', nom: 'Réseau', detail: etat.reseauActif ? 'Espions, virus et sites d\'arnaque connus bloqués' : 'Bloquer les espions et les sites d\'arnaque', clic: () => aller('reseau') }),
       ligne({ icone: 'base', nom: 'Signatures', detail: etat.noyau ? `Version du ${versionDate(etat.noyau.rules_version)}` : 'Chargement', clic: () => aller('reglages') }),
       ligne({ icone: 'applications', nom: 'Dernière analyse', detail: der ? `${quand(der.date)} · ${pluriel(der.applications, 'application')}, ${pluriel(der.fichiers, 'fichier')}` : 'Aucune pour le moment', clic: () => aller('applications') }),
       ligne({ icone: 'coffre', nom: 'Quarantaine', detail: 'Fichiers dangereux mis de côté', clic: () => aller('quarantaine') })),
@@ -272,13 +275,13 @@ VUES.reseau = async () => {
   return [
     titre('Réseau'),
     r.active ? h('section', { class: 'carte' },
-      h('div', { class: 'cote' }, h('span', { class: 'vignette ok' }, icone('ok')), h('div', {}, h('h2', {}, 'Protection réseau active'), h('p', { class: 'muet' }, 'Les serveurs d\'espions et de virus connus sont bloqués.'))),
+      h('div', { class: 'cote' }, h('span', { class: 'vignette ok' }, icone('ok')), h('div', {}, h('h2', {}, 'Protection réseau active'), h('p', { class: 'muet' }, 'Les espions, les virus et les sites d\'arnaque connus sont bloqués.'))),
       h('button', { class: 'btn', clic: () => reglerReseau(false) }, 'Désactiver'))
     : voulu && r.obstacle ? h('section', { class: 'carte avis' }, h('h2', {}, icone('alerte'), 'Protection réseau en pause'), h('p', {}, DNS_PRIVE),
       h('button', { class: 'btn', clic: () => appel('ouvrirReglage', { id: 'reseau' }).catch(echec) }, 'Ouvrir les réglages'))
     : voulu && r.autorisee && etat.reglages.garde ? h('section', { class: 'carte' }, h('h2', {}, 'Démarrage de la protection réseau'), h('p', { class: 'muet' }, 'Quelques secondes suffisent.'))
     : h('section', { class: 'carte' }, h('h2', {}, 'Voir et bloquer les connexions'),
-      h('p', {}, 'Nguba note quelle application contacte quel serveur et bloque ceux des espions et des virus connus.'),
+      h('p', {}, 'Nguba note quelle application contacte quel serveur et bloque ceux des espions, des virus et des arnaques connus.'),
       h('p', { class: 'muet' }, 'Android va afficher une « demande de connexion » VPN et une clé en haut de l\'écran. Ce VPN reste dans votre téléphone : rien n\'est envoyé ailleurs. Vous ne pourrez pas utiliser un autre VPN en même temps.'),
       r.obstacle && h('p', {}, DNS_PRIVE),
       h('button', { class: 'btn fort', disabled: !!r.obstacle, clic: () => reglerReseau(true) }, 'Activer')),
@@ -294,12 +297,69 @@ VUES.reseau = async () => {
           puce: mal ? pluriel(mal, 'signalé') : undefined, tonPuce: 'attention', clic: () => aller('serveurs', a.package) });
       }))
       : connus.length ? h('section', { class: 'liste' }, connus.map(s => ligne({ icone: 'alerte', ton: s.bloque ? 'danger' : 'attention', nom: s.nom,
-        detail: `Serveur ${s.famille.du} · ${nomDe(s.app)} · ${quand(s.date)}`, puce: s.bloque ? 'Bloqué' : 'Autorisé', tonPuce: s.bloque ? 'ok' : 'attention' })))
-        : vide('ok', 'Aucun serveur dangereux connu', 'Aucune application n\'a contacté un serveur d\'espion ou de virus connu.')),
+        detail: `Serveur ${s.famille.du} · ${nomDe(s.app)} · ${quand(s.date)}`, puce: s.autorise ? 'Rouvert' : s.bloque ? 'Bloqué' : 'Signalé', tonPuce: s.bloque && !s.autorise ? 'ok' : 'attention',
+        clic: s.famille.kind === 'suivi' ? undefined : () => aller('serveur', { nom: s.nom, du: s.famille.du, autorise: s.autorise }) })))
+        : vide('ok', 'Aucun serveur dangereux connu', 'Aucune application n\'a contacté un serveur d\'espion, de virus ou d\'arnaque connu.')),
     r.active && !total && vide('reseau', 'Rien pour le moment', 'Les connexions apparaîtront ici au fur et à mesure.'),
     total > 0 && confirmer('Effacer cet historique', 'Confirmer l\'effacement', () => appel('effacerReseau'), 'Historique effacé'),
     h('section', { class: 'carte' }, h('h2', {}, 'Ce que Nguba ne peut pas voir'),
       h('p', { class: 'muet' }, (r.identifiable ? '' : 'Sur Android 8 et 9, le téléphone ne dit pas quelle application contacte un serveur : le blocage marche, mais sans son nom. ') + 'Nguba voit le nom des serveurs, jamais le contenu échangé. Une application qui utilise directement une adresse chiffrée ou son propre annuaire de noms peut lui échapper, et un espion tout récent n\'est pas encore dans la liste.')),
+  ];
+};
+
+VUES.serveur = async s => [
+  titre('Serveur bloqué'),
+  h('section', { class: 'carte avis' }, h('h2', {}, icone('alerte'), s.nom), h('p', {}, `Serveur ${s.du}.`),
+    h('p', { class: 'muet' }, 'Il arrive qu\'un vrai site soit dans la liste parce qu\'il a été piraté. Rouvrez-le seulement si vous le connaissez, et n\'y donnez aucun code.')),
+  s.autorise
+    ? h('button', { class: 'btn fort', clic: async () => { await appel('autoriserSite', { nom: s.nom, oui: false }).catch(echec); bulle('Bloqué de nouveau'); nguba.reculer(); } }, 'Bloquer de nouveau')
+    : confirmer('Rouvrir ce site', 'Oui, je le connais', async () => { await appel('autoriserSite', { nom: s.nom, oui: true }); s.autorise = true; }, 'Site rouvert : réessayez dans une minute'),
+];
+
+/* ---------- lien ou message reçu ---------- */
+VUES.message = async recu => {
+  const zone = h('div', {});
+  const champ = h('textarea', { placeholder: 'Collez ici le message ou le lien', 'aria-label': 'Message ou lien à vérifier' });
+  champ.value = page().texte || recu || '';
+  const TON = { danger: 'danger', attention: 'attention', info: '' };
+  const verifier = async () => {
+    page().texte = champ.value;
+    if (!champ.value.trim()) return bulle('Collez d\'abord un message ou un lien');
+    try {
+      const r = await appel('message', { texte: champ.value });
+      remplacer(zone, h('section', { class: 'carte' + (r.level === 'danger' ? ' avis danger' : r.level === 'attention' ? ' avis' : '') },
+        h('div', { class: 'cote' }, h('span', { class: 'vignette ' + TON[r.level] }, icone(r.level === 'info' ? 'info' : 'alerte')), h('h2', {}, r.title)),
+        r.reasons.map(x => h('p', {}, x.text)), h('p', { class: 'muet' }, r.advice),
+        r.hosts.length > 0 && h('p', { class: 'muet' }, 'Mène à : ' + r.hosts.slice(0, 5).join(', '))));
+    } catch (e) { echec(e); }
+  };
+  if (champ.value) await verifier();
+  return [
+    titre('Vérifier un message'), champ,
+    h('button', { class: 'btn fort', clic: verifier }, 'Vérifier'), zone,
+    h('section', { class: 'carte' }, h('h2', {}, 'Plus rapide'),
+      h('p', { class: 'muet' }, 'Dans vos SMS, WhatsApp ou votre navigateur, touchez « Partager » puis « Nguba ». Le message n\'est ni ouvert, ni envoyé, ni gardé.')),
+  ];
+};
+
+/* ---------- qui peut voler mes comptes ---------- */
+VUES.comptes = async () => {
+  const l = await appel('comptes');
+  const graves = l.filter(x => x.level !== 'info').length;
+  return [
+    titre('Mes comptes'),
+    h('p', { class: 'muet' }, 'Un voleur de comptes a besoin de lire votre écran, vos SMS ou vos notifications. Voici les applications qui en ont le droit.'),
+    !graves && vide('ok', 'Rien d\'inquiétant', l.length ? 'Les applications ci-dessous viennent d\'un magasin et n\'ont pas de droits dangereux réunis.' : 'Aucune application ajoutée n\'a ces droits.'),
+    l.map(x => h('section', { class: 'carte' },
+      h('div', { class: 'cote' }, vignetteApplication(x.package, x.label), h('div', {}, h('h2', {}, x.label), x.level !== 'info' && h('span', { class: 'puce ' + x.level }, x.level === 'danger' ? 'Dangereux' : 'À vérifier'))),
+      h('p', { class: 'muet' }, x.why),
+      x.rights.map(d => h('div', { class: 'cote' }, h('p', {}, d.text), h('button', { class: 'btn retirer', 'aria-label': `Retirer à ${x.label} : ${d.text}`, clic: () => {
+        bulle(['superposition', 'sms'].includes(d.id) ? 'Coupez ce droit dans l\'écran qui s\'ouvre' : `Cherchez « ${x.label} » dans la liste et coupez-la`);
+        appel('retirerDroit', { droit: d.id, paquet: x.package }).catch(echec);
+      } }, 'Retirer'))),
+      x.level !== 'info' && h('button', { class: 'btn', clic: () => aller('application', x.package) }, 'Voir cette application'))),
+    h('section', { class: 'carte' }, h('h2', {}, 'Comment ça marche'),
+      h('p', { class: 'muet' }, 'Android ne laisse personne retirer un droit à votre place : « Retirer » ouvre le bon réglage. Nguba vous prévient dès qu\'une application obtient l\'un de ces droits.')),
   ];
 };
 
@@ -319,7 +379,7 @@ VUES.serveurs = async paquet => {
 
 /* ---------- « Suis-je sur écoute ? » ---------- */
 const OU_ALLER = { applications: () => { filtre = 'verifier'; aller('applications'); }, micro: () => aller('comportements'), reseau: () => aller('reseau'),
-  controle: () => { filtre = 'controle'; aller('applications'); }, invisibles: () => { filtre = 'externe'; aller('applications'); }, systeme: () => aller('telephone') };
+  controle: () => aller('comptes'), invisibles: () => { filtre = 'externe'; aller('applications'); }, systeme: () => aller('telephone') };
 const FRAIS = 24 * 3600e3;
 VUES.ecoute = async () => {
   const a = etat.avancement;
@@ -515,11 +575,11 @@ VUES.reglages = async () => {
       inter('garde', 'Surveiller les installations', 'Chaque application est analysée dès son arrivée'),
       inter('telechargements', 'Surveiller les téléchargements', 'Demande l\'accès aux fichiers'),
       inter('comportements', 'Surveiller les comportements', 'Caméra, micro, nouveaux droits et envois de données'),
-      inter('reseau', 'Protection réseau', 'Montre qui contacte quel serveur et bloque les espions connus. Utilise le VPN du téléphone, sans rien envoyer ailleurs'),
+      inter('reseau', 'Protection réseau', 'Bloque les espions et les sites d\'arnaque connus, et montre qui contacte quel serveur. Utilise le VPN du téléphone, sans rien envoyer ailleurs'),
       inter('majAuto', 'Signatures automatiques', 'Une fois par jour')),
     h('h2', {}, 'Signatures'),
     h('section', { class: 'carte' }, n
-      ? h('p', {}, `${nombre(n.rules)} règles du ${versionDate(n.rules_version)}, ${n.families} familles d'applications malveillantes et espionnes du ${versionDate(n.families_version)}.`) : h('p', {}, 'Chargement'),
+      ? h('p', {}, `${nombre(n.rules)} règles du ${versionDate(n.rules_version)}, ${n.families} familles d'applications malveillantes et espionnes du ${versionDate(n.families_version)}, ${nombre(n.sites)} sites d\'arnaque du ${versionDate(n.sites_version)}.`) : h('p', {}, 'Chargement'),
       h('p', { class: 'muet' }, etat.derniereMaj ? `Dernière vérification ${quand(etat.derniereMaj)}` : 'Jamais vérifiées depuis l\'installation'), maj),
     h('h2', {}, 'Autorisations'),
     h('section', { class: 'liste' },
@@ -537,7 +597,7 @@ VUES.reglages = async () => {
       h('div', { class: 'marque' }, h('img', { src: 'logo.svg', alt: '' }), 'NGUBA'),
       h('p', {}, `Version ${etat.version}. Créé par METSIEM Éric Gabriel. Licence Apache 2.0.`),
       h('p', { class: 'muet' }, 'Tout est analysé sur ce téléphone : aucune application, aucun fichier et aucun résultat n\'est envoyé. Nguba se connecte seulement pour télécharger les signatures. Sa protection réseau transmet les questions de vos applications aux serveurs de noms de votre réseau, comme sans elle.'),
-      h('p', { class: 'muet' }, 'Avec YARA-X (VirusTotal, BSD), les règles de ReversingLabs (MIT), de Telekom Security (MIT), Volexity et WithSecure (BSD), Sekoia.io (DRL 1.1), les listes d\'Echap (CC BY 4.0), ESET (BSD), MVT (MIT), Amnesty International (CC BY 2.0) et PRODAFT (MIT) et des modèles entraînés sur EMBER2024 (Apache 2.0) et SOREL-20M, utilisé avec l\'autorisation écrite de Sophos Limited. Sophos est une marque déposée de Sophos Limited.')),
+      h('p', { class: 'muet' }, 'Avec YARA-X (VirusTotal, BSD), les règles de ReversingLabs (MIT), de Telekom Security (MIT), Volexity et WithSecure (BSD), Sekoia.io (DRL 1.1), les listes d\'Echap (CC BY 4.0), ESET (BSD), MVT (MIT), Amnesty International (CC BY 2.0) et PRODAFT (MIT), les sites d\'arnaque de Phishing.Database (MIT) et des modèles entraînés sur EMBER2024 (Apache 2.0) et SOREL-20M, utilisé avec l\'autorisation écrite de Sophos Limited. Sophos est une marque déposée de Sophos Limited.')),
   ];
 };
 
@@ -551,6 +611,7 @@ nguba.evenement = json => {
   const e = JSON.parse(json);
   if (e.nom === 'vue') aller(e.valeur);
   else if (e.nom === 'bulle') bulle(e.valeur);
+  else if (e.nom === 'message') aller('message', e.valeur);
   else if (e.nom === 'verification') aller('verification');
   else if (e.nom === 'fichier') { if (page().vue === 'verification') page().param = e.valeur; dessiner(); }
   else if (e.nom === 'retour') rafraichir().catch(echec);
@@ -568,7 +629,7 @@ async function battement() {
       if (JSON.stringify(nouveau) !== avant) {
         const fini = etat.avancement.enCours && !nouveau.avancement.enCours;
         etat = nouveau;
-        if (page().vue === 'accueil' || ['comportements', 'reseau', 'ecoute'].includes(page().vue) || fini) await dessiner(); else dessinerOnglets();
+        if (page().vue === 'accueil' || ['comportements', 'reseau', 'ecoute', 'comptes'].includes(page().vue) || fini) await dessiner(); else dessinerOnglets();
       }
     }
   } catch (e) { echec(e); }

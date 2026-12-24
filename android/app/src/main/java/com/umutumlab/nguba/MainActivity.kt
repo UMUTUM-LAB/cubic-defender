@@ -107,10 +107,15 @@ class MainActivity : Activity() {
                 File(filesDir, "essai.txt").writeText(r.getOrElse { "erreur $it" })
             }
         }
-        if (i.action == Intent.ACTION_SEND) {
-            @Suppress("DEPRECATION")
-            (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let(::verifier)
-        }
+        // Lien ou message partagé, ou texte sélectionné dans une autre application.
+        val texte = when (i.action) {
+            Intent.ACTION_SEND -> i.getCharSequenceExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_PROCESS_TEXT -> i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+            else -> null
+        }?.toString()
+        @Suppress("DEPRECATION")
+        val fichier = if (i.action == Intent.ACTION_SEND) i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
+        if (fichier != null) verifier(fichier) else if (!texte.isNullOrBlank()) envoyer("message", texte.take(20_000))
     }
 
     private fun verifier(uri: Uri) {
@@ -195,6 +200,13 @@ class MainActivity : Activity() {
             "comportements" -> return Comportements.resume()
             "reseau" -> { NgubaApp.noyau(); return Reseau.resume() }
             "effacerReseau" -> Reseau.effacer()
+            "message" -> { NgubaApp.noyau(); return Noyau.objet(Noyau.message(a.getString("texte"))) }
+            "comptes" -> { NgubaApp.noyau(); return Comportements.comptes() }
+            "retirerDroit" -> runOnUiThread { retirerDroit(a.getString("droit"), paquet()) }
+            "autoriserSite" -> {
+                Memoire.autoriserSite(a.getString("nom"), a.getBoolean("oui"))
+                Memoire.journal(if (a.getBoolean("oui")) "attention" else "ok", "${a.getString("nom")} ${if (a.getBoolean("oui")) "autorisé par vous" else "bloqué de nouveau"}")
+            }
             "ecoute" -> { NgubaApp.noyau(); return Telephone.ecoute() }
             "composer" -> runOnUiThread { composer(a.getString("code")) }
             "journal" -> return Memoire.lignesJournal()
@@ -323,6 +335,19 @@ class MainActivity : Activity() {
             "restriction" -> ouvrir(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageName)
             "batterie" -> ouvrir(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         }
+    }
+
+    /** Android réserve le retrait à l'utilisateur : on ouvre l'écran exact où il se fait. */
+    private fun retirerDroit(droit: String, paquet: String) = when (droit) {
+        "accessibilite" -> ouvrir(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        "notifications" -> ouvrir(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        "sms_defaut" -> ouvrir(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        "superposition" -> ouvrir(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, paquet)
+        "clavier" -> ouvrir(Settings.ACTION_INPUT_METHOD_SETTINGS)
+        "admin" -> runCatching {
+            startActivity(Intent().setClassName("com.android.settings", "com.android.settings.Settings\$DeviceAdminSettingsActivity"))
+        }.getOrElse { ouvrir(Settings.ACTION_SECURITY_SETTINGS) }
+        else -> ouvrir(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, paquet)
     }
 
     private var demande = false

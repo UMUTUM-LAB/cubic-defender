@@ -30,6 +30,11 @@ const donnees = {
     { package: 'com.exemple.espion', label: 'Sync Services', date: T - 6e4, serveurs: [{ nom: 'panel.espion.example', fois: 14, date: T - 6e4, bloque: true, famille: { family: 'Exemple', kind: 'espion', du: 'du logiciel espion Exemple' } }, { nom: 'cdn.exemple.net', fois: 2, date: T - 9e5, bloque: false }] },
     { package: 'com.exemple.meteo', label: 'Météo', date: T - 3e5, serveurs: ['api.meteo.example', 'images.meteo.example', 'pub.exemple.net'].map((nom, i) => ({ nom, fois: 9 - i, date: T - 3e5, bloque: false })) },
     { package: '', label: '', date: T - 5e5, serveurs: [{ nom: 'heure.exemple.net', fois: 1, date: T - 5e5, bloque: false }] }] },
+  message: { level: 'danger', title: 'Très probablement une arnaque', advice: 'N\'ouvrez pas le lien, ne répondez pas et supprimez le message. Si vous avez déjà donné un code, prévenez tout de suite votre banque ou votre opérateur.', hosts: ['orange-money-promo.example'], reasons: [
+    { level: 'danger', text: 'orange-money-promo.example est un site d\'arnaque connu.' }, { level: 'attention', text: 'Il annonce un gain. On ne gagne pas à un jeu auquel on n\'a pas joué.' }] },
+  comptes: [
+    { package: 'com.exemple.maj', label: 'Mise à jour système', level: 'danger', why: 'Nguba la juge dangereuse ou suspecte. Retirez-lui ces droits, puis désinstallez-la.', rights: [{ id: 'accessibilite', text: 'Lit tout l\'écran et peut appuyer à votre place' }, { id: 'sms', text: 'Lit vos SMS, codes de banque compris' }, { id: 'superposition', text: 'Peut afficher un faux écran par-dessus votre banque' }] },
+    { package: 'com.exemple.radio', label: 'Montre', level: 'info', why: 'Normal si vous avez choisi cette application pour cela.', rights: [{ id: 'notifications', text: 'Lit vos notifications, codes de banque compris' }] }],
   ecoute: { level: 'danger', title: 'Ce téléphone est peut-être surveillé', summary: 'Regardez les points en rouge. Avant de supprimer quoi que ce soit, pensez à votre sécurité : la personne qui surveille peut s\'en rendre compte.', date: T - 2e5, checks: [
     { id: 'applications', state: 'danger', title: 'Logiciel espion reconnu : Sync Services', detail: 'Il peut lire vos messages, écouter le micro ou suivre votre position.' },
     { id: 'micro', state: 'danger', title: 'Micro ou caméra utilisés en cachette', detail: 'Sync Services utilise le micro en cachette' },
@@ -46,6 +51,7 @@ const q = new URLSearchParams(location.search);
 const cas = q.get('cas') || 'ok';
 if (cas === 'ok') { donnees.applications = donnees.applications.filter(a => a.level === 'sain'); donnees.journal = donnees.journal.filter(j => j.gravite === 'ok'); }
 if (cas === 'ok') {
+  donnees.comptes = [];
   Object.assign(donnees.reseau, { active: false, applications: [], liaison: { level: 'ok', title: 'Wi-Fi protégé par un mot de passe', detail: '' } });
   Object.assign(donnees.ecoute, { level: 'ok', title: 'Aucun signe d\'écoute sur ce téléphone', summary: 'Aucun logiciel espion connu dans vos applications. Un point n\'a pas pu être vérifié.', checks: [
     { id: 'applications', state: 'ok', title: 'Aucun logiciel espion connu', detail: 'Toutes vos applications ont été comparées aux familles connues.' },
@@ -53,7 +59,7 @@ if (cas === 'ok') {
     { id: 'reseau', state: 'inconnu', title: 'Connexions non vérifiées', detail: 'Activez la protection réseau pour voir qui contacte quel serveur.' }, ...donnees.ecoute.checks.slice(4)] });
 }
 const etatFictif = {
-  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402 }, version: '0.26.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.27.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
   derniereAnalyse: { date: T - 2e5, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
   reglages: { garde: true, telechargements: true, comportements: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },

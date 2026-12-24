@@ -83,7 +83,7 @@ object Reseau {
             modifie = true
             if (famille != null || maintenant - ecritLe > 60_000) enregistrer()
         }
-        if (famille != null) signaler(paquet, nom, q.getBoolean("block"), famille)
+        if (famille != null && !q.optBoolean("autorise")) signaler(paquet, nom, q.getBoolean("block"), famille)
     }
 
     @Synchronized fun enregistrer() {
@@ -137,12 +137,13 @@ object Reseau {
     /** Pour l'écran « Réseau ». */
     fun resume(): JSONObject {
         val applications = JSONArray()
+        val autorises = Memoire.sitesAutorises
         synchronized(this) {
             for ((p, l) in releves.entries.sortedByDescending { e -> e.value.values.maxOf { it.date } }) {
                 applications.put(JSONObject().put("package", p).put("label", if (p.isEmpty()) "" else nom(p))
                     .put("date", l.values.maxOf { it.date })
                     .put("serveurs", JSONArray(l.entries.sortedByDescending { it.value.date }.map { (s, x) ->
-                        JSONObject().put("nom", s).put("fois", x.fois).put("date", x.date).put("bloque", x.bloque).putOpt("famille", x.famille)
+                        JSONObject().put("nom", s).put("autorise", s in autorises).put("fois", x.fois).put("date", x.date).put("bloque", x.bloque).putOpt("famille", x.famille)
                     })))
             }
         }

@@ -27,6 +27,9 @@ object Noyau {
     @JvmStatic external fun tcpRefuser(paquet: ByteArray): ByteArray?
     @JvmStatic external fun installerRegles(contenu: ByteArray, signature: String): String
     @JvmStatic external fun installerIndicateurs(contenu: ByteArray, signature: String): String
+    @JvmStatic external fun installerSites(contenu: ByteArray, signature: String): String
+    @JvmStatic external fun message(texte: String): String
+    @JvmStatic external fun comptes(applications: String): String
     @JvmStatic external fun quarantaineAjouter(chemin: String, motif: String): String
     @JvmStatic external fun quarantaineListe(): String
     @JvmStatic external fun quarantaineRestaurer(id: String): String

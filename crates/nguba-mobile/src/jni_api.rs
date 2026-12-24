@@ -1,7 +1,7 @@
 //! Pont JNI : `com.umutumlab.nguba.Noyau`. Tout passe en JSON ; une erreur ou
 //! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
 
-use crate::{app::Context, behavior, device, network, wiretap, Core};
+use crate::{app::Context, behavior, device, guard, network, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jbyteArray, jint, jstring};
 use jni::JNIEnv;
@@ -135,6 +135,22 @@ export!(Java_com_umutumlab_nguba_Noyau_installerIndicateurs(env, bytes: JByteArr
     let b = env.convert_byte_array(&bytes).map_err(err)?;
     let s = text(env, &sig)?;
     core()?.install_indicators(&b, &s).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_installerSites(env, bytes: JByteArray<'l>, sig: JString<'l>) {
+    let b = env.convert_byte_array(&bytes).map_err(err)?;
+    let s = text(env, &sig)?;
+    core()?.install_sites(&b, &s).map_err(err)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_message(env, message: JString<'l>) {
+    let t = text(env, &message)?;
+    Ok(core()?.check_message(&t))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_comptes(env, facts: JString<'l>) {
+    let l: Vec<guard::Holder> = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    Ok(guard::assess(&l))
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_quarantaineAjouter(env, path: JString<'l>, reason: JString<'l>) {

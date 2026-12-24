@@ -143,6 +143,8 @@ class GardeReseau : VpnService() {
 
     private fun traiter(paquet: ByteArray) {
         val q = Noyau.lire(Noyau.dnsLire(paquet)) as JSONObject? ?: return rendre(Noyau.tcpRefuser(paquet))
+        // Rouvert par l'utilisateur, sous-domaines compris.
+        if (q.getBoolean("block") && Memoire.sitesAutorises.any { q.getString("name").let { n -> n == it || n.endsWith(".$it") } }) q.put("block", false).put("autorise", true)
         // Tant que l'application attend sa réponse, Android sait encore qui a posé la question.
         val qui = proprietaire(q.getInt("port"))
         if (q.getBoolean("block")) rendre(Noyau.dnsRefuser(paquet, NOM_INCONNU)) else transmettre(paquet, q)

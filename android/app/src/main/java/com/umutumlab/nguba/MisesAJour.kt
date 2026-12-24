@@ -45,16 +45,17 @@ object MisesAJour {
 
     /** Renvoie une phrase à afficher. Ne pas appeler sur le fil d'affichage. */
     @Synchronized fun chercher(): String {
-        val avant = NgubaApp.noyau().getString("fingerprint")
+        fun etat() = NgubaApp.noyau().let { it.getString("fingerprint") + it.getLong("sites_version") }
+        val avant = etat()
         verifier("rules-bundle.json", Noyau::installerRegles)
-        try {
-            verifier("mobile-indicators.json", Noyau::installerIndicateurs)
+        for ((nom, installer) in listOf("mobile-indicators.json" to Noyau::installerIndicateurs, "sites-arnaque.bin" to Noyau::installerSites)) try {
+            verifier(nom, installer)
         } catch (e: FileNotFoundException) {
-            // Pas encore de liste plus récente que celle de l'application.
+            // Pas de liste plus récente que celle de l'application.
         }
         Memoire.derniereMaj = System.currentTimeMillis()
-        if (NgubaApp.noyau().getString("fingerprint") == avant) return "Signatures déjà à jour"
-        Memoire.journal("ok", "Signatures mises à jour", "${NgubaApp.noyau().getInt("rules")} règles chargées")
+        if (etat() == avant) return "Signatures déjà à jour"
+        Memoire.journal("ok", "Signatures mises à jour", NgubaApp.noyau().let { "${it.getInt("rules")} règles, ${it.getInt("families")} familles et ${it.getInt("sites")} sites d'arnaque" })
         return "Nouvelles signatures installées"
     }
 }

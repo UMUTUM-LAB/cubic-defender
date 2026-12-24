@@ -233,9 +233,9 @@ object Comportements {
         }
     }
 
-    private fun droits() {
-        val avant = Memoire.droitsConnus()
-        val apres = JSONObject()
+    /** Droits sensibles accordés à chaque application ajoutée : { paquet: [droit] }. */
+    private fun releverDroits(): JSONObject {
+        val r = JSONObject()
         val speciaux = Analyse.Droits()
         val notifications = composants("enabled_notification_listeners")
         val clavier = composants(Settings.Secure.DEFAULT_INPUT_METHOD)
@@ -244,7 +244,7 @@ object Comportements {
             val a = p.applicationInfo ?: continue
             if (Analyse.systeme(a) || p.packageName == ctx.packageName) continue
             val n = p.packageName
-            val l = buildList {
+            r.put(n, JSONArray(buildList {
                 if (n in speciaux.accessibilite) add("accessibilite")
                 if (n in speciaux.administrateurs) add("admin")
                 if (n in notifications) add("notifications")
@@ -252,14 +252,26 @@ object Comportements {
                 if (n == sms) add("sms_defaut")
                 if (demande(p, Manifest.permission.SYSTEM_ALERT_WINDOW) && accorde("android:system_alert_window", a.uid, n)) add("superposition")
                 for ((droit, cle) in DROITS) if (cle !in this && donne(p, droit)) add(cle)
-            }
-            apres.put(n, JSONArray(l))
-            // Premier relevé : point de départ, rien à annoncer.
-            if (avant == null) continue
-            val faits = JSONObject().put("app", acteur(n)).put("before", avant.optJSONArray(n) ?: JSONArray()).put("now", JSONArray(l))
-            (Noyau.lire(Noyau.comportement("droits", faits.toString())) as JSONObject?)?.let { noter(it.put("genre", "droits"), 0) }
+            }))
+        }
+        return r
+    }
+
+    private fun droits() {
+        val avant = Memoire.droitsConnus()
+        val apres = releverDroits()
+        // Premier relevé : point de départ, rien à annoncer.
+        if (avant != null) for (n in apres.keys()) {
+            val faits = JSONObject().put("app", acteur(n)).put("before", avant.optJSONArray(n) ?: JSONArray()).put("now", apres.getJSONArray(n))
+            (Noyau.lire(Noyau.comportement("droits", faits.toString())) as JSONObject?)?.let { noter(it.put("genre", "droits"), 0, "comptes") }
         }
         if (avant?.toString() != apres.toString()) Memoire.retenirDroits(apres)
+    }
+
+    /** Pour l'écran « Mes comptes » : qui peut lire les codes ou l'écran. */
+    fun comptes(): JSONArray {
+        val d = releverDroits()
+        return Noyau.liste(Noyau.comptes(JSONArray(d.keys().asSequence().map { JSONObject().put("app", acteur(it)).put("rights", d.getJSONArray(it)) }.toList()).toString()))
     }
 
     /** Applications inscrites dans un réglage du système (« paquet/service:paquet/service »). */
