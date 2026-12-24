@@ -369,7 +369,8 @@ jobs:
           if ($r.code -ne 0 -or $r.text -notlike "*administrateur*") { throw "une fiche illisible bloque toute la liste" }
 
           # 3. Pièges d'un utilisateur : jonction et lien physique vers un fichier protégé.
-          $prive = "$env:RUNNER_TEMP\prive"
+          # Même disque que la quarantaine : un lien physique ne traverse pas les disques.
+          $prive = "$env:SystemDrive\nguba-essai-prive"
           New-Item -ItemType Directory -Force $prive | Out-Null
           Set-Content "$prive\secret.txt" "secret"
           icacls $prive /inheritance:r /grant "*S-1-5-32-544:(OI)(CI)F" | Out-Null
@@ -388,6 +389,7 @@ jobs:
           & $svc stop; & $svc uninstall
           if (Test-Path "$qdir\piege.json") { cmd /c rmdir "$qdir\piege.json" }
           Remove-Item "$qdir\*" -Force
+          Remove-Item $prive -Recurse -Force
           Remove-LocalUser "nguba-essai"
           Write-Host "Droits de la quarantaine OK"
           exit 0
