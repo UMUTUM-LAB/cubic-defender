@@ -393,6 +393,12 @@ jobs:
           if ($lien -match ';;;(BU|WD|AU|IU)\)') { throw "fichier protégé ouvert aux utilisateurs par un lien physique : $lien" }
           if ((AsUser "type `"$qdir\piege2.json`"").code -eq 0) { throw "fichier protégé lisible par un lien physique" }
 
+          # 4. Fausse fiche déposée par un utilisateur : jamais restaurée dans un dossier protégé.
+          @{ id = "faux-1"; original_path = "$env:ProgramFiles\NgubaFaux\x.dll"; sha256 = ("0" * 64); size = 1; rules = @(); quarantined_at = 1 } | ConvertTo-Json | Set-Content "$pub\faux.json" -Encoding utf8
+          if ((AsUser "copy `"$pub\faux.json`" `"$qdir\faux-1.json`" && copy `"$pub\faux.json`" `"$qdir\faux-1.bin`"").code -ne 0) { throw "dépôt impossible : cas non essayé" }
+          $r = (& target\release\nguba.exe quarantine restore faux-1 2>&1 | Out-String); Write-Host $r
+          if ($r -notlike "*choisissez une autre destination*") { throw "fausse fiche d'un utilisateur prise pour une fiche du service" }
+
           & $svc stop; & $svc uninstall
           if (Test-Path "$qdir\piege.json") { cmd /c rmdir "$qdir\piege.json" }
           Remove-Item "$qdir\*" -Force
@@ -767,6 +773,7 @@ jobs:
           if (Test-Path $e) { throw "fichier non repris après retrait de l'autorisation" }
           # Un programme de Program Files revient à sa place.
           $pf = "$env:ProgramFiles\NgubaEssai"; New-Item -ItemType Directory -Force $pf | Out-Null
+          try { Add-MpPreference -ExclusionPath $pf } catch { Write-Host "Defender indisponible : $_" }
           @{ watch_paths = @($pf); auto_quarantine = $true; settle_ms = 300; update_interval_hours = 0 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
           & $svc stop; & $svc start; Start-Sleep 6
           $e = "$pf\essai2.com"
