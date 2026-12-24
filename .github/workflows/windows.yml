@@ -314,6 +314,84 @@ jobs:
           & $svc uninstall
           Write-Host "Réparation du service OK"
 
+      - name: Quarantaine du service lisible par un utilisateur standard
+        shell: pwsh
+        run: |
+          $svc = "$PWD\target\release\nguba-service.exe"
+          $w = "$env:RUNNER_TEMP\eicar\droits"
+          $data = "$env:ProgramData\Nguba"
+          $qdir = "$data\Quarantine"
+          $pub = "$env:PUBLIC\nguba-essai"
+          New-Item -ItemType Directory -Force $w, $pub | Out-Null
+          Copy-Item target\release\nguba.exe $pub
+          Remove-Item "$qdir\*" -Force -ErrorAction SilentlyContinue
+          # Compte standard, comme l'interface lancée sans élévation.
+          $pw = "Ng!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser "nguba-essai" -Password $sec | Out-Null
+          Add-LocalGroupMember -SID "S-1-5-32-545" -Member "nguba-essai" -ErrorAction SilentlyContinue
+          $cred = [pscredential]::new("$env:COMPUTERNAME\nguba-essai", $sec)
+          function AsUser([string]$cmd) {
+            $out = "$env:RUNNER_TEMP\u-out.txt"; $err = "$env:RUNNER_TEMP\u-err.txt"
+            $p = Start-Process cmd.exe -ArgumentList "/c $cmd" -Credential $cred -WorkingDirectory $pub -PassThru -Wait -RedirectStandardOutput $out -RedirectStandardError $err
+            $t = ((Get-Content $out, $err -Raw -Encoding utf8) -join "`n").Trim()
+            Write-Host "[utilisateur, code $($p.ExitCode)] $cmd`n$t"
+            return @{ code = $p.ExitCode; text = $t }
+          }
+          $who = AsUser "whoami"
+          if ($who.text -notlike "*nguba-essai*") { throw "le compte standard ne fonctionne pas" }
+
+          @{ watch_paths = @($w); auto_quarantine = $true; settle_ms = 300; max_file_size_mb = 100 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
+          & $svc install; & $svc start; if ($LASTEXITCODE) { throw "start" }
+          Start-Sleep 2
+          $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-' + 'STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          [IO.File]::WriteAllText("$w\eicar.com", $eicar)
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; if (Test-Path "$qdir\*.json") { break } }
+          Start-Sleep 1
+          $meta = (Get-ChildItem "$qdir\*.json" | Select-Object -First 1).FullName
+          if (-not $meta) { throw "EICAR non mis en quarantaine par le service" }
+          $bin = $meta -replace '\.json$', '.bin'
+          icacls $meta; icacls $bin
+
+          # 1. Fiche lisible, contenu fermé, rien de modifiable.
+          $r = AsUser "$pub\nguba.exe quarantine list"
+          if ($r.code -ne 0 -or $r.text -notlike "*eicar.com*") { throw "liste illisible pour un utilisateur standard" }
+          if ((AsUser "type `"$bin`"").code -eq 0) { throw "contenu isolé lisible par un utilisateur standard" }
+          if ((AsUser "echo x>>`"$meta`"").code -eq 0) { throw "fiche modifiable par un utilisateur standard" }
+          AsUser "del /f /q `"$meta`" `"$bin`"" | Out-Null
+          if (-not (Test-Path $meta) -or -not (Test-Path $bin)) { throw "élément supprimable par un utilisateur standard" }
+
+          # 2. Installation existante : fiche avec les droits de la 0.24.0 (hérités).
+          & $svc stop
+          icacls $meta /reset | Out-Null
+          if ((AsUser "type `"$meta`"").code -eq 0) { throw "le cas de la 0.24.0 n'est pas reproduit" }
+          $r = AsUser "$pub\nguba.exe quarantine list"
+          if ($r.code -ne 0 -or $r.text -notlike "*administrateur*") { throw "une fiche illisible bloque toute la liste" }
+
+          # 3. Pièges d'un utilisateur : jonction et lien physique vers un fichier protégé.
+          $prive = "$env:RUNNER_TEMP\prive"
+          New-Item -ItemType Directory -Force $prive | Out-Null
+          Set-Content "$prive\secret.txt" "secret"
+          icacls $prive /inheritance:r /grant "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+          AsUser "mklink /J `"$qdir\piege.json`" `"$prive`"" | Out-Null
+          New-Item -ItemType HardLink -Path "$qdir\piege2.json" -Target "$prive\secret.txt" | Out-Null
+          $avant = (Get-Acl $prive).Sddl + (Get-Acl "$prive\secret.txt").Sddl
+
+          # Le démarrage du service répare la fiche sans toucher aux pièges.
+          & $svc start; if ($LASTEXITCODE) { throw "redémarrage" }
+          Start-Sleep 3
+          $r = AsUser "$pub\nguba.exe quarantine list"
+          if ($r.text -notlike "*eicar.com*") { throw "droits non réparés au démarrage du service" }
+          $apres = (Get-Acl $prive).Sddl + (Get-Acl "$prive\secret.txt").Sddl
+          if ($avant -ne $apres) { throw "droits d'un fichier protégé modifiés par un piège :`n$avant`n$apres" }
+
+          & $svc stop; & $svc uninstall
+          if (Test-Path "$qdir\piege.json") { cmd /c rmdir "$qdir\piege.json" }
+          Remove-Item "$qdir\*" -Force
+          Remove-LocalUser "nguba-essai"
+          Write-Host "Droits de la quarantaine OK"
+          exit 0
+
       - name: Test de lancement de l'interface (jamais figée)
         shell: pwsh
         run: |

@@ -26,8 +26,30 @@ pub struct QuarantineEntry {
     pub quarantined_at: u64,
 }
 
+/// Élément dont les infos ne peuvent pas être lues par ce compte (déposé par
+/// le service ou un autre utilisateur). On sait qu'il existe, pas ce qu'il est.
+#[derive(Debug, Clone, Serialize)]
+pub struct LockedEntry {
+    pub id: String,
+    /// Tirée de l'identifiant (secondes depuis 1970, 0 si inconnue).
+    pub quarantined_at: u64,
+}
+
+/// Contenu de la quarantaine vu par le compte courant.
+#[derive(Debug, Default)]
+pub struct Contents {
+    pub entries: Vec<QuarantineEntry>,
+    pub locked: Vec<LockedEntry>,
+}
+
 pub struct Quarantine {
     dir: PathBuf,
+}
+
+/// Date contenue dans un identifiant `<empreinte>-<secondes><nanosecondes sur 9 chiffres>`.
+fn time_from_id(id: &str) -> u64 {
+    let digits = id.rsplit('-').next().unwrap_or_default();
+    digits.len().checked_sub(9).and_then(|n| digits.get(..n)).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
 fn xor(data: &mut [u8]) {
@@ -92,21 +114,58 @@ impl Quarantine {
             let _ = crate::safefs::write_verified(path, &data, false);
             return Err(e);
         }
+        // Sans ce droit, l'interface (non administrateur) ne pourrait pas
+        // afficher ce que le service a isolé. Un échec n'annule rien :
+        // l'élément est isolé et le service réessaie à son démarrage.
+        if self.dir == Self::default_dir() {
+            let _ = crate::safefs::share_read_only(&meta);
+        }
         Ok(entry)
     }
 
-    /// Liste les éléments en quarantaine, du plus ancien au plus récent.
+    /// Rend les fiches (`.json`) lisibles par les utilisateurs, y compris celles
+    /// créées par une version antérieure à la 0.24.1. Les contenus (`.bin`)
+    /// gardent leurs droits. Renvoie les erreurs éventuelles.
+    pub fn share_metadata(&self) -> Vec<String> {
+        let items = match fs::read_dir(&self.dir) {
+            Ok(rd) => rd,
+            Err(e) => return vec![format!("{} : {e}", self.dir.display())],
+        };
+        items
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+            .filter_map(|p| crate::safefs::share_read_only(&p).err().map(|e| format!("{} : {e}", p.display())))
+            .collect()
+    }
+
+    /// Liste les éléments lisibles, du plus ancien au plus récent.
     pub fn list(&self) -> io::Result<Vec<QuarantineEntry>> {
-        let mut out = Vec::new();
+        Ok(self.contents()?.entries)
+    }
+
+    /// Tout le contenu, du plus ancien au plus récent. Un élément illisible est
+    /// signalé à part : il ne doit jamais empêcher d'afficher les autres.
+    pub fn contents(&self) -> io::Result<Contents> {
+        let mut out = Contents::default();
         for e in fs::read_dir(&self.dir)? {
-            let p = e?.path();
-            if p.extension().and_then(|x| x.to_str()) == Some("json") {
-                if let Ok(entry) = serde_json::from_slice::<QuarantineEntry>(&fs::read(&p)?) {
-                    out.push(entry);
+            let e = e?;
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("json") || !e.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            match fs::read(&p) {
+                Ok(data) => out.entries.extend(serde_json::from_slice::<QuarantineEntry>(&data)),
+                // Restauré ou supprimé pendant la lecture.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => {
+                    let id = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    out.locked.push(LockedEntry { quarantined_at: time_from_id(&id), id });
                 }
             }
         }
-        out.sort_by(|a, b| a.quarantined_at.cmp(&b.quarantined_at).then(a.id.cmp(&b.id)));
+        out.entries.sort_by(|a, b| a.quarantined_at.cmp(&b.quarantined_at).then(a.id.cmp(&b.id)));
+        out.locked.sort_by(|a, b| a.quarantined_at.cmp(&b.quarantined_at).then(a.id.cmp(&b.id)));
         Ok(out)
     }
 
@@ -255,6 +314,40 @@ mod tests {
         // Chemin relatif ou avec « .. » : refusé aussi.
         assert!(is_protected_location(Path::new("relatif.dll")));
         assert!(is_protected_location(&work.path().join("a").join("..").join("Windows").join("x.dll")));
+    }
+
+    #[test]
+    fn date_is_read_from_the_id() {
+        assert_eq!(time_from_id("0123456789abcdef-1766380800000000042"), 1_766_380_800);
+        assert_eq!(time_from_id("faux-1"), 0);
+        assert_eq!(time_from_id(""), 0);
+        assert_eq!(time_from_id("é"), 0);
+    }
+
+    /// Bogue de la 0.24.0 : une seule fiche écrite par le service, illisible
+    /// pour l'utilisateur, faisait échouer toute la page Quarantaine.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_entry_does_not_hide_the_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempfile::tempdir().unwrap();
+        let q = Quarantine::open(work.path().join("q")).unwrap();
+        let mut ids = Vec::new();
+        for name in ["a.exe", "b.exe"] {
+            let f = work.path().join(name);
+            fs::write(&f, name).unwrap();
+            ids.push(q.add(&f, &[]).unwrap().id);
+        }
+        let meta = q.dir().join(format!("{}.json", ids[0]));
+        fs::set_permissions(&meta, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&meta).is_ok() {
+            return; // root lit tout : rien à vérifier
+        }
+        let c = q.contents().unwrap();
+        assert_eq!(c.entries.iter().map(|e| &e.id).collect::<Vec<_>>(), [&ids[1]]);
+        assert_eq!(c.locked.len(), 1);
+        assert_eq!(c.locked[0].id, ids[0]);
+        assert!(c.locked[0].quarantined_at > 0);
     }
 
     #[cfg(unix)]

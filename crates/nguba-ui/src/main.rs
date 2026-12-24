@@ -12,7 +12,7 @@ mod background;
 mod elevate;
 mod intel;
 mod shield;
-use nguba_engine::quarantine::{Quarantine, QuarantineEntry};
+use nguba_engine::quarantine::{Contents, Quarantine};
 use nguba_engine::{Engine, ScanEvent};
 use nguba_monitor::config::{data_dir, Config};
 use serde::Serialize;
@@ -145,8 +145,8 @@ async fn get_status(state: State<'_, AppState>) -> Result<Status, String> {
     background(move || {
         let cfg = read_config();
         let quarantine_count = Quarantine::open(quarantine_dir())
-            .and_then(|q| q.list())
-            .map(|l| l.len())
+            .and_then(|q| q.contents())
+            .map(|c| c.entries.len() + c.locked.len())
             .unwrap_or(0);
         Status {
             version: env!("CARGO_PKG_VERSION"),
@@ -339,12 +339,49 @@ fn pause_scan(state: State<'_, AppState>, paused: bool) {
     state.paused.store(paused, Ordering::Relaxed);
 }
 
+/// Ligne de l'écran Quarantaine. `original_path` vide = emplacement inconnu.
+#[derive(serde::Serialize)]
+struct QuarantineRow {
+    id: String,
+    original_path: String,
+    rules: Vec<String>,
+    quarantined_at: u64,
+    /// Fiche illisible sans droits d'administrateur.
+    locked: bool,
+}
+
+/// Lignes à afficher, de la plus récente à la plus ancienne. Les éléments
+/// illisibles (service antérieur à la 0.24.1) sont complétés par le journal,
+/// que l'utilisateur peut lire.
+fn quarantine_rows(c: Contents, events: &[serde_json::Value]) -> Vec<QuarantineRow> {
+    let mut rows: Vec<QuarantineRow> = c
+        .entries
+        .into_iter()
+        .map(|e| QuarantineRow { id: e.id, original_path: e.original_path.display().to_string(), rules: e.rules, quarantined_at: e.quarantined_at, locked: false })
+        .collect();
+    rows.extend(c.locked.into_iter().map(|l| {
+        let ev = events.iter().find(|e| e.get("quarantine_id").and_then(|q| q.as_str()) == Some(l.id.as_str()));
+        QuarantineRow {
+            original_path: ev.and_then(|e| e.get("path")?.as_str()).unwrap_or_default().to_string(),
+            rules: ev
+                .and_then(|e| e.get("detections")?.as_array())
+                .map(|d| d.iter().filter_map(|x| Some(x.get("rule")?.as_str()?.to_string())).collect())
+                .unwrap_or_default(),
+            quarantined_at: l.quarantined_at,
+            id: l.id,
+            locked: true,
+        }
+    }));
+    rows.sort_by(|a, b| b.quarantined_at.cmp(&a.quarantined_at).then(b.id.cmp(&a.id)));
+    rows
+}
+
 #[tauri::command]
-async fn list_quarantine() -> Result<Vec<QuarantineEntry>, String> {
+async fn list_quarantine() -> Result<Vec<QuarantineRow>, String> {
     background(|| {
-        let mut l = Quarantine::open(quarantine_dir()).and_then(|q| q.list()).map_err(|e| e.to_string())?;
-        l.reverse(); // plus récent d'abord
-        Ok(l)
+        let c = Quarantine::open(quarantine_dir()).and_then(|q| q.contents()).map_err(|e| e.to_string())?;
+        let events = if c.locked.is_empty() { Vec::new() } else { read_threat_events() };
+        Ok(quarantine_rows(c, &events))
     })
     .await?
 }
@@ -1542,4 +1579,25 @@ async fn exploit_check(image: String, parent: String, cmdline: String) -> Result
         nguba_behavior::exploit::evaluate_all(&nguba_behavior::exploit::ProcStart { pid: 0, image, cmdline, parent_pid: 0, parent_image: parent })
     })
     .await
+}
+
+#[cfg(test)]
+mod quarantine_tests {
+    use super::*;
+    use nguba_engine::quarantine::LockedEntry;
+
+    /// Une fiche illisible reste affichée, complétée par le journal du service.
+    #[test]
+    fn locked_entries_are_completed_from_the_journal() {
+        let c = Contents {
+            entries: vec![],
+            locked: vec![LockedEntry { id: "a-1".into(), quarantined_at: 10 }, LockedEntry { id: "b-2".into(), quarantined_at: 20 }],
+        };
+        let events = [serde_json::json!({"event": "threat", "path": r"C:\x\e.com", "detections": [{"rule": "EICAR"}], "quarantine_id": "a-1"})];
+        let rows = quarantine_rows(c, &events);
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["b-2", "a-1"], "plus récent d'abord");
+        assert_eq!(rows[1].original_path, r"C:\x\e.com");
+        assert_eq!(rows[1].rules, ["EICAR"]);
+        assert!(rows[0].original_path.is_empty() && rows[0].locked);
+    }
 }
