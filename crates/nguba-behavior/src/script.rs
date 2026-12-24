@@ -7,6 +7,7 @@
 //! l'application, et rend un score avec des raisons lisibles. Le service
 //! l'alimente depuis le fournisseur ETW de l'AMSI (voir `nguba-service`).
 
+use crate::hidden::hidden;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -88,8 +89,6 @@ const RULES: &[Rule] = &[
     // Injection de code et vol d'identifiants.
     Rule { points: 45, all: &["virtualalloc", "createthread", "marshal"], text: "écrit du code machine en mémoire et le lance (injection de « shellcode »)" },
     Rule { points: 40, all: &["writeprocessmemory", "createremotethread"], text: "injecte du code dans un autre programme" },
-    Rule { points: 60, all: &["invoke-mimikatz"], text: "outil de vol de mots de passe connu (Mimikatz)" },
-    Rule { points: 50, all: &["sekurlsa::"], text: "commande de vol de mots de passe (Mimikatz sekurlsa)" },
     Rule { points: 35, all: &["lsass", "minidump"], text: "copie la mémoire du processus des mots de passe de Windows (LSASS)" },
     Rule { points: 45, all: &["invoke-shellcode"], text: "outil d'attaque connu (Invoke-Shellcode, PowerSploit)" },
     Rule { points: 40, all: &["invoke-reflectivepeinjection"], text: "outil d'attaque connu (injection réflexive, PowerSploit)" },
@@ -122,6 +121,15 @@ pub fn analyze(app: &str, text: &str) -> ScriptAnalysis {
     let backticks = text.matches('`').count();
     if concat >= 15 || charcodes >= 15 || (backticks >= 20 && backticks * 40 > text.len()) {
         reasons.push(Reason { points: 20, text: "texte volontairement brouillé (mots coupés, caractères construits un par un)".into() });
+    }
+    // Noms gardés brouillés : voir `hidden.rs`.
+    for (word, points, text) in [
+        (hidden!("invoke-mimikatz"), 60, "outil de vol de mots de passe connu (Mimikatz)"),
+        (hidden!("sekurlsa::"), 50, "commande de vol de mots de passe (Mimikatz)"),
+    ] {
+        if norm.contains(&word) {
+            reasons.push(Reason { points, text: text.into() });
+        }
     }
     // Très longue chaîne Base64 dans un script (charge cachée).
     if longest_base64_run(text) >= 2000 {
@@ -190,6 +198,12 @@ mod tests {
             let a = analyze("powershell.exe", s);
             assert!(a.score < ALERT, "{s} -> {a:?}");
         }
+    }
+
+    #[test]
+    fn credential_theft_script() {
+        let a = analyze("powershell.exe", "Invoke-Mimi`katz -Command 'sekurlsa::logonpasswords'");
+        assert!(a.score >= BLOCK, "{a:?}");
     }
 
     #[test]

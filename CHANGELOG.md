@@ -3,6 +3,17 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.24.2 — 24/12/2026 — Beaucoup moins de fausses alertes
+
+- **7-Zip n'est plus pris pour un rançongiciel.** La protection comptait tous les fichiers écrits par un programme, y compris ceux qu'il venait de créer : une décompression d'une cinquantaine de fichiers suffisait à arrêter 7-Zip et à le mettre en quarantaine. Elle suit maintenant qui a créé chaque fichier et ne compte que les fichiers *existants* modifiés, renommés ou effacés. Un fichier en cours d'écriture (encore rempli de zéros) n'est plus jugé « chiffré », `Cargo.lock` ou `yarn.lock` ne sont plus des extensions de rançongiciel, compresser des journaux ou renommer des photos `.jpeg` en `.jpg` ne déclenche plus rien.
+- Les rançongiciels restent bloqués : réécriture sur place, copie chiffrée puis effacement de l'original (mieux reconnue qu'avant, même avec une extension inconnue), renommage en plusieurs étapes, fichier-piège modifié.
+- **Nguba ne se met plus lui-même en quarantaine.** `nguba-service.exe` 0.24.1 contenait en clair des noms d'outils qu'il recherche et une règle communautaire le prenait pour Mimikatz. Ces noms et les signatures intégrées sont maintenant brouillés ou compressés, et l'exécutable 0.24.1 est reconnu par son empreinte. Les règles communautaires sont de nouveau contrôlées après chaque mise à jour du logiciel.
+- **Un fichier restauré n'est plus repris** : sortir un fichier de quarantaine l'autorise (par son empreinte : modifié, il est de nouveau analysé). Nouvelle liste « Fichiers autorisés » dans l'écran Quarantaine, avec un bouton pour retirer l'autorisation ; commandes `nguba quarantine allowed` et `nguba quarantine disallow`.
+- Un programme installé dans Program Files et mis en quarantaine par le service peut être restauré à sa place ; auparavant la restauration était refusée.
+- Les programmes retenus à tort comme « rançongiciel arrêté » par l'apprentissage sont oubliés une fois à la mise à jour : sinon 7-Zip aurait été arrêté à chaque lancement pendant un an.
+- Un fichier portant la signature valide d'un éditeur et accusé seulement par une règle communautaire est signalé, sans quarantaine automatique.
+- Un simple changement d'attribut sur un fichier-piège (logiciels de sauvegarde ou de synchronisation) n'est plus pris pour une attaque.
+
 ## 0.24.1 — 22/12/2026 — Correctif de l'écran Quarantaine
 
 - **« Erreur : Accès refusé (os error 5) »** dans l'écran Quarantaine : les fiches des fichiers isolés par le service n'étaient lisibles que par les administrateurs, et une seule suffisait à bloquer toute la page (l'accueil et l'assistant annonçaient en plus une quarantaine vide). Les fiches (nom, date, menace) sont maintenant lisibles par les utilisateurs, en lecture seule. Le contenu des fichiers isolés reste fermé.

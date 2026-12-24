@@ -36,7 +36,9 @@ pub struct RuleBundle {
 impl RuleBundle {
     /// Règles de base, intégrées à la compilation.
     pub fn embedded() -> Self {
-        serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/embedded_rules.json")))
+        serde_json::from_reader(io::BufReader::new(flate2::read::GzDecoder::new(
+            &include_bytes!(concat!(env!("OUT_DIR"), "/embedded_rules.json.gz"))[..],
+        )))
             .expect("paquet de règles intégré invalide")
     }
 

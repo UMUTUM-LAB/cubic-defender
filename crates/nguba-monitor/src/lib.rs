@@ -227,18 +227,38 @@ impl MonitorOptions {
     }
 }
 
+/// Contenu d'un fichier-piège : en-tête plausible, mais sans valeur.
+fn canary_data(name: &str) -> Vec<u8> {
+    let mut data: Vec<u8> = if name.ends_with(".pdf") { b"%PDF-1.4\n".to_vec() } else { b"PK\x03\x04".to_vec() };
+    data.extend(std::iter::repeat_n(b"NGUBA - fichier de protection, ne pas modifier. ".as_slice(), 64).flatten());
+    data
+}
+
+/// Le fichier-piège a-t-il encore son contenu d'origine ? Windows signale aussi
+/// comme « modification » un simple changement d'attribut, fait par les
+/// logiciels de sauvegarde ou de synchronisation.
+fn canary_intact(p: &Path) -> bool {
+    p.file_name().and_then(|n| n.to_str()).is_some_and(|n| std::fs::read(p).is_ok_and(|d| d == canary_data(n)))
+}
+
+/// Raison de ne PAS mettre en quarantaine d'office un fichier détecté : il porte
+/// la signature valide d'un éditeur et n'est accusé que par des règles
+/// communautaires, dont NGUBA ne garantit pas la qualité. Il reste signalé.
+pub fn hold_back(path: &Path, detections: &[Detection]) -> Option<String> {
+    if detections.is_empty() || !detections.iter().all(Detection::is_community) {
+        return None;
+    }
+    let s = nguba_privacy::signature::check_cached(path);
+    s.is_trusted().then(|| format!("laissé en place : signature valide ({}), fausse alerte probable", s.publisher().unwrap_or("éditeur vérifié")))
+}
+
 /// Crée (si besoin) les fichiers-pièges d'un dossier et renvoie leurs chemins.
 pub fn ensure_canaries(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for name in CANARY_NAMES {
         let p = dir.join(name);
-        if !p.exists() {
-            // Contenu plausible (en-tête correct) mais sans valeur.
-            let mut data: Vec<u8> = if name.ends_with(".pdf") { b"%PDF-1.4\n".to_vec() } else { b"PK\x03\x04".to_vec() };
-            data.extend(std::iter::repeat_n(b"NGUBA - fichier de protection, ne pas modifier. ".as_slice(), 64).flatten());
-            if write_hidden(&p, &data).is_err() {
-                continue;
-            }
+        if !p.exists() && write_hidden(&p, &canary_data(name)).is_err() {
+            continue;
         }
         out.push(norm(&p));
     }
@@ -399,6 +419,9 @@ impl Monitor {
                                         continue;
                                     }
                                     let path = norm(&path);
+                                    if op == FileOp::Write && analyzer.is_canary(&path) && canary_intact(&path) {
+                                        continue;
+                                    }
                                     // Contenu lu tout de suite (le fichier peut être renommé ensuite).
                                     let probe = match op {
                                         FileOp::Write | FileOp::Create | FileOp::Rename { .. } if path.is_file() => nguba_behavior::probe_file(&path),
@@ -502,7 +525,9 @@ impl Monitor {
                         }
                         match engine.scan_file(&path) {
                             ScanEvent::Scanned(r) if r.is_infected() => {
+                                let held = hold_back(&r.path, &r.detections);
                                 let (qid, qerr) = match &vault {
+                                    Some(_) if held.is_some() => (None, held),
                                     Some(v) => match v.add(&r.path, &r.detections) {
                                         Ok(e) => (Some(e.id), None),
                                         Err(e) => (None, Some(e.to_string())),
@@ -531,7 +556,7 @@ impl Monitor {
                                 if let Some((alert, quar)) = risk {
                                     if is_exe_name(&path) {
                                         if let Some(rr) = nguba_engine::risk::assess_file(&path) {
-                                            if rr.score >= alert {
+                                            if rr.score >= alert && !engine.is_allowed(&rr.sha256) {
                                                 let qid = if quar > 0 && rr.score >= quar {
                                                     vault.as_ref().and_then(|q| {
                                                         let det = Detection {

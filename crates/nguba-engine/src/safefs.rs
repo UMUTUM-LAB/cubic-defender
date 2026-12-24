@@ -261,6 +261,61 @@ pub fn share_read_only(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Lit un fichier et dit s'il appartient au système ou au groupe des
+/// administrateurs : un utilisateur ordinaire ne peut pas créer un tel fichier,
+/// donc pas le falsifier. Un lien (symbolique, jonction ou physique) ne compte
+/// jamais comme fichier du système.
+#[cfg(windows)]
+pub fn read_with_owner(path: &Path) -> io::Result<(Vec<u8>, bool)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT};
+
+    let mut f = OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+    let mut data = Vec::new();
+    f.read_to_end(&mut data)?;
+    if verify_handle(&f, path).is_err() {
+        return Ok((data, false));
+    }
+    // SAFETY: structure de sortie valide (que des entiers), handle ouvert.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut info) } == 0 || info.nNumberOfLinks != 1 {
+        return Ok((data, false));
+    }
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: handle ouvert en lecture (READ_CONTROL compris), pointeurs de sortie
+    // valides ; `owner` pointe dans `sd`, libéré après son dernier usage.
+    let trusted = unsafe {
+        let r = GetSecurityInfo(
+            f.as_raw_handle() as _,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        );
+        let ok = r == ERROR_SUCCESS
+            && !owner.is_null()
+            && (IsWellKnownSid(owner, WinLocalSystemSid) != 0 || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0);
+        if !sd.is_null() {
+            LocalFree(sd as _);
+        }
+        ok
+    };
+    Ok((data, trusted))
+}
+
+#[cfg(not(windows))]
+pub fn read_with_owner(path: &Path) -> io::Result<(Vec<u8>, bool)> {
+    Ok((fs::read(path)?, false))
+}
+
 #[cfg(not(windows))]
 pub fn share_read_only(_path: &Path) -> io::Result<()> {
     Ok(())

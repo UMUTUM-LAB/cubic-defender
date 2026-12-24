@@ -29,6 +29,7 @@
 //! Le moteur ne lit que les noms des programmes et leurs lignes de
 //! commande ; il n'envoie rien en ligne.
 
+use crate::hidden::hidden;
 use crate::exploit::{Finding, ProcStart, Severity};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -50,6 +51,18 @@ pub(crate) fn base(p: &str) -> String {
 
 /// Programmes intermédiaires : on remonte au-dessus d'eux pour trouver
 /// le vrai donneur d'ordres.
+/// Mots des commandes de vol d'identifiants Windows.
+fn credential_theft_words() -> &'static [String] {
+    static W: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    W.get_or_init(|| vec![hidden!("kerberoast"), hidden!("asreproast"), hidden!("lsadump::"), hidden!("sekurlsa::"), hidden!("dcsync"), hidden!("secretsdump")])
+}
+
+/// Outils connus de vol d'identifiants Windows.
+fn credential_theft_tools() -> &'static [String] {
+    static T: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    T.get_or_init(|| vec![hidden!("mimikatz.exe"), hidden!("rubeus.exe"), hidden!("sharphound.exe"), hidden!("kekeo.exe"), hidden!("safetykatz.exe")])
+}
+
 const WRAPPERS: &[&str] = &["cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "bash.exe", "sh.exe", "wsl.exe", "wslhost.exe", "openconsole.exe", "windowsterminal.exe"];
 
 /// Agents d'IA de programmation ou d'automatisation connus.
@@ -557,7 +570,7 @@ impl Correlator {
                 format!("« {child} » fait référence au cadre d'attaque ARTEX ou à une passerelle d'IA détournée (CLIProxyAPI, New API) citée par le FBI. Si vous ne faites pas vous-même de test d'intrusion autorisé, cet ordinateur est peut-être utilisé pour attaquer."),
             ));
         }
-        let ad_attack = has("kerberoast") || has("asreproast") || has("lsadump::") || has("sekurlsa::") || has("dcsync") || has("secretsdump") || matches!(child.as_str(), "mimikatz.exe" | "rubeus.exe" | "sharphound.exe" | "kekeo.exe" | "safetykatz.exe");
+        let ad_attack = credential_theft_words().iter().any(|w| cmd.contains(w.as_str())) || credential_theft_tools().contains(&child);
         if ad_attack && self.fire("ad_attack", group, now) {
             out.push(mk(
                 "ad_attack",

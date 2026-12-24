@@ -177,13 +177,15 @@ impl Quarantine {
         }
         let meta = self.dir.join(format!("{id}.json"));
         let bin = self.dir.join(format!("{id}.bin"));
-        let entry: QuarantineEntry =
-            serde_json::from_slice(&fs::read(&meta)?).map_err(io::Error::other)?;
+        let (json, by_system) = crate::safefs::read_with_owner(&meta)?;
+        let entry: QuarantineEntry = serde_json::from_slice(&json).map_err(io::Error::other)?;
         let target = dest.map(Path::to_path_buf).unwrap_or(entry.original_path.clone());
         // Le dossier de quarantaine accepte des dépôts d'utilisateurs : un faux
         // élément pourrait viser un dossier système. Sans destination choisie
-        // explicitement, on refuse de restaurer dans un dossier protégé.
-        if dest.is_none() && is_protected_location(&target) {
+        // explicitement, on refuse de restaurer dans un dossier protégé, sauf si
+        // la fiche a été écrite par le service (un programme installé dans
+        // Program Files doit pouvoir y revenir).
+        if dest.is_none() && !by_system && is_protected_location(&target) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("{} est dans un dossier protégé : choisissez une autre destination", target.display()),
@@ -204,6 +206,14 @@ impl Quarantine {
         fs::remove_file(&bin)?;
         fs::remove_file(&meta)?;
         Ok(target)
+    }
+
+    /// Fiche d'un élément.
+    pub fn entry(&self, id: &str) -> io::Result<QuarantineEntry> {
+        if id.is_empty() || id.contains(['/', '\\', '.']) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "identifiant invalide"));
+        }
+        serde_json::from_slice(&fs::read(self.dir.join(format!("{id}.json")))?).map_err(io::Error::other)
     }
 
     /// Supprime définitivement un élément.

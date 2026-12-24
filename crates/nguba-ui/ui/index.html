@@ -282,13 +282,21 @@
     <!-- QUARANTAINE -->
     <section class="view" id="view-quarantine">
       <h1 class="title">Quarantaine</h1>
-      <p class="muted">Les fichiers ici sont isolés et ne peuvent plus s'exécuter. Restaurez un fichier uniquement si vous êtes sûr qu'il est sain.</p>
+      <p class="muted">Les fichiers ici sont isolés et ne peuvent plus s'exécuter. Restaurez un fichier uniquement si vous êtes sûr qu'il est sain : Nguba ne le reprendra plus tant qu'il ne change pas.</p>
       <p class="msg" id="q-msg" hidden></p>
       <div class="empty" id="q-empty" hidden><svg><use href="#i-box"/></svg><p>La quarantaine est vide.</p></div>
       <table class="table" id="q-table" hidden>
         <thead><tr><th>Date</th><th>Emplacement d'origine</th><th>Menace</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+      <div id="q-allowed" hidden>
+        <h2>Fichiers autorisés</h2>
+        <p class="muted">Vous les avez sortis de quarantaine. Un fichier modifié est de nouveau analysé.</p>
+        <table class="table" id="q-allowed-table">
+          <thead><tr><th>Date</th><th>Emplacement</th><th>Accusé de</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </section>
 
     <!-- RÉSEAU -->

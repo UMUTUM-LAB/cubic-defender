@@ -5,6 +5,7 @@
 //! - [`quarantine`] isole les fichiers détectés dans un coffre où ils ne peuvent
 //!   plus être exécutés, et permet de les restaurer.
 
+pub mod allow;
 pub mod bundle;
 pub mod cache;
 pub mod elevout;
@@ -70,6 +71,13 @@ pub struct FileReport {
     pub cached: bool,
 }
 
+impl Detection {
+    /// Règle d'une base communautaire (non écrite ni signée par NGUBA).
+    pub fn is_community(&self) -> bool {
+        self.namespace.starts_with("sources/")
+    }
+}
+
 impl FileReport {
     pub fn is_infected(&self) -> bool {
         !self.detections.is_empty()
@@ -96,6 +104,8 @@ pub struct Engine {
     /// Empreinte du jeu de règles (sources compilées), clé du cache des verdicts.
     fingerprint: String,
     cache: Option<std::sync::Arc<cache::VerdictCache>>,
+    /// Dossier de la liste des fichiers autorisés par l'utilisateur.
+    allow_dir: Option<PathBuf>,
 }
 
 /// Empreinte d'un jeu de règles : SHA-256 des chemins et sources.
@@ -125,7 +135,9 @@ impl Engine {
     /// Charge les règles les plus récentes (intégrées ou mises à jour dans
     /// `data_dir`) + éventuellement un dossier de règles personnelles.
     pub fn load(data_dir: &Path, extra_dir: Option<&Path>) -> Result<Self, EngineError> {
-        Self::from_bundle(&bundle::effective(data_dir), extra_dir)
+        let mut e = Self::from_bundle(&bundle::effective(data_dir), extra_dir)?;
+        e.allow_dir = Some(data_dir.to_path_buf());
+        Ok(e)
     }
 
     /// Comme [`Engine::load`], mais réutilise les règles déjà compilées
@@ -153,11 +165,13 @@ impl Engine {
                         max_file_size: DEFAULT_MAX_FILE_SIZE,
                         fingerprint: bundle_fingerprint(&b, &[]),
                         cache: None,
+                        allow_dir: Some(data_dir.to_path_buf()),
                     });
                 }
             }
         }
-        let engine = Self::from_bundle(&b, None)?;
+        let mut engine = Self::from_bundle(&b, None)?;
+        engine.allow_dir = Some(data_dir.to_path_buf());
         if let Ok(body) = engine.rules.serialize() {
             if let Some(dir) = cache_file.parent() {
                 let _ = fs::create_dir_all(dir);
@@ -232,6 +246,7 @@ impl Engine {
             max_file_size: DEFAULT_MAX_FILE_SIZE,
             fingerprint: bundle_fingerprint(b, &extra_sources),
             cache: None,
+            allow_dir: None,
         })
     }
 
@@ -261,6 +276,14 @@ impl Engine {
     pub fn save_cache(&self) {
         if let Some(c) = &self.cache {
             let _ = c.save();
+        }
+    }
+
+    /// L'utilisateur a-t-il déclaré ce contenu sain (voir [`allow`]) ?
+    pub fn is_allowed(&self, sha256: &str) -> bool {
+        match &self.allow_dir {
+            Some(d) => allow::contains(d, sha256),
+            None => allow::is_own_program(sha256),
         }
     }
 
@@ -341,6 +364,10 @@ impl Engine {
         match self.scan_bytes(&data) {
             Ok(detections) => {
                 let digest: [u8; 32] = Sha256::digest(&data).into();
+                let sha256 = hex::encode(digest);
+                // Autorisé : pas signalé, mais jamais inscrit comme sain dans le
+                // cache, car l'autorisation peut être retirée.
+                let allowed = !detections.is_empty() && self.is_allowed(&sha256);
                 if let Some(c) = &self.cache {
                     match ident {
                         Some(id) if detections.is_empty() && id.size == data.len() as u64 => c.insert_clean(path, id, digest),
@@ -350,8 +377,8 @@ impl Engine {
                 ScanEvent::Scanned(FileReport {
                     path: path.into(),
                     size: data.len() as u64,
-                    sha256: hex::encode(digest),
-                    detections,
+                    sha256,
+                    detections: if allowed { vec![] } else { detections },
                     cached: false,
                 })
             }

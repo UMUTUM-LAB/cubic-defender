@@ -718,6 +718,79 @@ jobs:
           if (Test-Path "$env:RUNNER_TEMP\fr\nguba-fake-ransom.exe") { throw "exécutable non mis en quarantaine" }
           Write-Host "Anti-rançongiciel OK : processus arrêté après $locked fichiers"
 
+      - name: Pas de fausse alerte (vrai 7-Zip, fichier restauré, nos propres programmes)
+        shell: pwsh
+        run: |
+          $svc = "$PWD\target\release\nguba-service.exe"; $cli = "$PWD\target\release\nguba.exe"
+          $z = "$env:ProgramFiles\7-Zip\7z.exe"
+          if (-not (Test-Path $z)) { throw "7-Zip absent de cette machine" }
+          # Copie : si 7-Zip était accusé, on ne perdrait pas celui de la machine.
+          $zd = "$env:RUNNER_TEMP\sept-zip"; New-Item -ItemType Directory -Force $zd | Out-Null
+          Copy-Item "$env:ProgramFiles\7-Zip\7z.*" $zd; $z = "$zd\7z.exe"
+          $t = "$env:RUNNER_TEMP\archivetest"; New-Item -ItemType Directory -Force $t | Out-Null
+          $src = "$env:RUNNER_TEMP\archivesrc"
+          $rnd = [Random]::new(7)
+          0..299 | ForEach-Object {
+            $d = "$src\d$($_ % 15)"; New-Item -ItemType Directory -Force $d | Out-Null
+            $b = [byte[]]::new(20000 + 300 * $_); $rnd.NextBytes($b)
+            $h = @(@(0xFF,0xD8,0xFF,0xE0), @(0x25,0x50,0x44,0x46), @(0x50,0x4B,3,4))[$_ % 3]; 0..3 | ForEach-Object { $b[$_] = $h[$_] }
+            [IO.File]::WriteAllBytes("$d\f$_." + @("jpg","pdf","docx")[$_ % 3], $b)
+          }
+          "Cargo.lock","yarn.lock","how-to.html" | ForEach-Object { Set-Content "$src\d0\$_" ("contenu ordinaire " * 50) }
+          $data = "$env:ProgramData\Nguba"
+          $old = if (Test-Path "$data\config.json") { Get-Content "$data\config.json" -Raw }
+          @{ watch_paths = @($t); auto_quarantine = $true; settle_ms = 300; update_interval_hours = 0 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
+          Remove-Item "$data\events.jsonl" -ErrorAction SilentlyContinue
+          & $svc install; & $svc start
+          if ($LASTEXITCODE) { throw "start" }
+          Start-Sleep 6
+          & $z a -bd "$t\a.7z" $src | Out-Null; if ($LASTEXITCODE) { throw "7-Zip arrêté pendant la compression ($LASTEXITCODE)" }
+          1..2 | ForEach-Object { & $z x -y -bd "-o$t\x" "$t\a.7z" | Out-Null; if ($LASTEXITCODE) { throw "7-Zip arrêté pendant la décompression ($LASTEXITCODE)" } }
+          Start-Sleep 5
+          if (-not (Test-Path $z)) { throw "7-Zip mis en quarantaine" }
+          if (Select-String -Path "$data\events.jsonl" -Pattern '"event":"behavior"') { Get-Content "$data\events.jsonl"; throw "7-Zip accusé" }
+          Write-Host "7-Zip : aucune alerte"
+          # Un fichier restauré reste en place.
+          $e = "$t\essai.com"
+          Set-Content -NoNewline -Encoding ascii $e ('X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*')
+          for ($i = 0; $i -lt 30 -and (Test-Path $e); $i++) { Start-Sleep 1 }
+          if (Test-Path $e) { throw "EICAR non intercepté" }
+          Start-Sleep 1
+          $id = ((& $cli quarantine list) | Select-String 'essai.com' | Select-Object -Last 1).ToString().Split(' ')[0]
+          & $cli quarantine restore $id; if ($LASTEXITCODE) { throw "restauration" }
+          Start-Sleep 8
+          if (-not (Test-Path $e)) { throw "fichier restauré puis repris" }
+          $sha = (Get-FileHash $e).Hash
+          & $cli quarantine disallow $sha
+          (Get-Item $e).LastWriteTime = Get-Date
+          for ($i = 0; $i -lt 30 -and (Test-Path $e); $i++) { Start-Sleep 1 }
+          if (Test-Path $e) { throw "fichier non repris après retrait de l'autorisation" }
+          # Un programme de Program Files revient à sa place.
+          $pf = "$env:ProgramFiles\NgubaEssai"; New-Item -ItemType Directory -Force $pf | Out-Null
+          @{ watch_paths = @($pf); auto_quarantine = $true; settle_ms = 300; update_interval_hours = 0 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
+          & $svc stop; & $svc start; Start-Sleep 6
+          $e = "$pf\essai2.com"
+          Set-Content -NoNewline -Encoding ascii $e ('X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*')
+          for ($i = 0; $i -lt 30 -and (Test-Path $e); $i++) { Start-Sleep 1 }
+          if (Test-Path $e) { throw "EICAR non intercepté dans Program Files" }
+          Start-Sleep 1
+          $id = ((& $cli quarantine list) | Select-String 'essai2.com' | Select-Object -Last 1).ToString().Split(' ')[0]
+          & $cli quarantine restore $id; if ($LASTEXITCODE) { throw "restauration dans Program Files refusée" }
+          Start-Sleep 5
+          if (-not (Test-Path $e)) { throw "fichier restauré dans Program Files puis repris" }
+          & $svc stop; & $svc uninstall
+          Remove-Item "$data\allowlist.json" -ErrorAction SilentlyContinue
+          if ($old) { Set-Content "$data\config.json" $old -Encoding utf8 }
+          Write-Host "Restauration : OK"
+          # Aucune règle communautaire ne doit accuser nos propres programmes.
+          $f = "$env:RUNNER_TEMP\forge"; New-Item -ItemType Directory -Force $f | Out-Null
+          Invoke-WebRequest https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip -OutFile "$f.zip"
+          Expand-Archive "$f.zip" $f -Force
+          $out = & $cli scan --sans-cache --rules $f "$PWD\target\release\nguba.exe" $svc "$PWD\target\release\nguba-ui.exe"
+          $out | Write-Host
+          if ($out -match "MENACE") { throw "un de nos programmes est accusé à tort" }
+          $global:LASTEXITCODE = 0
+
       - name: Préparer le paquet
         shell: pwsh
         run: |

@@ -16,9 +16,11 @@ serde.workspace = true
 serde_json.workspace = true
 
 ed25519-dalek.workspace = true
+flate2.workspace = true
 nguba-ml = { path = "../nguba-ml" }
 
 [build-dependencies]
+flate2.workspace = true
 serde_json.workspace = true
 walkdir.workspace = true
 
