@@ -78,7 +78,7 @@ object Coffre {
 
     /** L'écran de Nguba n'est plus visible : le coffre se referme bientôt. */
     fun quitter(choix: Boolean) {
-        if (ouvert) horloge.postDelayed({ NgubaApp.fond.execute(::fermer) }, if (choix) FERMETURE_CHOIX else FERMETURE)
+        if (ouvert) horloge.postDelayed({ Thread(::fermer).start() }, if (choix) FERMETURE_CHOIX else FERMETURE)
     }
 
     fun revenir() = horloge.removeCallbacksAndMessages(null)
@@ -186,7 +186,8 @@ object Coffre {
                             val b = Bitmap.createBitmap(largeur, (largeur.toLong() * p.height / p.width).toInt().coerceIn(1, 4 * largeur), Bitmap.Config.ARGB_8888)
                             b.eraseColor(Color.WHITE)
                             p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            b
+                            // Deux fois moins de mémoire, sans différence visible sur du texte.
+                            b.copy(Bitmap.Config.RGB_565, false).also { b.recycle() }
                         }
                     }
                 }

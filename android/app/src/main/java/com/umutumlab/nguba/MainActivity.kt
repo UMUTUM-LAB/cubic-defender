@@ -311,7 +311,7 @@ class MainActivity : Activity() {
             "coffreAjouter" -> runOnUiThread { choisir("*/*", AJOUTER, true) }
             "coffreOriginaux" -> return if (a.getBoolean("supprimer")) Coffre.supprimerOriginaux() else { Coffre.garderOriginaux(); null }
             "coffreVoir" -> {
-                val p = Coffre.pages(a.getString("id"), a.getString("type"), resources.displayMetrics.widthPixels.coerceAtMost(1440))
+                val p = Coffre.pages(a.getString("id"), a.getString("type"), resources.displayMetrics.widthPixels.coerceAtMost(1080))
                 runOnUiThread { if (!isFinishing) Coffre.montrer(this, p) }
             }
             "coffreSortir" -> return Coffre.sortir(a.getString("id"), a.getString("nom"))
