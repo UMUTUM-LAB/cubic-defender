@@ -207,8 +207,18 @@ lire comportements.json | grep -q "Nguba utilise" && rate "ÉCHEC : Nguba signal
 if [ -n "${4:-}" ]; then
   # Le bouton de Nguba ouvre bien l'installateur d'Android, avec le module joint.
   adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
-  adb shell am start -W -n $P/.MainActivity --ez essai_module true
-  for i in $(seq 20); do adb shell dumpsys activity activities | grep -qiE "ResumedActivity.*packageinstaller" && break; sleep 1; [ "$i" -lt 20 ] || rate "ÉCHEC : l'installateur du module ne s'ouvre pas"; done
+  # Android arrête Nguba quand ce droit change : on attend qu'il l'ait relancé.
+  sleep 5
+  installateur() {
+    adb shell am start -W -n $P/.MainActivity --ez essai_module true
+    for _ in $(seq 20); do adb shell dumpsys activity activities | grep -qiE "ResumedActivity.*packageinstaller" && return; sleep 1; done
+    return 1
+  }
+  if ! installateur; then
+    # Vu une fois sur Android 11 : la WebView de l'image s'arrête au démarrage. La cause est gardée dans le journal.
+    note "Installateur absent au premier essai : $(adb logcat -d -v brief | grep -E 'System.err|F/chromium|AndroidRuntime' | tail -40 | cut -c1-220 | tr '\n' '|' || true)"
+    installateur || rate "ÉCHEC : l'installateur du module ne s'ouvre pas"
+  fi
   note "OK : Nguba propose d'installer le module"
   capture 6b-installer-module
   adb shell run-as $P sha256sum cache/nguba-sms.apk | cut -c1-64 | tr -d '\r\n' > /tmp/joint
