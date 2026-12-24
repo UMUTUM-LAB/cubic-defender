@@ -100,6 +100,12 @@ const STORES: &[&str] = &[
     "org.fdroid.basic",
 ];
 
+/// Nos APK 0.25.0 : elles contenaient les règles en clair, donc s'accusaient elles-mêmes.
+const OLD_NGUBA: [&str; 2] = [
+    "d8829077e2b01fa3e510ee01012ac9f4d05b791f12d2f737271f207a8fc792a5",
+    "688cc51e1ad3c36ab34c895d2b433eb56423bf68049defdc236e4df81ac0f6b6",
+];
+
 /// Marques souvent imitées : (mot du nom affiché, préfixes officiels).
 const BRANDS: &[(&str, &[&str])] = &[
     ("whatsapp", &["com.whatsapp"]),
@@ -305,6 +311,9 @@ pub fn analyze(paths: &[impl AsRef<Path>], ctx: &Context, engine: &Engine, ind: 
         let h = hash_reader(f)?;
         if let Some(k) = ind.hash(&h.sha256).or_else(|| ind.hash(&h.sha1)) {
             content.threat(&k.name, k.kind(), format!("application identique à un échantillon connu {}", k.du()));
+        }
+        if OLD_NGUBA.contains(&h.sha256.as_str()) {
+            content.threats.clear();
         }
         total += h.size;
         if i == 0 {
