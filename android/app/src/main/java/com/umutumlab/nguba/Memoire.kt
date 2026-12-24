@@ -1,0 +1,119 @@
+package com.umutumlab.nguba
+
+import android.content.Context
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Réglages, derniers résultats et journal, dans le dossier privé de l'application. */
+object Memoire {
+    private const val JOURNAL_MAX = 300
+    private val ctx: Context get() = NgubaApp.instance
+    private val prefs get() = ctx.getSharedPreferences("reglages", Context.MODE_PRIVATE)
+
+    var garde: Boolean
+        get() = prefs.getBoolean("garde", true)
+        set(v) = prefs.edit().putBoolean("garde", v).apply()
+    var telechargements: Boolean
+        get() = prefs.getBoolean("telechargements", true)
+        set(v) = prefs.edit().putBoolean("telechargements", v).apply()
+    var majAuto: Boolean
+        get() = prefs.getBoolean("majAuto", true)
+        set(v) = prefs.edit().putBoolean("majAuto", v).apply()
+    var theme: String
+        get() = prefs.getString("theme", "cobalt")!!
+        set(v) = prefs.edit().putString("theme", v).apply()
+    var derniereMaj: Long
+        get() = prefs.getLong("derniereMaj", 0)
+        set(v) = prefs.edit().putLong("derniereMaj", v).apply()
+    var derniereAnalyse: String
+        get() = prefs.getString("derniereAnalyse", "")!!
+        set(v) = prefs.edit().putString("derniereAnalyse", v).apply()
+
+    /** Applications que l'utilisateur a jugées sûres. */
+    val confiance: Set<String> get() = prefs.getStringSet("confiance", emptySet())!!
+
+    fun faireConfiance(paquet: String, oui: Boolean) {
+        val s = confiance.toMutableSet()
+        if (oui) s.add(paquet) else s.remove(paquet)
+        prefs.edit().putStringSet("confiance", s).apply()
+    }
+
+    fun signature(nom: String) = prefs.getString("sig-$nom", "")!!
+    fun retenirSignature(nom: String, sig: String) = prefs.edit().putString("sig-$nom", sig).apply()
+
+    private fun lire(nom: String): String? = try {
+        String(AtomicFile(File(ctx.filesDir, nom)).readFully())
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun ecrire(nom: String, texte: String) {
+        val f = AtomicFile(File(ctx.filesDir, nom))
+        val s = f.startWrite()
+        try {
+            s.write(texte.toByteArray())
+            f.finishWrite(s)
+        } catch (e: Exception) {
+            f.failWrite(s)
+            throw e
+        }
+    }
+
+    /** Rapports par application : { paquet: {cle, date, rapport} }. */
+    private val applications: JSONObject by lazy { lire("applications.json")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject() }
+
+    @Synchronized fun rapport(paquet: String): JSONObject? = applications.optJSONObject(paquet)
+
+    @Synchronized fun noterRapport(paquet: String, cle: String, rapport: JSONObject) {
+        applications.put(paquet, JSONObject().put("cle", cle).put("date", System.currentTimeMillis()).put("rapport", rapport))
+    }
+
+    @Synchronized fun oublier(paquet: String) {
+        applications.remove(paquet)
+    }
+
+    @Synchronized fun garderSeulement(presents: Set<String>) {
+        applications.keys().asSequence().toList().filter { it !in presents }.forEach { applications.remove(it) }
+    }
+
+    @Synchronized fun enregistrerRapports() = ecrire("applications.json", applications.toString())
+
+    @Synchronized fun rapports(): List<JSONObject> =
+        applications.keys().asSequence().map { JSONObject(applications.getJSONObject(it).getJSONObject("rapport").toString()) }.toList()
+
+    /** Fichiers signalés par la dernière analyse. */
+    private val fichiers: JSONArray by lazy { lire("fichiers.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray() }
+
+    @Synchronized fun fichiersSignales(): JSONArray {
+        // Un fichier supprimé ou mis en quarantaine entre-temps n'est plus à signaler.
+        for (i in fichiers.length() - 1 downTo 0) {
+            if (!File(fichiers.getJSONObject(i).getString("path")).exists()) fichiers.remove(i)
+        }
+        return JSONArray(fichiers.toString())
+    }
+
+    @Synchronized fun noterFichiers(nouveaux: JSONArray, remplacer: Boolean) {
+        if (remplacer) while (fichiers.length() > 0) fichiers.remove(0)
+        for (i in 0 until nouveaux.length()) {
+            val n = nouveaux.getJSONObject(i)
+            for (j in fichiers.length() - 1 downTo 0) {
+                if (fichiers.getJSONObject(j).getString("path") == n.getString("path")) fichiers.remove(j)
+            }
+            fichiers.put(n)
+        }
+        ecrire("fichiers.json", fichiers.toString())
+    }
+
+    private val lignes: JSONArray by lazy { lire("journal.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray() }
+
+    /** `gravite` : info, ok, attention ou danger. */
+    @Synchronized fun journal(gravite: String, titre: String, detail: String = "") {
+        lignes.put(JSONObject().put("date", System.currentTimeMillis()).put("gravite", gravite).put("titre", titre).put("detail", detail))
+        while (lignes.length() > JOURNAL_MAX) lignes.remove(0)
+        ecrire("journal.json", lignes.toString())
+    }
+
+    @Synchronized fun lignesJournal() = JSONArray(lignes.toString())
+}

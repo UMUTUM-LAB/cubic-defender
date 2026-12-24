@@ -28,6 +28,10 @@ Composants et données tiers :
   LIEF (Quarkslab), licence Apache 2.0.
 - Table des fonctions importées par numéro d'ordre (oleaut32, ws2_32, wsock32) et
   règles de lecture du format PE reprises de pefile (Ero Carrera), licence MIT.
+- Application Android : liste de logiciels espions pour téléphone du projet
+  stalkerware-indicators (association Echap et contributeurs,
+  https://github.com/AssoEchap/stalkerware-indicators), licence CC BY 4.0, convertie en
+  JSON (crates/nguba-mobile/indicators).
 - Assistant vocal (téléchargés à son activation, jamais inclus dans l'installateur) :
   whisper.cpp (Georgi Gerganov et contributeurs, https://github.com/ggml-org/whisper.cpp)
   et les poids du modèle Whisper d'OpenAI, licence MIT, via whisper-rs (Unlicense) ;

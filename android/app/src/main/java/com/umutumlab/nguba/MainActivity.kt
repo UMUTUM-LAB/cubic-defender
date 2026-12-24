@@ -1,0 +1,285 @@
+package com.umutumlab.nguba
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Base64
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.Executors
+
+/** L'écran de Nguba : une interface locale (assets/ui) reliée au noyau. */
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private lateinit var cadre: FrameLayout
+    private val appels = Executors.newFixedThreadPool(3)
+    private var prete = false
+    private val enAttente = mutableListOf<JSONObject>()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(etat: Bundle?) {
+        super.onCreate(etat)
+        web = WebView(this)
+        web.settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            blockNetworkLoads = true
+        }
+        web.setBackgroundColor(Color.TRANSPARENT)
+        web.isVerticalScrollBarEnabled = false
+        web.webViewClient = object : WebViewClient() {
+            // L'interface ne navigue jamais ailleurs que dans l'application.
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
+        }
+        web.addJavascriptInterface(Pont(), "Pont")
+        cadre = FrameLayout(this)
+        cadre.addView(web)
+        cadre.setOnApplyWindowInsetsListener { v, i ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
+            }
+            i
+        }
+        setContentView(cadre)
+        couleurs(Memoire.theme)
+        web.loadUrl("file:///android_asset/ui/index.html")
+        GardeService.appliquer(this)
+        if (etat == null) traiter(intent)
+    }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        traiter(i)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Retour des réglages d'Android : les autorisations ont pu changer.
+        GardeService.appliquer(this)
+        envoyer("retour")
+    }
+
+    override fun onDestroy() {
+        appels.shutdown()
+        web.destroy()
+        super.onDestroy()
+    }
+
+    @Deprecated("remplacé par le retour prédictif, inutile ici")
+    override fun onBackPressed() {
+        web.evaluateJavascript("nguba.reculer()") { if (it != "true") finish() }
+    }
+
+    private fun traiter(i: Intent) {
+        i.getStringExtra("vue")?.let { envoyer("vue", it) }
+        if (i.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let(::verifier)
+        }
+    }
+
+    private fun verifier(uri: Uri) {
+        // Seulement les fichiers partagés : jamais un chemin direct, qui pourrait viser nos propres données.
+        if (uri.scheme != "content") return
+        envoyer("verification")
+        appels.execute {
+            val r = runCatching { Analyse.fichierPartage(uri) }.getOrElse { JSONObject().put("erreur", it.message ?: "fichier illisible") }
+            envoyer("fichier", r)
+        }
+    }
+
+    @Deprecated("API simple, sans dépendance AndroidX")
+    override fun onActivityResult(code: Int, resultat: Int, data: Intent?) {
+        super.onActivityResult(code, resultat, data)
+        if (code == CHOISIR && resultat == RESULT_OK) data?.data?.let(::verifier)
+    }
+
+    /** Envoie un évènement à l'interface (gardé jusqu'à ce qu'elle soit prête). */
+    private fun envoyer(nom: String, valeur: Any? = null) = runOnUiThread {
+        val e = JSONObject().put("nom", nom).put("valeur", valeur ?: JSONObject.NULL)
+        if (prete) js("nguba.evenement", e.toString()) else enAttente.add(e)
+    }
+
+    private fun js(fonction: String, vararg args: String) {
+        if (!isDestroyed) web.evaluateJavascript("$fonction(${args.joinToString(",") { JSONObject.quote(it) }})", null)
+    }
+
+    private fun couleurs(theme: String) {
+        val fond = Color.parseColor(when (theme) { "violet" -> "#111114"; "clair" -> "#F3F5F9"; else -> "#0A0F1E" })
+        cadre.setBackgroundColor(fond)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = fond
+            window.navigationBarColor = fond
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val m = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (theme == "clair") m else 0, m)
+        }
+    }
+
+    private fun ouvrir(action: String, paquet: String? = null) {
+        val i = Intent(action)
+        if (paquet != null) i.data = Uri.fromParts("package", paquet, null)
+        runCatching { startActivity(i) }.onFailure { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    }
+
+    /** Point d'entrée unique de l'interface : `Pont.appeler(id, nom, arguments JSON)`. */
+    inner class Pont {
+        @JavascriptInterface
+        fun appeler(id: String, nom: String, args: String) {
+            appels.execute {
+                val r = try {
+                    JSONObject().put("ok", executer(nom, JSONObject(args)) ?: JSONObject.NULL)
+                } catch (e: Exception) {
+                    JSONObject().put("erreur", e.message ?: e.javaClass.simpleName)
+                }
+                runOnUiThread { js("nguba.retour", id, r.toString()) }
+            }
+        }
+    }
+
+    private fun executer(nom: String, a: JSONObject): Any? {
+        fun paquet() = a.getString("paquet")
+        when (nom) {
+            "pret" -> runOnUiThread {
+                prete = true
+                enAttente.forEach { js("nguba.evenement", it.toString()) }
+                enAttente.clear()
+            }
+            "etat" -> return etat()
+            "analyser" -> Analyse.lancer(a.getBoolean("complete"))
+            "arreter" -> Analyse.arreter()
+            "applications" -> return applications()
+            "icone" -> return icone(paquet())
+            "fichiers" -> return Memoire.fichiersSignales()
+            "bilan" -> { NgubaApp.noyau(); return Telephone.bilan() }
+            "journal" -> return Memoire.lignesJournal()
+            "confiance" -> Memoire.faireConfiance(paquet(), a.getBoolean("oui"))
+            "desinstaller" -> runOnUiThread { runCatching { startActivity(Analyse.intentionDesinstaller(paquet())) } }
+            "reglagesApplication" -> runOnUiThread { ouvrir(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, paquet()) }
+            "majSignatures" -> return MisesAJour.chercher()
+            "choisirFichier" -> runOnUiThread {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), CHOISIR)
+            }
+            "quarantaine" -> { NgubaApp.noyau(); return Noyau.liste(Noyau.quarantaineListe()) }
+            "isoler" -> {
+                val r = Noyau.objet(Noyau.quarantaineAjouter(a.getString("chemin"), a.getString("motif")))
+                Memoire.journal("ok", "Mis en quarantaine : ${File(a.getString("chemin")).name}", a.getString("motif"))
+                return r
+            }
+            "restaurer" -> {
+                val chemin = Noyau.lire(Noyau.quarantaineRestaurer(a.getString("id")))
+                Memoire.journal("attention", "Sorti de quarantaine", chemin.toString())
+                return chemin
+            }
+            "supprimer" -> {
+                Noyau.lire(Noyau.quarantaineSupprimer(a.getString("id")))
+                Memoire.journal("ok", "Fichier en quarantaine supprimé définitivement")
+            }
+            "regler" -> regler(a.getString("cle"), a.get("valeur"))
+            "autoriser" -> runOnUiThread { autoriser(a.getString("quoi")) }
+            "ouvrirReglage" -> runOnUiThread { ouvrirReglage(a.getString("id")) }
+            else -> throw IllegalArgumentException("appel inconnu : $nom")
+        }
+        return null
+    }
+
+    private fun regler(cle: String, v: Any) {
+        when (cle) {
+            "garde" -> { Memoire.garde = v as Boolean; Memoire.journal(if (v) "ok" else "attention", if (v) "Surveillance activée" else "Surveillance désactivée") }
+            "telechargements" -> Memoire.telechargements = v as Boolean
+            "majAuto" -> Memoire.majAuto = v as Boolean
+            "theme" -> { Memoire.theme = v as String; runOnUiThread { couleurs(v) }; return }
+        }
+        runOnUiThread { GardeService.appliquer(this) }
+    }
+
+    private fun etat(): JSONObject {
+        val pret = NgubaApp.noyauPret
+        return JSONObject()
+            .put("noyau", if (pret) NgubaApp.noyau() else JSONObject.NULL)
+            .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
+            .put("avancement", Analyse.avancement())
+            .put("derniereAnalyse", Memoire.derniereAnalyse.ifEmpty { null }?.let(::JSONObject) ?: JSONObject.NULL)
+            .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
+            .put("derniereMaj", Memoire.derniereMaj)
+            .put("gardeActive", GardeService.active)
+            .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
+                .put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
+            .put("autorisations", JSONObject()
+                .put("fichiers", Analyse.accesFichiers())
+                .put("notifications", getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+                .put("batterie", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)))
+    }
+
+    private fun applications(): JSONArray {
+        val confiance = Memoire.confiance
+        return JSONArray(Memoire.rapports().map { it.put("confiance", it.getString("package") in confiance) })
+    }
+
+    private fun icone(paquet: String): String? {
+        val d = runCatching { packageManager.getApplicationIcon(paquet) }.getOrNull() ?: return null
+        val b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, 96, 96)
+        d.draw(Canvas(b))
+        val o = ByteArrayOutputStream()
+        b.compress(Bitmap.CompressFormat.PNG, 100, o)
+        return "data:image/png;base64," + Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP)
+    }
+
+    private fun autoriser(quoi: String) {
+        when (quoi) {
+            "fichiers" -> if (Build.VERSION.SDK_INT >= 30) ouvrir(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageName)
+            else requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+            "notifications" ->
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                    !demande) {
+                    demande = true
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+                } else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            "batterie" -> ouvrir(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        }
+    }
+
+    private var demande = false
+
+    private fun ouvrirReglage(id: String) = ouvrir(
+        when (id) {
+            "ecran", "certificats", "chiffrement", "administrateurs", "play_protect" -> Settings.ACTION_SECURITY_SETTINGS
+            "correctifs", "root" -> Settings.ACTION_DEVICE_INFO_SETTINGS
+            "adb", "adb_wifi", "developpeur" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            "accessibilite" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "sources" -> Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
+            else -> Settings.ACTION_SETTINGS
+        }
+    )
+
+    companion object {
+        private const val CHOISIR = 7
+    }
+}

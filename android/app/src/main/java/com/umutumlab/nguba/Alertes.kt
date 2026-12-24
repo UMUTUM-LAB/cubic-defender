@@ -1,0 +1,45 @@
+package com.umutumlab.nguba
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+
+object Alertes {
+    const val GARDE = 1
+    private const val CANAL_GARDE = "garde"
+    private const val CANAL_ALERTES = "alertes"
+
+    fun creerCanaux(c: Context) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CANAL_GARDE, "Protection active", NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CANAL_ALERTES, "Alertes de sécurité", NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    private fun base(c: Context, canal: String, vue: String) = Notification.Builder(c, canal)
+        .setSmallIcon(R.drawable.ic_notif)
+        .setColor(0xFF4F7CFF.toInt())
+        .setContentIntent(
+            PendingIntent.getActivity(
+                c, vue.hashCode(),
+                Intent(c, MainActivity::class.java).putExtra("vue", vue).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        )
+
+    fun permanente(c: Context): Notification = base(c, CANAL_GARDE, "accueil")
+        .setContentTitle("Nguba vous protège")
+        .setContentText("Nouvelles applications et téléchargements surveillés")
+        .setOngoing(true).build()
+
+    /** Une alerte par sujet : la suivante sur le même sujet la remplace. */
+    fun prevenir(c: Context, sujet: String, titre: String, texte: String) {
+        c.getSystemService(NotificationManager::class.java).notify(
+            sujet, 2,
+            base(c, CANAL_ALERTES, "applications").setContentTitle(titre).setContentText(texte)
+                .setStyle(Notification.BigTextStyle().bigText(texte)).setAutoCancel(true).build(),
+        )
+    }
+}

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Essai de bout en bout sur un émulateur ou un téléphone branché (adb).
+# Usage : essai_emulateur.sh APP_DEBUG.apk LEURRE.apk [DOSSIER_CAPTURES]
+set -euo pipefail
+P=com.umutumlab.nguba
+CAP=${3:-/tmp/captures}; mkdir -p "$CAP"
+note() { echo "$1"; [ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice::$1"; }
+rate() {
+  echo "::error::$1"
+  # Dernières lignes utiles, visibles sans télécharger le journal complet.
+  adb logcat -d | grep -E "AndroidRuntime|nguba|chromium" | tail -25 | sed 's/^/::error::/' || true
+  adb exec-out screencap -p > "$CAP/echec.png" || true
+  exit 1
+}
+lire() { adb shell run-as $P cat "files/$1" 2>/dev/null || true; }
+# attendre SECONDES FICHIER MOTIF DESCRIPTION
+attendre() {
+  for _ in $(seq "$1"); do lire "$2" | grep -q -- "$3" && { note "OK : $4"; return; }; sleep 1; done
+  echo "$2 : $(lire "$2" | tail -c 1500)"
+  rate "ÉCHEC : $4"
+}
+capture() { sleep 3; adb exec-out screencap -p > "$CAP/$1.png"; }
+
+adb wait-for-device
+API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+adb uninstall $P >/dev/null 2>&1 || true
+adb uninstall com.exemple.leurre >/dev/null 2>&1 || true
+adb logcat -c || true
+adb install -g "$1"
+[ "$API" -lt 30 ] || adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+adb shell am start -W -n $P/.MainActivity
+# Le noyau écrit son cache de règles une fois chargé.
+for i in $(seq 180); do adb shell run-as $P ls files | grep -q rules.cache && break; sleep 1; [ "$i" -lt 180 ] || rate "ÉCHEC : le noyau n'a pas démarré"; done
+note "OK : noyau démarré en moins de $i s (API $API, $(adb shell getprop ro.product.cpu.abi))"
+capture 1-accueil
+
+# 1. Application inquiétante installée hors magasin : analysée toute seule.
+adb install "$2"
+attendre 60 journal.json "suspecte" "application factice signalée à son installation"
+lire applications.json | grep -q '"level":"suspect"' || rate "ÉCHEC : niveau attendu « suspect »"
+capture 2-alerte
+
+# 2. Fichier de test EICAR téléchargé : signalé dès son arrivée.
+printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*' > /tmp/eicar.com
+adb push /tmp/eicar.com /sdcard/Download/essai.com
+attendre 40 fichiers.json EICAR_Test_File "fichier EICAR signalé dans Téléchargements"
+
+# 3. Analyse complète, lancée depuis l'écran d'accueil.
+adb shell input keyevent KEYCODE_BACK || true
+adb shell am force-stop $P
+adb shell am start -W -n $P/.MainActivity
+sleep 8
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+adb shell cat /sdcard/ui.xml > /tmp/ui.xml
+XY=$(python3 -I - <<'PY'
+import re
+s = open('/tmp/ui.xml', encoding='utf-8').read()
+m = re.search(r'text="Analyse complète"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
+print((int(m[1]) + int(m[3])) // 2, (int(m[2]) + int(m[4])) // 2) if m else None
+PY
+)
+[ -n "$XY" ] || rate "ÉCHEC : bouton « Analyse complète » introuvable"
+adb shell input tap $XY
+capture 3-analyse
+attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
+note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
+capture 4-fin
+
+# Aucune application du système ne doit être signalée.
+lire applications.json > /tmp/applications.json
+python3 -I - <<'PY' || rate "ÉCHEC : fausses alertes"
+import json, sys
+a = [v['rapport'] for v in json.load(open('/tmp/applications.json')).values()]
+f = [r for r in a if r['level'] != 'sain' and r['package'] != 'com.exemple.leurre']
+for r in f:
+    print('::error::fausse alerte', r['package'], r['score'], r['level'], json.dumps(r['threats'] + r['reasons'], ensure_ascii=False))
+print(f'::notice::{len(a)} applications analysées, {len(f)} fausse alerte')
+sys.exit(bool(f))
+PY
+adb logcat -d | grep -A12 "FATAL EXCEPTION" && rate "ÉCHEC : plantage relevé" || true
+note "OK : essai terminé"

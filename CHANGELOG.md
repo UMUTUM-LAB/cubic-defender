@@ -3,6 +3,14 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.25.0 — 24/12/2026 — Nguba pour Android
+
+- **Application Android** (Android 8 et plus, téléphones 64 et 32 bits), bâtie sur le même noyau Rust que la version Windows : mêmes règles YARA signées, mêmes mises à jour, même quarantaine, mêmes modèles d'apprentissage pour les programmes Windows trouvés sur le téléphone.
+- **Analyse des applications installées** : contenu de l'APK (code DEX, bibliothèques, applications cachées dans l'application), certificats et 149 familles de logiciels espions connus (liste publique d'Echap, CC BY 4.0), puis indices expliqués et additionnés : contrôle de l'écran, faux écrans, lecture des SMS, absence d'icône, code chiffré, imitation d'une marque, installation hors magasin. Les indices seuls ne donnent jamais « dangereuse ».
+- **Surveillance** : chaque application est analysée dès son installation et chaque fichier dès son arrivée dans Téléchargements, avec une notification en cas de danger. Signatures et analyse rapide une fois par jour.
+- **Bilan du téléphone** noté de A à E : verrouillage, correctifs, débogage USB et sans fil, root, certificats ajoutés, droits spéciaux accordés.
+- Tout est analysé sur le téléphone. Une application Android n'a pas accès aux autres programmes en cours : la surveillance des processus, le pare-feu et le Bouclier IA restent propres à Windows.
+
 ## 0.24.0 — 21/12/2026 — Assistant vocal (façon « Jarvis »)
 
 - **Assistant vocal**, désactivé par défaut et activable dans Réglages : dites « Nguba » puis votre question (« état de la protection », « lance une analyse rapide », « mets à jour les signatures », « quelles sont les dernières alertes », « explique la dernière alerte », « qu'y a-t-il en quarantaine », « qui est connecté à Internet », « y a-t-il une attaque », « isole ce programme », « coupe Internet », « ouvre le journal »…), ou cliquez sur le micro. Réponses à voix haute avec les voix françaises de Windows, conversation écrite dans la nouvelle vue « Assistant vocal », bulle de réponse sur les autres écrans, annonce de la fin d'une analyse lancée à la voix.
