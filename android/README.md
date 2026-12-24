@@ -5,7 +5,7 @@ Une interface (Kotlin + page locale) posée sur le noyau Rust `crates/nguba-mobi
 ```sh
 export ANDROID_HOME=... ANDROID_NDK_HOME=...
 tools/mobile/build_native.sh                  # noyau pour arm64-v8a, armeabi-v7a et x86_64
-gradle -p android :app:assembleRelease        # APK (signée si NGUBA_KEYSTORE et NGUBA_KEYSTORE_PASS sont définis)
+gradle -p android :app:assembleRelease -PparProcesseur   # une APK par processeur, signée si NGUBA_KEYSTORE et NGUBA_KEYSTORE_PASS sont définis
 tools/mobile/essai_emulateur.sh app-debug.apk leurre-debug.apk   # essai de bout en bout par adb
 node tools/mobile/apercu/captures.js dossier  # captures de l'interface avec des données inventées
 ```

@@ -41,6 +41,13 @@ android {
     // Le noyau est compilé par tools/mobile/build_native.sh.
     sourceSets["main"].jniLibs.srcDir(rootDir.resolve("../target/android-libs"))
     packaging { jniLibs { useLegacyPackaging = true } }
+    // `-PparProcesseur` : une APK plus légère par type de processeur.
+    splits.abi {
+        isEnable = project.hasProperty("parProcesseur")
+        reset()
+        include("arm64-v8a", "armeabi-v7a")
+        isUniversalApk = false
+    }
     dependenciesInfo { includeInApk = false }
     lint { disable += listOf("QueryAllPackagesPermission", "ScopedStorage") }
 }
