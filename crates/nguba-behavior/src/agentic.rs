@@ -545,7 +545,11 @@ impl Correlator {
             ));
         }
         let chisel = child.starts_with("chisel") || (has("chisel") && (has(" client ") || has(" server ")));
+        // Outils de tunnel renommés : leurs options restent les mêmes.
+        let renamed = has(" client ") && (has(" r:socks") || cmd.split_whitespace().any(|t| t.strip_prefix("r:").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))))
+            || has("-connect ") && has("-ignore-cert");
         let tunnel = chisel
+            || renamed
             || child.starts_with("frpc")
             || child.starts_with("ligolo")
             || child.starts_with("revsocks")

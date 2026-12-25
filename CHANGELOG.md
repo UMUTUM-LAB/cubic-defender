@@ -11,6 +11,18 @@ Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.corre
 - **Sauvegarde** : un seul fichier déjà chiffré, à ranger dans Google Drive, sur une clé USB ou un ordinateur, relu après l'écriture. La reprise ajoute ce qui manque sans rien effacer.
 - **Coffre** : jusqu'à cinq coffres, chacun avec son mot de passe, et plusieurs versions d'un même document.
 
+## 0.30.1 — 25/12/2026 — Intrusions : passage en administrateur et commandes à distance
+
+Mesurée contre les techniques de Decepticon, un outil d'attaque piloté par des agents d'IA, la 0.24.3 ne voyait pas plusieurs étapes d'une intrusion. Elles sont maintenant reconnues.
+
+- **Passage en administrateur** : contournement de la demande d'autorisation de Windows (UAC) et outils connus de prise des droits du système arrêtés ; service Windows redirigé vers un dossier temporaire et recherche automatique de faiblesses signalés.
+- **Commandes lancées depuis un autre ordinateur** (WMI, services, tâches planifiées) : arrêtées quand leur forme est celle des outils d'intrusion, signalées sinon. Les sessions PowerShell à distance (WinRM) sont signalées.
+- **Vol de mots de passe** : les outils sont reconnus à leurs commandes, même renommés. La copie de la partie « SYSTEM » du registre est signalée.
+- **Accès gardé** : logiciel de prise de contrôle installé en silence (AnyDesk, ScreenConnect, Atera...), compte Windows créé, compte ajouté aux administrateurs et programme temporaire mis au démarrage sont signalés. Une installation faite depuis la fenêtre d'AnyDesk ne déclenche rien.
+- **Tunnels cachés** reconnus même quand l'outil est renommé.
+- **Commandes très courtes** : Nguba ne pouvait pas toujours lire la commande d'un programme terminé en quelques millisecondes (`reg`, `net`, `sc`...). Il la reçoit maintenant du noyau de Windows.
+- Un mot de passe écrit dans une commande (`net user nom motdepasse /add`) est masqué dans le journal, et une commande déjà terminée n'est plus décrite comme un « processus vital de Windows ».
+
 ## 0.30.0 — 24/12/2026 — Analyses et applications sur Android
 
 - **Analyses plus rapides** : un fichier sain et inchangé n'est pas relu, plusieurs fichiers sont analysés de front. Tout est relu après une mise à jour des signatures, et au moins une fois par mois. Les clés USB sont toujours relues.
