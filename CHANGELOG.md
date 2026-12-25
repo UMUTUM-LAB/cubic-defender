@@ -13,6 +13,7 @@ Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.corre
 - **Confort de lecture** : trois tailles de texte en plus de celle du téléphone, thème automatique, contraste fort, page annoncée aux lecteurs d'écran, menu à gauche et deux colonnes sur tablette et téléphone pliable, sans animation sur Android Go.
 - **Dossier d'audit et texte de confidentialité** dans `docs/android/`.
 - **Android 16** ajouté aux essais automatiques.
+- **Bibliothèques mises à jour** (`wasmtime` 48.0.12, `serde_json` 1.0.157) : 20 failles connues corrigées, sur Android comme sur Windows.
 
 ## 0.32.0 — 25/12/2026 — Réseau et urgence sur Android
 
