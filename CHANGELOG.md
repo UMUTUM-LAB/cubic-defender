@@ -14,6 +14,13 @@ Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.corre
 - **Banque ouverte** : alerte si une application douteuse peut s'afficher par-dessus ou lire l'écran.
 - **Contrôle de Nguba** : signature et empreinte de l'APK installée ; une autre application qui se présente comme Nguba est signalée.
 
+## 0.31.1 — 25/12/2026 — Mise à jour réparée sur PC
+
+- **L'interface s'ouvre après la mise à jour** : le programme de la 0.30.1 mis en ligne avait besoin de `WebView2Loader.dll`, que la mise à jour intégrée n'envoie pas. Les trois programmes n'ont plus besoin d'aucun fichier à part, ni de Visual C++, et un programme incomplet ne peut plus être publié.
+- **Mise à jour** : sur un PC lent ou occupé, Nguba n'attendait que 20 secondes le redémarrage de la protection, puis affichait « le service n'a pas atteint l'état Running » alors que la mise à jour était installée. Il attend maintenant jusqu'à 4 minutes tant que la protection est en train de démarrer.
+- **Vraie panne** : si la protection s'arrête pendant son démarrage, sa cause est affichée tout de suite dans le message.
+- La durée de chaque étape du démarrage est gardée dans `%ProgramData%\Nguba\service-start.json`.
+
 ## 0.31.0 — 25/12/2026 — Mots de passe et coffre sur Android
 
 - **Gestionnaire de mots de passe** : comptes chiffrés dans le téléphone (XChaCha20-Poly1305, Argon2id) et ouverts par un seul mot de passe principal, ou par l'empreinte (Android 10 et plus). Générateur, cinq anciens mots de passe gardés par compte, copie effacée du presse-papiers après 45 secondes.

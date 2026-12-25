@@ -39,6 +39,24 @@ pub fn newer(remote: &str, current: &str) -> bool {
     parse(remote) > parse(current)
 }
 
+/// Bibliothèques absentes d'un Windows 10 ou 11 neuf. La mise à jour ne remplace
+/// que les programmes d'`ALLOWED` : un exe qui en dépend ne s'ouvrirait plus.
+/// (La 0.30.1 en ligne demandait `WebView2Loader.dll`.)
+const NOT_IN_WINDOWS: &[&str] = &["webview2loader", "vcruntime", "msvcp", "vcomp", "concrt", "libstdc++", "libgcc", "libwinpthread", "libgomp"];
+
+/// Refuse de publier un programme qui a besoin d'un fichier non fourni.
+pub fn check_standalone(name: &str, exe: &[u8]) -> Result<(), String> {
+    let pe = nguba_ml::pe::Pe::parse(exe).map_err(|_| format!("{name} : programme Windows illisible"))?;
+    let dlls: Vec<String> = pe.imports().iter().map(|i| String::from_utf8_lossy(&i.dll).to_lowercase()).collect();
+    if !dlls.iter().any(|d| d.starts_with("kernel32")) {
+        return Err(format!("{name} : liste des bibliothèques illisible"));
+    }
+    match dlls.iter().find(|d| NOT_IN_WINDOWS.iter().any(|n| d.starts_with(n))) {
+        Some(d) => Err(format!("{name} a besoin de {d}, que la mise à jour ne fournit pas")),
+        None => Ok(()),
+    }
+}
+
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -233,6 +251,18 @@ mod tests {
         let evil = AppRelease { files: vec![AppFile { name: "..\\evil.dll".into(), ..r.files[0].clone() }], ..r.clone() };
         let em = serde_json::to_vec(&evil).unwrap();
         assert!(parse_manifest(&em, &hex::encode(key.sign(&em).to_bytes()), &pubhex).is_err());
+    }
+
+    #[test]
+    fn programs_needing_a_missing_dll_are_refused() {
+        let pe = |dlls: &[(&str, &[&str])]| nguba_engine::risk::synthetic_pe(b".text\0\0\0", b"x", dlls);
+        let k: (&str, &[&str]) = ("KERNEL32.dll", &["Sleep"]);
+        assert!(check_standalone("a.exe", &pe(&[k])).is_ok());
+        for missing in ["WebView2Loader.dll", "VCRUNTIME140.dll", "MSVCP140.dll"] {
+            let e = check_standalone("a.exe", &pe(&[k, (missing, &["f"])])).unwrap_err();
+            assert!(e.contains(&missing.to_lowercase()), "{e}");
+        }
+        assert!(check_standalone("a.exe", b"pas un programme").is_err());
     }
 
     fn signed_stage(dir: &Path, version: &str, exe: &[u8]) -> String {

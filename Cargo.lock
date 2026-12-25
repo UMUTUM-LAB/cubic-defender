@@ -3839,6 +3839,7 @@ dependencies = [
  "flate2",
  "hex",
  "nguba-engine",
+ "nguba-ml",
  "serde",
  "serde_json",
  "sha2 0.10.9",

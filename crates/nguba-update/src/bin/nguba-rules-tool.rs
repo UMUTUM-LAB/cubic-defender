@@ -10,6 +10,8 @@
 //!   nguba-rules-tool app-manifest <version> <dossier des exe> <sortie> [nouveauté...]
 //!       -> copie les programmes dans <sortie>/app/<version>/ et écrit
 //!          <sortie>/nguba-latest.json + .sig (RULES_SIGNING_KEY obligatoire)
+//!   nguba-rules-tool check-exe <dossier des exe>
+//!       -> refuse un programme qui a besoin d'un fichier absent de Windows
 
 use ed25519_dalek::{Signer, SigningKey};
 use std::path::PathBuf;
@@ -21,7 +23,8 @@ fn main() {
         Some("sign") if args.len() == 3 => sign_file(&args[2]),
         Some("verify") if args.len() == 3 => verify(PathBuf::from(&args[2])),
         Some("app-manifest") if args.len() >= 5 => app_manifest(&args[2], PathBuf::from(&args[3]), PathBuf::from(&args[4]), args[5..].to_vec()),
-        _ => Err("usage : nguba-rules-tool build <rules> <sortie> | sign <fichier> | verify <dossier> | app-manifest <version> <exe> <sortie> [notes]".into()),
+        Some("check-exe") if args.len() == 3 => check_exe(PathBuf::from(&args[2])),
+        _ => Err("usage : nguba-rules-tool build <rules> <sortie> | sign <fichier> | verify <dossier> | app-manifest <version> <exe> <sortie> [notes] | check-exe <exe>".into()),
     };
     if let Err(e) = result {
         eprintln!("Erreur : {e}");
@@ -77,6 +80,16 @@ fn signing_key() -> Result<SigningKey, String> {
     Ok(key)
 }
 
+fn check_exe(dir: PathBuf) -> Result<(), String> {
+    use nguba_update::app;
+    for name in app::ALLOWED {
+        let bytes = std::fs::read(dir.join(name)).map_err(|e| format!("{name} : {e}"))?;
+        app::check_standalone(name, &bytes)?;
+        println!("{name} : autonome.");
+    }
+    Ok(())
+}
+
 fn app_manifest(version: &str, exe_dir: PathBuf, out: PathBuf, notes: Vec<String>) -> Result<(), String> {
     use nguba_update::app::{self, AppFile, AppRelease};
     let key = signing_key()?;
@@ -85,6 +98,7 @@ fn app_manifest(version: &str, exe_dir: PathBuf, out: PathBuf, notes: Vec<String
     let mut files = Vec::new();
     for name in app::ALLOWED {
         let bytes = std::fs::read(exe_dir.join(name)).map_err(|e| format!("{name} : {e}"))?;
+        app::check_standalone(name, &bytes)?;
         std::fs::write(out.join(&rel_dir).join(name), &bytes).map_err(|e| e.to_string())?;
         files.push(AppFile { name: name.to_string(), url: format!("{rel_dir}/{name}"), sha256: app::sha256_hex(&bytes), size: bytes.len() as u64 });
     }
