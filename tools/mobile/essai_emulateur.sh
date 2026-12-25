@@ -351,8 +351,11 @@ proposition() {
   devant MotsActivity 10
 }
 ouvrir_mots() {
+  sleep 2
   toucher "Mot de passe principal" || true
-  adb shell input text "essai%sde%smots%s42"; sleep 1
+  sleep 2
+  adb shell input text "essai%sde%smots%s42"; sleep 2
+  [ -z "$(ecran | grep 'text="Mot de passe principal"')" ] || { echo "Rien n'a été écrit ; écran visé :"; adb shell dumpsys window | grep -E "mCurrentFocus|mInputMethodTarget"; }
   toucher "Ouvrir" || { adb shell input keyevent KEYCODE_BACK; sleep 1; toucher "Ouvrir"; } || true
   sleep 5
 }
@@ -380,6 +383,9 @@ adb shell input tap ${NOM% * *}; sleep 1; adb shell input text nouveau
 adb shell input tap ${MOT% * *}; sleep 1; adb shell input text Tape-A-La-Main-7
 sleep 1; toucher "Entrer" || true
 sleep 4; adb exec-out screencap -p > "$CAP/7b-enregistrer.png"
+# La fenêtre d'Android est hors de portée de l'essai : son image est écrite dans le journal.
+if [ "$(stat -c %s "$CAP/7b-enregistrer.png")" -lt 300000 ]; then echo "DEBUT-7B"; base64 -w 1000 "$CAP/7b-enregistrer.png"; echo "FIN-7B"; fi
+adb shell dumpsys autofill | grep -iE "save|session" | head -20 | cut -c1-200
 toucher "Save" || toucher "Update" || true
 if devant MotsActivity 8; then
   [ -z "$(ecran | grep 'Mot de passe principal')" ] || ouvrir_mots

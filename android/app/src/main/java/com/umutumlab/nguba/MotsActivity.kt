@@ -11,6 +11,7 @@ import android.service.autofill.Dataset
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -94,6 +95,9 @@ class MotsActivity : Activity() {
                 }
             }
         }
+        // La touche « OK » du clavier ouvre aussi.
+        mot.setOnEditorActionListener { _, _, touche -> if (touche == null || touche.action == KeyEvent.ACTION_DOWN) { if (b.isEnabled) b.performClick() }; true }
+        if (Empreinte.etat() != "active") mot.requestFocus()
         if (Empreinte.etat() == "active") {
             val empreinte = { Empreinte.ouvrir(this) { erreur -> if (Mots.ouvert) suite() else erreur?.let(::dire) } }
             bouton("Utiliser l'empreinte") { empreinte() }
