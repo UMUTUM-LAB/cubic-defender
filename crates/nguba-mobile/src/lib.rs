@@ -6,8 +6,9 @@
 //! n'est qu'une fine couche de conversion pour l'application.
 
 pub mod apk;
-pub mod behavior;
 pub mod app;
+pub mod bank;
+pub mod behavior;
 pub mod calls;
 pub mod device;
 pub mod guard;
@@ -17,6 +18,7 @@ mod jni_api;
 pub mod manifest;
 pub mod message;
 pub mod network;
+pub mod own;
 pub mod passwords;
 pub mod qr;
 pub mod release;
@@ -46,6 +48,7 @@ struct Loaded {
     engine: Engine,
     indicators: Indicators,
     sites: Sites,
+    ads: Sites,
     /// Fichiers sains déjà vus avec ces signatures.
     seen: VerdictCache,
 }
@@ -68,6 +71,8 @@ pub struct Status {
     /// Sites d'arnaque connus.
     pub sites: usize,
     pub sites_version: u64,
+    /// Serveurs de publicité et de suivi connus.
+    pub ads: usize,
     /// Change quand il faut réanalyser (règles ou familles différentes).
     pub fingerprint: String,
 }
@@ -129,7 +134,7 @@ impl Core {
         engine.set_max_file_size(MAX_FILE);
         let indicators = Indicators::load(data_dir);
         let seen = VerdictCache::open(&data_dir.join("fichiers.cache"), &fingerprint(&engine, &indicators));
-        Ok(Loaded { engine, indicators, sites: Sites::load(data_dir), seen })
+        Ok(Loaded { engine, indicators, sites: Sites::load(data_dir), ads: Sites::ads(), seen })
     }
 
     fn get(&self) -> Arc<Loaded> {
@@ -146,6 +151,7 @@ impl Core {
             families_version: l.indicators.version,
             sites: l.sites.len(),
             sites_version: l.sites.version,
+            ads: l.ads.len(),
             fingerprint: fingerprint(&l.engine, &l.indicators),
         }
     }
@@ -166,7 +172,7 @@ impl Core {
     /// Question DNS contenue dans un paquet du VPN local.
     pub fn dns_query(&self, packet: &[u8]) -> Option<network::Query> {
         let l = self.get();
-        network::query(packet, &l.indicators, &l.sites)
+        network::query(packet, &l.indicators, &l.sites, &l.ads)
     }
 
     /// Lien ou message reçu : arnaque ?

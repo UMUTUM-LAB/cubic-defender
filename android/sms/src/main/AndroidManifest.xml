@@ -45,5 +45,10 @@
             android:name=".PositionService"
             android:exported="true"
             android:permission="com.umutumlab.nguba.permission.INTERNE" />
+
+        <service
+            android:name=".SosService"
+            android:exported="true"
+            android:permission="com.umutumlab.nguba.permission.INTERNE" />
     </application>
 </manifest>

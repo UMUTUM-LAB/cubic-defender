@@ -25,6 +25,30 @@ object Memoire {
     var reseau: Boolean
         get() = prefs.getBoolean("reseau", false)
         set(v) = prefs.edit().putBoolean("reseau", v).apply()
+    /** Bloquer aussi les serveurs de publicité et de suivi. Demande la protection réseau. */
+    var pubs: Boolean
+        get() = prefs.getBoolean("pubs", false)
+        set(v) = prefs.edit().putBoolean("pubs", v).apply()
+    /** Début de la coupure d'urgence ; 0 : Internet marche normalement. */
+    var urgence: Long
+        get() = prefs.getLong("urgence", 0)
+        set(v) = prefs.edit().putLong("urgence", v).apply()
+    /** Étapes du guide d'urgence déjà faites. */
+    var etapes: Set<String>
+        get() = prefs.getStringSet("etapes", emptySet())!!
+        set(v) = prefs.edit().putStringSet("etapes", v.toSet()).apply()
+    /** Réglages d'avant la sécurité maximale, à rendre ensuite ; vide : mode éteint. */
+    var maximale: String
+        get() = prefs.getString("maximale", "")!!
+        set(v) = prefs.edit().putString("maximale", v).apply()
+    /** Prévenir quand une banque s'ouvre alors qu'une application douteuse peut la recouvrir. */
+    var alerteBanque: Boolean
+        get() = prefs.getBoolean("alerteBanque", true)
+        set(v) = prefs.edit().putBoolean("alerteBanque", v).apply()
+    /** Message de détresse : { message, position, proches: [{nom, numero}] } (voir [Sos]). */
+    var sos: JSONObject
+        get() = runCatching { JSONObject(prefs.getString("sos", "")!!) }.getOrDefault(JSONObject())
+        set(v) = prefs.edit().putString("sos", v.toString()).apply()
     var majAuto: Boolean
         get() = prefs.getBoolean("majAuto", true)
         set(v) = prefs.edit().putBoolean("majAuto", v).apply()
@@ -68,19 +92,28 @@ object Memoire {
     /** Applications que l'utilisateur a jugées sûres. */
     val confiance: Set<String> get() = prefs.getStringSet("confiance", emptySet())!!
 
-    fun faireConfiance(paquet: String, oui: Boolean) {
-        val s = confiance.toMutableSet()
-        if (oui) s.add(paquet) else s.remove(paquet)
-        prefs.edit().putStringSet("confiance", s).apply()
-    }
+    fun faireConfiance(paquet: String, oui: Boolean) = ranger("confiance", paquet, oui)
 
     /** Serveurs bloqués que l'utilisateur a choisi de rouvrir. */
     val sitesAutorises: Set<String> get() = prefs.getStringSet("sites", emptySet())!!
 
-    fun autoriserSite(nom: String, oui: Boolean) {
-        val s = sitesAutorises.toMutableSet()
-        if (oui) s.add(nom) else s.remove(nom)
-        prefs.edit().putStringSet("sites", s).apply()
+    fun autoriserSite(nom: String, oui: Boolean) = ranger("sites", nom, oui)
+
+    /** Applications laissées hors de la protection réseau, et applications privées d'Internet. */
+    val appsLibres: Set<String> get() = prefs.getStringSet("appsLibres", emptySet())!!
+    val appsCoupees: Set<String> get() = prefs.getStringSet("appsCoupees", emptySet())!!
+
+    /** [acces] : `libre`, `coupe` ou `protege`. */
+    @Synchronized fun reglerAcces(paquet: String, acces: String) {
+        ranger("appsLibres", paquet, acces == "libre")
+        ranger("appsCoupees", paquet, acces == "coupe")
+    }
+
+    private fun ranger(cle: String, valeur: String, oui: Boolean) {
+        // Copie : l'ensemble rendu par Android ne doit pas être modifié.
+        val s = prefs.getStringSet(cle, emptySet())!!.toMutableSet()
+        if (oui) s.add(valeur) else s.remove(valeur)
+        prefs.edit().putStringSet(cle, s).apply()
     }
 
     /** Vrai si [sujet] n'a pas été signalé depuis [repos] ms, même après un redémarrage. */
@@ -192,6 +225,10 @@ object Memoire {
     /** Serveurs contactés par application (voir [Reseau]). */
     fun reseauConnu(): JSONObject? = lire("reseau.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun retenirReseau(r: JSONObject) = ecrire("reseau.json", r.toString())
+
+    /** Contacts et blocages de chaque jour (voir [Compteurs]). */
+    fun joursReseau(): JSONObject = lire("jours.json")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+    fun retenirJours(j: JSONObject) = ecrire("jours.json", j.toString())
 
     /** Règles du filtrage des appels (voir calls.rs), puis derniers appels refusés. */
     @get:Synchronized @set:Synchronized var appels: JSONObject

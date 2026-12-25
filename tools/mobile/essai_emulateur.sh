@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Essai de bout en bout sur un émulateur ou un téléphone branché (adb).
-# Usage : essai_emulateur.sh APP_DEBUG.apk LEURRE.apk [DOSSIER_CAPTURES] [NGUBA_SMS.apk]
+# Usage : essai_emulateur.sh APP_DEBUG.apk LEURRE.apk [DOSSIER_CAPTURES] [NGUBA_SMS.apk] [BANQUE.apk]
 set -euo pipefail
 P=com.umutumlab.nguba
 CAP=${3:-/tmp/captures}; mkdir -p "$CAP"
@@ -41,6 +41,7 @@ API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 adb uninstall $P >/dev/null 2>&1 || true
 adb uninstall $P.sms >/dev/null 2>&1 || true
 adb uninstall com.exemple.leurre >/dev/null 2>&1 || true
+adb uninstall com.exemple.banque >/dev/null 2>&1 || true
 adb logcat -c || true
 adb install -g "$1"
 [ "$API" -lt 30 ] || adb shell appops set --uid $P MANAGE_EXTERNAL_STORAGE allow
@@ -422,12 +423,82 @@ if proposition $((L / 2)) $((${HAUT:-0} + 190 * D / 160)) $((${HAUT:-0} + 220 * 
 else note "Page Web : proposition non ouverte par l'essai"; fi
 adb shell settings delete secure autofill_service || true
 
+# 12. Réseau et urgence : une fausse banque essaie de joindre des serveurs.
+if [ -n "${5:-}" ]; then
+  adb install "$5"
+  TOUR=0
+  # joindre NOMS : résultat de chaque nom, dans $JOINTS.
+  joindre() {
+    TOUR=$((TOUR + 1)); sleep 4
+    adb shell am force-stop com.exemple.banque
+    adb shell am start -W -n com.exemple.banque/.Accueil --es noms "$1" --es tour "$TOUR" >/dev/null
+    for _ in $(seq 60); do adb logcat -d -s BanqueEssai | grep -q "fini $TOUR" && break; sleep 1; done
+    JOINTS=$(adb logcat -d -s BanqueEssai | tr -d '\r' | sed -n "/fini $((TOUR - 1))\$/,/fini $TOUR\$/p" | grep -o '[a-z0-9.]*=[a-zé0-9.:]*' | tr '\n' ' ')
+    note "Tour $TOUR : $JOINTS"
+  }
+  nguba() { adb shell am start -W -n $P/.MainActivity "$@" >/dev/null; }
+  nguba --ez essai_reseau true
+  adb shell log -t BanqueEssai -p i "fini 0"
+  joindre example.com,ad.doubleclick.net,8.8.8.8
+  [[ "$JOINTS" != *com=refusé* && "$JOINTS" != *net=refusé* ]] || rate "ÉCHEC : connexion ordinaire refusée"
+  DIRECT=$([[ "$JOINTS" == *8.8.8.8=joint* ]] && echo oui || echo non)
+
+  nguba --ez essai_maximale true
+  attendre 20 journal.json "Sécurité maximale activée" "sécurité maximale demandée"
+  joindre example.com,googleads.g.doubleclick.net,app-measurement.com
+  [[ "$JOINTS" != *example.com=refusé* && "$JOINTS" == *doubleclick.net=refusé* && "$JOINTS" == *measurement.com=refusé* ]] || rate "ÉCHEC : publicités non bloquées"
+  note "OK : publicités et traqueurs bloqués, le reste passe"
+  nguba --ez essai_maximale_fin true; sleep 3
+  adb shell run-as $P cat shared_prefs/reglages.xml | grep -q 'name="pubs" value="false"' || rate "ÉCHEC : les réglages d'avant ne sont pas revenus"
+
+  nguba --es essai_acces com.exemple.banque=coupe
+  joindre example.org
+  if [ "$API" -ge 29 ]; then
+    [[ "$JOINTS" == *example.org=refusé* ]] || rate "ÉCHEC : l'application coupée joint Internet"
+    note "OK : Internet coupé pour une seule application"
+  fi
+  nguba --es essai_acces com.exemple.banque=libre
+  joindre cp.spystealth.com,example.org
+  [[ "$JOINTS" != *example.org=refusé* ]] || rate "ÉCHEC : l'application hors protection ne joint plus Internet"
+  # Hors du tunnel, plus rien n'est relevé pour elle.
+  nguba --es essai_acces com.exemple.banque=protege
+
+  nguba --ez essai_urgence true
+  attendre 20 journal.json "Urgence : Internet coupé" "bouton « Urgence »"
+  joindre example.net,8.8.8.8
+  [[ "$JOINTS" == *example.net=refusé* && "$JOINTS" == *8.8.8.8=refusé* ]] || rate "ÉCHEC : une application joint encore Internet pendant l'urgence"
+  adb shell dumpsys notification --noredact | grep -q "Internet est coupé par Nguba" || rate "ÉCHEC : rappel de la coupure absent"
+  nguba --es vue urgence; capture 8-urgence
+  nguba --ez essai_urgence_fin true
+  joindre example.net,8.8.8.8
+  [[ "$JOINTS" != *example.net=refusé* ]] || rate "ÉCHEC : Internet n'est pas revenu"
+  [ "$DIRECT" = non ] || [[ "$JOINTS" == *8.8.8.8=joint* ]] || rate "ÉCHEC : Internet n'est pas revenu"
+  note "OK : Internet coupé puis rétabli par « Urgence » (adresse directe vérifiée : $DIRECT)"
+
+  # La banque s'ouvre alors qu'une application douteuse peut s'afficher par-dessus.
+  adb shell appops set com.exemple.leurre SYSTEM_ALERT_WINDOW allow
+  nguba; sleep 6
+  adb shell am force-stop com.exemple.banque; adb shell am start -W -n com.exemple.banque/.Accueil >/dev/null
+  echo "Droits relevés : $(lire droits.json)"
+  attendre 40 comportements.json "Attention avant d'utiliser Banque d'essai" "alerte à l'ouverture de la banque"
+
+  if [ -n "${4:-}" ]; then
+    adb shell pm grant $P.sms android.permission.SEND_SMS
+    nguba --es essai_sos +15555215556
+    attendre 90 journal.json "SOS envoyé à Essai" "SOS parti par SMS"
+  fi
+  nguba --es vue chiffres; capture 9-chiffres
+  nguba --ez essai_controle true
+  attendre 30 controle.txt "Version d'essai de Nguba" "contrôle de l'APK"
+  lire controle.txt | grep -q '"publicite":' || rate "ÉCHEC : blocages absents des chiffres du jour"
+fi
+
 # Aucune application du système ne doit être signalée.
 lire applications.json > /tmp/applications.json
 python3 -I - <<'PY' || rate "ÉCHEC : fausses alertes"
 import json, sys
 a = [v['rapport'] for v in json.load(open('/tmp/applications.json')).values()]
-f = [r for r in a if r['level'] != 'sain' and r['package'] != 'com.exemple.leurre']
+f = [r for r in a if r['level'] != 'sain' and r['package'] not in ('com.exemple.leurre', 'com.exemple.banque')]
 for r in f:
     print('::error::fausse alerte', r['package'], r['score'], r['level'], json.dumps(r['threats'] + r['reasons'], ensure_ascii=False))
 print(f'::notice::{len(a)} applications analysées, {len(f)} fausse alerte')

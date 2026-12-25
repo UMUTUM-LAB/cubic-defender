@@ -116,6 +116,7 @@ object Comportements {
         ctx.getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(ecouteMicro)
         poste.removeCallbacksAndMessages(null)
         poste.post {
+            Banque.arreter(poste)
             cameras.clear()
             camera = null
             micros.clear()
@@ -128,9 +129,12 @@ object Comportements {
     fun accesUtilisation() = accorde("android:get_usage_stats", Process.myUid(), ctx.packageName)
 
     @Suppress("DEPRECATION")
-    private fun accorde(operation: String, uid: Int, paquet: String) = runCatching {
+    private fun accorde(operation: String, uid: Int, paquet: String) = reglage(operation, uid, paquet) == true
+
+    /** `null` si Android refuse de répondre : jusqu'à Android 9, une application ne lit que ses propres réglages. */
+    private fun reglage(operation: String, uid: Int, paquet: String): Boolean? = runCatching {
         ctx.getSystemService(AppOpsManager::class.java).checkOpNoThrow(operation, uid, paquet) == AppOpsManager.MODE_ALLOWED
-    }.getOrDefault(false)
+    }.getOrNull()
 
     /* ---------- caméra et micro ---------- */
 
@@ -221,6 +225,7 @@ object Comportements {
         try {
             NgubaApp.noyau()
             droits()
+            h?.let(Banque::revoir)
             for ((paquet, octets) in envois()) {
                 val v = Noyau.lire(Noyau.comportement("envoi", JSONObject().put("app", acteur(paquet)).put("bytes", octets).toString())) as JSONObject? ?: continue
                 // Le total bouge à chaque relevé : une seule ligne par application et par jour.
@@ -250,7 +255,11 @@ object Comportements {
                 if (n in notifications) add("notifications")
                 if (n in clavier) add("clavier")
                 if (n == sms) add("sms_defaut")
-                if (demande(p, Manifest.permission.SYSTEM_ALERT_WINDOW) && accorde("android:system_alert_window", a.uid, n)) add("superposition")
+                if (demande(p, Manifest.permission.SYSTEM_ALERT_WINDOW)) when (reglage("android:system_alert_window", a.uid, n)) {
+                    true -> add("superposition")
+                    null -> add("superposition_demandee")
+                    false -> {}
+                }
                 for ((droit, cle) in DROITS) if (cle !in this && donne(p, droit)) add(cle)
             }))
         }
@@ -269,10 +278,16 @@ object Comportements {
     }
 
     /** Pour l'écran « Mes comptes » : qui peut lire les codes ou l'écran. */
-    fun comptes(): JSONArray {
+    fun comptes(): JSONArray = Noyau.liste(Noyau.comptes(titulaires().toString()))
+
+    /** Chaque application ajoutée avec ses droits sensibles. */
+    fun titulaires(): JSONArray {
         val d = releverDroits()
-        return Noyau.liste(Noyau.comptes(JSONArray(d.keys().asSequence().map { JSONObject().put("app", acteur(it)).put("rights", d.getJSONArray(it)) }.toList()).toString()))
+        return JSONArray(d.keys().asSequence().map { JSONObject().put("app", acteur(it)).put("rights", d.getJSONArray(it)) }.toList())
     }
+
+    /** Relève les droits sans attendre le prochain tour : nouvelle application, réglage changé. */
+    fun revoir() { h?.post(::releverSansRisque) }
 
     /** Applications inscrites dans un réglage du système (« paquet/service:paquet/service »). */
     fun composants(reglage: String): Set<String> = runCatching { Settings.Secure.getString(ctx.contentResolver, reglage) }.getOrNull()

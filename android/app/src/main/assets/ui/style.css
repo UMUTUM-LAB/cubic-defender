@@ -178,3 +178,17 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .courbe .fil { stroke: var(--muted); stroke-width: 1; }
 .courbe .trace { stroke: var(--accent); stroke-width: 2; }
 .courbe circle { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.barres .barre { fill: var(--accent); stroke: none; }
+.barres .barre.pale { opacity: .4; }
+.barres .zone { fill: transparent; stroke: none; }
+.grand { font-size: 26px; }
+.classement > * + * { margin-top: 12px; }
+.classement .cote > span { flex: 1; min-width: 0; font-size: 15px; word-break: break-word; }
+.classement .cote > b { flex: none; font-variant-numeric: tabular-nums; }
+.classement .jauge { margin-top: 5px; background: none; }
+.classement .jauge i { background: var(--accent); }
+.btn.alarme { width: 100%; min-height: 72px; font-size: 19px; background: #c81e1e; border-color: #c81e1e; color: #fff; }
+.faite { opacity: .65; }
+.ligne:disabled { opacity: .5; }
+.ligne > .btn.retirer { flex: none; min-height: 40px; padding: 6px 14px; font-size: 14.5px; color: var(--bad); }
+button.cote { width: 100%; min-height: 40px; }

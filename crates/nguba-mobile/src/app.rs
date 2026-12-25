@@ -409,6 +409,10 @@ fn judge(m: &Manifest, ctx: &Context, certs: &[Vec<u8>], c: Content, ind: &Indic
             add(10, "version de développement (débogage activé)".into());
         }
         let shown = ctx.label.to_lowercase();
+        // Une fausse Nguba aurait déjà la confiance de l'utilisateur.
+        if crate::own::claims(&m.package, &shown) && !certs.iter().any(|c| crate::own::ours(c)) {
+            add(65, "se présente comme Nguba, mais n'est pas signée par Nguba".into());
+        }
         if let Some((b, _)) = BRANDS.iter().find(|(b, _)| shown.trim() == *b || shown.starts_with(&format!("{b} "))) {
             // Une marque peut figurer deux fois : tous ses préfixes comptent.
             let official = BRANDS.iter().filter(|(x, _)| shown.starts_with(x)).any(|(_, ok)| ok.iter().any(|p| m.package.starts_with(p)));
@@ -560,6 +564,13 @@ mod tests {
         assert_eq!(r.level, "attention", "{r:?}");
         for (label, p) in [("WhatsApp Business", "com.whatsapp.w4b"), ("Messenger", "com.facebook.orca"), ("Chrome", "com.android.chrome"), ("Messenger Lite", "com.facebook.mlite")] {
             assert_eq!(run(&build(p, &[], &[], &[], &[], b"C"), installed(label, "")).score, 0, "{label}");
+        }
+    }
+
+    #[test]
+    fn fake_nguba_is_suspect() {
+        for (package, label) in [("com.umutumlab.nguba", "Nguba"), ("a.b", "Nguba Pro"), ("com.umutumlab.nguba.sms", "SMS")] {
+            assert_eq!(run(&build(package, &[], &[], &[], &[], b"C"), installed(label, "")).level, "suspect", "{package}");
         }
     }
 

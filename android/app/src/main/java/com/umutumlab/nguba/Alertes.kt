@@ -15,6 +15,7 @@ import java.io.File
 object Alertes {
     const val GARDE = 1
     const val ALARME = 3
+    const val URGENCE = 4
     private const val CANAL_GARDE = "garde"
     private const val CANAL_APPELS = "appels"
     /** Trois niveaux, que l'utilisateur peut régler séparément dans Android. */
@@ -50,6 +51,10 @@ object Alertes {
         .setContentTitle("Nguba vous protège")
         .setContentText("Applications, téléchargements, caméra et micro surveillés")
         .setOngoing(true).build()
+
+    /** Sans bouton : rétablir Internet se fait dans Nguba, téléphone déverrouillé. */
+    fun urgence(c: Context): Notification = base(c, INFOS, "urgence")
+        .setContentTitle("Internet est coupé par Nguba").setContentText("Touchez pour suivre les étapes ou rétablir Internet.").setOngoing(true).build()
 
     /** Sans bouton « Arrêter » : il serait utilisable par le voleur sur l'écran verrouillé. */
     fun alarme(c: Context, titre: String, texte: String): Notification = base(c, CANAL_GARDE, "alarme")
