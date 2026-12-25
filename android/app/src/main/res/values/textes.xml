@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Textes affichés par Android lui-même : anglais ici, français dans values-fr. -->
 <resources>
-    <string name="remplir">Remplir avec Nguba</string>
+    <string name="remplir">Fill with Nguba</string>
+    <string name="analyser_avec">Scan with Nguba</string>
+    <string name="verifier_avec">Check with Nguba</string>
+    <string name="widget">Phone status</string>
+    <string name="widget_detail">Shows whether something needs checking, with a scan button.</string>
+    <string name="r_analyse">Quick scan</string>
+    <string name="r_message">Check a message</string>
+    <string name="r_qr">Scan a QR code</string>
+    <string name="r_urgence">Emergency</string>
 </resources>

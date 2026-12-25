@@ -38,8 +38,8 @@ pub fn order(text: &str, secret: &str) -> Option<Order> {
         return None;
     }
     match order {
-        "alarme" => Some(Order::Alarme),
-        "position" => Some(Order::Position),
+        "alarme" | "alarm" => Some(Order::Alarme),
+        "position" | "location" | "locate" => Some(Order::Position),
         "stop" => Some(Order::Stop),
         _ => None,
     }
@@ -66,6 +66,7 @@ mod tests {
         assert_eq!(order("baobab2047 alarme", s), Some(Order::Alarme));
         assert_eq!(order("  Baobab2047  POSITION \n", s), Some(Order::Position));
         assert_eq!(order("BAOBAB2047 stop", s), Some(Order::Stop));
+        assert_eq!((order("baobab2047 alarm", s), order("baobab2047 location", s)), (Some(Order::Alarme), Some(Order::Position)));
         for t in ["", "baobab2047", "alarme", "baobab204 alarme", "baobab20477 alarme", "baobab2047 alarme maintenant", "le mot est baobab2047 alarme", "baobab2047 autre"] {
             assert_eq!(order(t, s), None, "{t}");
         }
@@ -89,6 +90,11 @@ mod tests {
             "Ecobank: retrait de 20 000 FCFA le 24/12. Solde disponible: 310 000 FCFA.",
             "G-482913 is your Google verification code. Don't share your code with anyone.",
             "Promo Orange ! 1 Go offert ce week-end. Composez *111# pour en profiter.",
+            "MTN MoMo: You have received 5000 XAF from JOHN PAUL. Your new balance is 12500 XAF. Transaction ID 123456.",
+            "Your MTN MoMo PIN is secret. Never share your PIN or password with anyone, not even MTN staff.",
+            "Your package has been delivered. Thank you for shopping with us.",
+            "Congratulations on your new baby! See you on Sunday.",
+            "Reminder: your appointment is tomorrow at 10am. Reply YES to confirm.",
             "Maman je suis bien arrivee, je t'appelle ce soir",
             "Rappel : votre rendez-vous est demain a 10h. https://www.doctolib.fr",
         ] {
@@ -100,6 +106,11 @@ mod tests {
             "Votre compte Orange Money est suspendu. Confirmez votre code secret sur http://orange-money-verif.xyz",
             "Colis en attente, payer les frais de livraison : https://bit.ly/3xYz",
             "Facture : https://mon-espace-orange.info/login",
+            "Hello, I sent a code to your phone by mistake, please send me the code",
+            "Congratulations! You have won 500000 XAF. Click https://bit.ly/3xYz to claim your prize",
+            "Your MTN account will be blocked within 24 hours. Confirm your PIN at http://mtn-verify.xyz",
+            "Your parcel is held. Pay the delivery fee: https://bit.ly/3xYz",
+            "Invest 10000 and earn 50000 daily, guaranteed! Dial *126*1*677000000*5000#",
         ] {
             assert!(a(t), "arnaque manquée : {t} {:?}", check(t, &s, &k).reasons);
         }

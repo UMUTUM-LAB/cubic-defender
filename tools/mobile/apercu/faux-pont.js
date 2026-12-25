@@ -92,17 +92,25 @@ donnees.sos = { message: 'J\'ai besoin d\'aide. Appelez-moi, et prévenez les se
 donnees.banque = { active: true, acces: cas === 'alerte', surveillance: true, banques: cas === 'alerte' ? ['Ma banque', 'Mobile Money'] : [] };
 donnees.controle = cas === 'alerte' ? { level: 'danger', title: 'Cette Nguba n\'est pas l\'originale', detail: 'Elle est signée par quelqu\'un d\'autre : elle a pu être modifiée. Désinstallez-la, puis reprenez l\'APK auprès de sa vraie source.', sha256: 'c0ffee'.repeat(10) + 'abcd', cert: 'ab12'.repeat(16) }
   : { level: 'ok', title: 'Nguba est intacte', detail: 'Cette application est signée par la clé de Nguba. Android refuse d\'installer une copie modifiée qui garderait cette signature.', sha256: 'c0ffee'.repeat(10) + 'abcd', cert: '203d72275074fa6c1be0a3a95d73443142112fb4361cf70ed493adab278d982e' };
+donnees.diagnostic = cas === 'ok' ? { level: 'ok', points: 0, checks: [{ id: 'noyau', state: 'ok', title: 'Le moteur d\'analyse marche', detail: '1261 règles chargées.', geste: '' }, { id: 'essai', state: 'ok', title: 'Un faux virus d\'essai est bien reconnu', detail: '', geste: '' }] }
+  : { level: 'danger', points: 2, checks: [{ id: 'noyau', state: 'ok', title: 'Le moteur d\'analyse marche', detail: '1261 règles chargées.', geste: '' },
+    { id: 'garde', state: 'danger', title: 'La surveillance a été coupée par le téléphone', detail: 'Autorisez Nguba à fonctionner sans restriction de batterie, puis rouvrez-la.', geste: 'batterie' },
+    { id: 'signatures', state: 'attention', title: 'Listes de menaces non vérifiées depuis plus de 4 jours', detail: 'Il suffit d\'une connexion à Internet.', geste: 'maj' }, { id: 'batterie', state: 'info', title: 'Le téléphone peut couper Nguba pour économiser la batterie', detail: '', geste: 'batterie' }] };
+donnees.rapportAnonyme = 'Rapport de Nguba, sans données personnelles\nFait le 25/12/2026 10:00\n\nNguba 1.0.0\nAndroid 15 (API 35), 2026-11-05\nOnePlus CPH0000, arm64-v8a, RAM 7800 Mo\n\nDiagnostic\n  [ok] Le moteur d\'analyse marche\n\nJournal\n  25/12/2026 09:41 [ok] Listes de menaces mises à jour\n  25/12/2026 09:50 [danger] [masqué] : application malveillante\n';
 const etatFictif = {
-  nouvelleVersion: cas === 'acces' ? { version: '0.33.0', url: 'https://github.com/UMUTUM-LAB/cubic-defender-updates', notes: 'Protection réseau et bouton d\'urgence.' } : null,
-  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401, ads: 24090 }, version: '0.32.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
+  visite: cas !== 'debut', accueil: { ordre: ['reseau', 'mots'], caches: ['quarantaine'] }, langue: q.get('langue') || 'fr', theme: q.get('theme') || 'cobalt', echelle: Number(q.get('echelle')) || 100, leger: false,
+  nouvelleVersion: cas === 'acces' ? { version: '1.1.0', url: 'https://github.com/UMUTUM-LAB/cubic-defender-updates', notes: 'Protection réseau et bouton d\'urgence.' } : null,
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401, ads: 24090 }, version: '1.0.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
   derniereAnalyse: { date: T - 2e5, complete: true, arretee: false, duree: 74e3, inchanges: 389, alertes: cas === 'alerte' ? 3 : 0, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
   urgence: cas === 'analyse' ? T - 2e5 : 0, maximale: cas === 'alerte', sosPret: cas !== 'ok',
-  reglages: { pubs: cas === 'alerte', alerteBanque: true, garde: true, telechargements: true, comportements: true, nuit: true, economie: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
+  reglages: { pubs: cas === 'alerte', alerteBanque: true, garde: true, telechargements: true, comportements: true, nuit: true, economie: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt', langue: 'auto', taille: 100, simple: cas === 'simple' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
 };
 window.Pont = { appeler(id, nom, args) {
   const a = JSON.parse(args);
   if (nom === 'regler') etatFictif.reglages[a.cle] = a.valeur;
+  if (nom === 'regler' && (a.cle === 'langue' || a.cle === 'theme')) etatFictif[a.cle] = a.valeur;
+  if (nom === 'accueil') etatFictif.accueil = a;
   const r = nom === 'etat' ? etatFictif : donnees[nom] ?? null;
   setTimeout(() => window.nguba.retour(id, JSON.stringify({ ok: r })), 5);
 } };

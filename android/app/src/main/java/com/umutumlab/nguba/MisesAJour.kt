@@ -46,6 +46,9 @@ object MisesAJour {
         }
     }
 
+    /** Le serveur répond-il ? Ne demande qu'une signature de quelques octets. */
+    fun joignable() = runCatching { demander("rules-bundle.json.sig") }.isSuccess
+
     /** Télécharge `nom` seulement si sa signature a changé depuis la dernière fois. */
     private fun verifier(nom: String, installer: (ByteArray, String) -> String) {
         val sig = String(telecharger("$nom.sig")).trim()
@@ -79,8 +82,8 @@ object MisesAJour {
         }
         runCatching(::chercherVersion)
         Memoire.derniereMaj = System.currentTimeMillis()
-        if (etat() == avant) return "Signatures déjà à jour"
-        Memoire.journal("ok", "Signatures mises à jour", NgubaApp.noyau().let { "${it.getInt("rules")} règles, ${it.getInt("families")} familles et ${it.getInt("sites")} sites d'arnaque" })
-        return "Nouvelles signatures installées"
+        if (etat() == avant) return "Listes de menaces déjà à jour"
+        Memoire.journal("ok", "Listes de menaces mises à jour", NgubaApp.noyau().let { "${it.getInt("rules")} règles, ${it.getInt("families")} familles et ${it.getInt("sites")} sites d'arnaque" })
+        return "Nouvelles listes de menaces installées"
     }
 }

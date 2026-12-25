@@ -27,6 +27,7 @@ class SmsActivity : Activity() {
 
     override fun onCreate(etat: Bundle?) {
         super.onCreate(etat)
+        Langue.retenir(this, intent)
         colonne = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val page = ScrollView(this).apply { setBackgroundColor(FOND); addView(colonne) }
         page.setOnApplyWindowInsetsListener { v, i ->
@@ -46,7 +47,7 @@ class SmsActivity : Activity() {
     private fun accorde(d: String) = checkSelfPermission(d) == PackageManager.PERMISSION_GRANTED
 
     private fun texte(t: String, taille: Float = 16f, couleur: Int = CLAIR, gras: Boolean = false) = TextView(this).apply {
-        text = t
+        text = Langue.dire(this@SmsActivity, t)
         textSize = taille
         setTextColor(couleur)
         if (gras) typeface = Typeface.DEFAULT_BOLD
@@ -54,7 +55,7 @@ class SmsActivity : Activity() {
     }
 
     private fun bouton(t: String, action: () -> Unit) = Button(this).apply {
-        text = t
+        text = Langue.dire(this@SmsActivity, t)
         isAllCaps = false
         textSize = 16f
         setTextColor(Color.WHITE)
@@ -75,7 +76,7 @@ class SmsActivity : Activity() {
     })
 
     private fun etape(titre: String, pourquoi: String, fait: Boolean, vararg droits: String) = carte(*listOfNotNull(
-        texte(titre, 18f, gras = true), texte(if (fait) "Accordé. $pourquoi" else pourquoi, couleur = if (fait) VERT else GRIS),
+        texte(titre, 18f, gras = true), texte((if (fait) Langue.dire(this, "Accordé. ") else "") + Langue.dire(this, pourquoi), couleur = if (fait) VERT else GRIS),
         if (fait) null else bouton("Autoriser") { requestPermissions(droits, if (Manifest.permission.RECEIVE_SMS in droits) SMS else POSITION) },
     ).toTypedArray())
 
@@ -93,7 +94,7 @@ class SmsActivity : Activity() {
         carte(*listOfNotNull(
             texte("1. SMS : à débloquer", 18f, gras = true),
             texte("Android bloque les SMS pour les applications installées hors du Play Store. Vous seul pouvez lever ce blocage :", couleur = GRIS),
-            *etapes.mapIndexed { i, e -> texte("${i + 1}. $e") }.toTypedArray(),
+            *etapes.mapIndexed { i, e -> texte("${i + 1}. ${Langue.dire(this, e)}") }.toTypedArray(),
             bouton("Ouvrir la fiche", ::ouvrirFiche),
             if (restreint) texte("\nPas de trois points ? Touchez « Redemander », fermez le message d'Android, puis recommencez. Sur certaines marques, ils sont dans la page « Autorisations ».", couleur = GRIS) else texte(""),
             bouton("Redemander") { requestPermissions(droits, SMS) },
@@ -114,7 +115,7 @@ class SmsActivity : Activity() {
         val fond = Build.VERSION.SDK_INT < 29 || accorde(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         if (!pres) etape("2. Position, au choix", "Pour envoyer la position à qui connaît votre mot secret, et à personne d'autre. Choisissez la position exacte.", false, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         else if (!fond) etape("2. Position, au choix", "Choisissez « Toujours autoriser » : un téléphone volé a son écran éteint.", false, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        else etape("2. Position", "Elle n'est cherchée que lorsqu'un SMS avec votre mot secret arrive.", true)
+        else etape("2. Position", "Elle n'est cherchée que lorsqu'un SMS avec votre mot secret arrive, ou quand vous lancez un SOS.", true)
         if (refuse && !(pres && fond)) carte(texte("Position refusée ?", 18f, gras = true),
             texte("Ouvrez la fiche de Nguba SMS, puis « Autorisations », « Position », « Toujours autoriser ».", couleur = GRIS),
             bouton("Ouvrir la fiche", ::ouvrirFiche))

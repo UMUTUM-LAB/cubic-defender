@@ -3,7 +3,7 @@
 
 use crate::passwords::{self, Book, Target};
 use crate::vault::Vault;
-use crate::{app::Context, bank, behavior, calls, device, guard, network, own, qr, release, sms, wiretap, Core};
+use crate::{app::Context, bank, behavior, calls, device, guard, journal, network, own, qr, release, sms, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
@@ -344,6 +344,11 @@ export!(Java_com_umutumlab_nguba_Noyau_motsSolidite(env, password: JString<'l>, 
 
 export!(Java_com_umutumlab_nguba_Noyau_motsGenerer(_env, length: jint, symbols: jboolean) {
     Ok(passwords::generate(length.max(0) as usize, symbols != 0))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_journalAnonyme(env, titles: JString<'l>) {
+    let l: Vec<String> = serde_json::from_str(&text(env, &titles)?).map_err(err)?;
+    Ok(l.iter().map(|t| journal::anonymize(t)).collect::<Vec<_>>())
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_quarantaineAjouter(env, path: JString<'l>, reason: JString<'l>) {

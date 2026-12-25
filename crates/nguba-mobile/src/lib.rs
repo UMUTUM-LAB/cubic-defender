@@ -15,6 +15,7 @@ pub mod guard;
 pub mod indicators;
 #[cfg(target_os = "android")]
 mod jni_api;
+pub mod journal;
 pub mod manifest;
 pub mod message;
 pub mod network;

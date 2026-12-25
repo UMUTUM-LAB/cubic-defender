@@ -11,7 +11,6 @@ import org.json.JSONObject
 import java.io.OutputStream
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 
 /** Rapport d'analyse en PDF, fait sur le téléphone et écrit là où l'utilisateur le choisit. */
 class Rapport {
@@ -39,7 +38,8 @@ class Rapport {
         page = null
     }
 
-    private fun texte(t: String, e: TextPaint = encre(10.5f), retrait: Float = 0f, apres: Float = 4f) {
+    private fun texte(francais: String, e: TextPaint = encre(10.5f), retrait: Float = 0f, apres: Float = 4f) {
+        val t = Langue.dire(francais)
         val l = StaticLayout.Builder.obtain(t, 0, t.length, e, (LARGEUR - 2 * MARGE - retrait).toInt()).setLineSpacing(0f, 1.15f).build()
         // Un texte plus long qu'une page est coupé ligne par ligne.
         for (i in 0 until l.lineCount) {
@@ -64,7 +64,7 @@ class Rapport {
     }
 
     fun ecrire(sortie: OutputStream) {
-        val date = DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT, Locale.FRENCH)
+        val date = DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT, Langue.locale)
         val noyau = NgubaApp.noyau()
         texte("Rapport de sécurité Nguba", encre(22f, gras = true), apres = 6f)
         texte("Fait le ${date.format(Date())} sur ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, correctifs du ${Build.VERSION.SECURITY_PATCH}.", encre(10.5f, couleur = GRIS))

@@ -49,6 +49,7 @@ object Noyau {
     @JvmStatic external fun coffreAjouter(chemin: String, nom: String, type: String, date: Long, groupe: String): String
     @JvmStatic external fun coffreExtraire(id: String, cible: String): String
     @JvmStatic external fun coffreSupprimer(id: String): String
+    @JvmStatic external fun journalAnonyme(titres: String): String
     @JvmStatic external fun motsExiste(chemin: String): String
     @JvmStatic external fun motsOuvrir(chemin: String, motDePasse: String, creer: Boolean): String
     @JvmStatic external fun motsOuvrirCle(chemin: String, cle: String): String

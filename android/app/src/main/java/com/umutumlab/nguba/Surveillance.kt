@@ -188,7 +188,7 @@ class TacheQuotidienne : JobService() {
                 try {
                     MisesAJour.chercher()
                 } catch (e: Exception) {
-                    Memoire.journal("info", "Mise à jour des signatures reportée", e.message ?: "")
+                    Memoire.journal("info", "Mise à jour des listes de menaces reportée", e.message ?: "")
                 }
             }
             runCatching { Telephone.bilan() }

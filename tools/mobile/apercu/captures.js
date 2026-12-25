@@ -36,24 +36,49 @@ const VUES = [
   ['64-acces-internet', 'alerte', 'cobalt', 'internet', { package: 'com.exemple.jeu', label: 'Jeu gratuit' }], ['65-acces-ancien-android', 'ok', 'clair', 'internet', { package: 'com.exemple.jeu', label: 'Jeu gratuit' }],
   ['66-sos-a-preparer', 'ok', 'cobalt', 'sos'], ['67-sos-envoye', 'alerte', 'cobalt', 'sos'], ['68-sos-compte', 'acces', 'violet', 'sos'], ['69-sos-numero', 'ok', 'cobalt', 'sos-numero'],
   ['70-controle', 'ok', 'cobalt', 'controle'], ['71-controle-danger', 'alerte', 'cobalt', 'controle'], ['72-serveur-publicite', 'alerte', 'cobalt', 'serveur', { nom: 'pub.exemple.net', pub: true }], ['73-serveurs-meteo', 'alerte', 'cobalt', 'serveurs', 'com.exemple.meteo'],
+  ['74-visite', 'debut', 'cobalt', 'visite'], ['75-visite-autorisations', 'debut', 'clair', 'visite', undefined, () => { pas = 1; dessiner(); }], ['76-visite-probleme', 'debut', 'cobalt', 'visite', undefined, () => { pas = 4; dessiner(); }],
+  ['77-aide', 'ok', 'cobalt', 'aide'], ['78-aide-question', 'ok', 'clair', 'aide', undefined, () => { const c = document.querySelector('input'); c.value = 'virus'; c.dispatchEvent(new Event('input')); document.querySelectorAll('.pli button')[0].click(); }],
+  ['79-guide', 'ok', 'cobalt', 'guide', 'ecran'], ['80-vie-privee', 'ok', 'clair', 'confidentialite'], ['81-diagnostic', 'ok', 'cobalt', 'diagnostic'], ['82-diagnostic-a-corriger', 'alerte', 'cobalt', 'diagnostic'],
+  ['83-rapport-anonyme', 'ok', 'cobalt', 'exporter'], ['84-personnaliser', 'ok', 'cobalt', 'personnaliser'], ['85-accueil-simple', 'simple', 'cobalt', 'accueil'], ['86-contraste', 'alerte', 'contraste', 'accueil'],
+  ['87-reglages-affichage', 'ok', 'cobalt', 'reglages', undefined, () => { document.querySelector('.choix').scrollIntoView(); }],
+  ['88-tablette', 'ok', 'cobalt', 'accueil', undefined, undefined, { largeur: 1100, hauteur: 800 }], ['89-pliable', 'alerte', 'clair', 'accueil', undefined, undefined, { largeur: 720, hauteur: 800 }],
+  ['90-grandes-lettres', 'ok', 'cobalt', 'accueil', undefined, undefined, { echelle: 200 }], ['91-grandes-lettres-applications', 'alerte', 'cobalt', 'applications', undefined, undefined, { echelle: 200 }], ['92-grandes-lettres-reglages', 'ok', 'clair', 'reglages', undefined, undefined, { echelle: 200 }],
+  ['93-anglais', 'ok', 'cobalt', 'accueil', undefined, undefined, { langue: 'en' }], ['94-anglais-aide', 'ok', 'clair', 'aide', undefined, undefined, { langue: 'en' }], ['95-anglais-alertes', 'alerte', 'cobalt', 'application', 'com.exemple.maj', undefined, { langue: 'en' }],
   ['46-note-claire', 'ok', 'clair', 'telephone'], ['47-reglages-haut', 'ok', 'cobalt', 'reglages'],
 ];
+function agrandir(z) {
+  for (const r of Array.from(document.styleSheets[0].cssRules)) for (const x of r.cssRules && r.cssRules.length ? Array.from(r.cssRules) : [r]) {
+    const t = x.style && x.style.fontSize;
+    if (t && t.endsWith('px')) x.style.fontSize = parseFloat(t) * z + 'px';
+    else if (t && t.startsWith('var')) x.style.fontSize = `calc(${t} * ${z})`;
+  }
+}
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch({ args: ['--allow-file-access-from-files'] });
   const c = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'fr-FR' });
   await c.addInitScript({ path: path.join(__dirname, 'faux-pont.js') });
-  for (const [nom, cas, theme, vue, param, ensuite] of VUES.filter(v => new RegExp(process.argv[3] || '').test(v[0]))) {
+  for (const [nom, cas, theme, vue, param, ensuite, o = {}] of VUES.filter(v => new RegExp(process.argv[3] || '').test(v[0]))) {
     const p = await c.newPage();
+    if (o.largeur) await p.setViewportSize({ width: o.largeur, height: o.hauteur });
     p.on('pageerror', e => { console.error(nom, e.message); process.exitCode = 1; });
     p.on('console', m => { if (m.type() === 'error') { console.error(nom, m.text()); process.exitCode = 1; } });
-    await p.goto(`file://${ui}?cas=${cas}&theme=${theme}`);
-    await p.waitForSelector('.heros');
+    await p.goto(`file://${ui}?cas=${cas}&theme=${theme}&langue=${o.langue || process.env.LANGUE || 'fr'}&echelle=${o.echelle || process.env.ECHELLE || 100}`);
+    // Comme Android : chaque taille de texte est multipliée.
+    const zoom = (o.echelle || Number(process.env.ECHELLE) || 100) / 100;
+    await p.waitForSelector('#onglets button');
+    if (zoom !== 1) await p.evaluate(agrandir, zoom);
     await p.evaluate(([v, x]) => aller(v, x), [vue, param]);
     if (ensuite) await p.waitForTimeout(300);
     if (ensuite) await p.evaluate(ensuite);
     await p.waitForTimeout(500);
     const large = await p.evaluate(() => document.getElementById('contenu').scrollWidth > innerWidth);
     if (large) { console.error(nom, 'déborde en largeur'); process.exitCode = 1; }
+    // En anglais, un mot français oublié se voit ici (les données inventées restent en français).
+    if (process.env.RESTES) for (const t of await p.evaluate(() => {
+      const l = Array.from(document.querySelectorAll('[aria-label], [placeholder]')).map(e => e.getAttribute('aria-label') || e.placeholder), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) if (!w.currentNode.parentNode.closest('bdi, pre, script')) l.push(w.currentNode.data);
+      return l;
+    })) if (/[à-ÿ]|\b(le|la|les|des|une?|vous|votre|est|pour|dans|sur|avec|pas|du|en|de)\b/i.test(t)) console.log(nom + '\t' + t);
     await p.screenshot({ path: path.join(sortie, nom + '.png'), fullPage: false });
     await p.close();
   }

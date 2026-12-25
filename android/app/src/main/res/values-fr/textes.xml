@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remplir">Remplir avec Nguba</string>
+    <string name="analyser_avec">Analyser avec Nguba</string>
+    <string name="verifier_avec">Vérifier avec Nguba</string>
+    <string name="widget">État du téléphone</string>
+    <string name="widget_detail">Dit s\'il y a quelque chose à vérifier, avec un bouton pour analyser.</string>
+    <string name="r_analyse">Analyse rapide</string>
+    <string name="r_message">Vérifier un message</string>
+    <string name="r_qr">Lire un QR code</string>
+    <string name="r_urgence">Urgence</string>
+</resources>

@@ -73,9 +73,13 @@ abstract class Recherche : Service(), LocationListener {
         /** Mètres. */
         const val PRECISE = 30f
 
-        fun message(l: Location?, batterie: Int): String {
-            if (l == null) return "Nguba : position introuvable (localisation coupée ou pas de signal). Batterie $batterie %."
+        fun message(l: Location?, batterie: Int, anglais: Boolean): String {
+            if (l == null) return if (anglais) "Nguba: location not found (location turned off or no signal). Battery $batterie%." else "Nguba : position introuvable (localisation coupée ou pas de signal). Batterie $batterie %."
             val age = (System.currentTimeMillis() - l.time) / 60_000
+            if (anglais) {
+                val ago = if (age < 2) "now" else if (age < 120) "$age min ago" else "${age / 60} h ago"
+                return String.format(Locale.US, "Nguba: https://maps.google.com/?q=%.5f,%.5f within %.0f m, %s. Battery %d%%.", l.latitude, l.longitude, l.accuracy, ago, batterie)
+            }
             val quand = if (age < 2) "maintenant" else if (age < 120) "il y a $age min" else "il y a ${age / 60} h"
             return String.format(Locale.US, "Nguba : https://maps.google.com/?q=%.5f,%.5f à %.0f m près, %s. Batterie %d %%.", l.latitude, l.longitude, l.accuracy, quand, batterie)
         }
@@ -88,6 +92,7 @@ class PositionService : Recherche() {
 
     override fun onBind(i: Intent): IBinder? {
         if (de.isEmpty()) {
+            Langue.retenir(this, i)
             de = i.getStringExtra("de").orEmpty()
             h.post(::chercher)
         }
@@ -95,7 +100,7 @@ class PositionService : Recherche() {
     }
 
     override fun trouvee(l: Location?) {
-        val texte = message(l, batterie())
+        val texte = message(l, batterie(), Langue.anglais(this))
         Envoi.sms(this, de, texte) { envoye, detail ->
             Nguba.dire(this, "position", if (envoye) "Au $de. $texte" else detail, Bundle().apply { putBoolean("envoyee", envoye) })
         }
@@ -112,9 +117,10 @@ class SosService : Recherche() {
     override fun onBind(i: Intent): IBinder? {
         if (numeros.isNotEmpty()) return null
         numeros = i.getStringArrayExtra("numeros") ?: return null
+        Langue.retenir(this, i)
         val avec = i.getBooleanExtra("position", false) && permise()
         val connue = if (avec) derniere() else null
-        val texte = i.getStringExtra("message").orEmpty() + (connue?.let { "\n" + message(it, batterie()) } ?: "")
+        val texte = i.getStringExtra("message").orEmpty() + (connue?.let { "\n" + message(it, batterie(), Langue.anglais(this)) } ?: "")
         val fraiche = connue != null && connue.accuracy <= PRECISE && System.currentTimeMillis() - connue.time < 120_000
         h.post {
             envoyer(texte, dernier = !avec || fraiche)
@@ -123,7 +129,7 @@ class SosService : Recherche() {
         return null
     }
 
-    override fun trouvee(l: Location?) = envoyer(message(l, batterie()), dernier = true)
+    override fun trouvee(l: Location?) = envoyer(message(l, batterie(), Langue.anglais(this)), dernier = true)
 
     private fun envoyer(texte: String, dernier: Boolean) {
         var reste = numeros.size

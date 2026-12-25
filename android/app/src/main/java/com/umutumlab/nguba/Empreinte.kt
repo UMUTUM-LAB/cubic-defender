@@ -92,7 +92,7 @@ object Empreinte {
     /** [suite] reçoit le chiffreur débloqué, ou une erreur ; ni l'un ni l'autre si l'utilisateur annule. */
     @TargetApi(29)
     private fun demander(a: Activity, c: Cipher, titre: String, suite: (Cipher?, String?) -> Unit) {
-        val b = BiometricPrompt.Builder(a).setTitle(titre).setNegativeButton("Mot de passe principal", a.mainExecutor) { _, _ -> suite(null, null) }.setConfirmationRequired(false)
+        val b = BiometricPrompt.Builder(a).setTitle(Langue.dire(titre)).setNegativeButton(Langue.dire("Mot de passe principal"), a.mainExecutor) { _, _ -> suite(null, null) }.setConfirmationRequired(false)
         if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
         b.build().authenticate(BiometricPrompt.CryptoObject(c), CancellationSignal(), a.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) = suite(r.cryptoObject?.cipher, null)
