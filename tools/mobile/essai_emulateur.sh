@@ -353,6 +353,7 @@ adb shell settings put secure autofill_service $P/$P.Remplissage
 proposition() {
   adb shell input tap "$1" "$2"; sleep 4
   adb exec-out screencap -p > "$CAP/$5.png"
+  if [ "$API" = 26 ] && [ "$5" = 7a-proposition ]; then echo "DEBUT-7A"; base64 -w 1000 "$CAP/$5.png"; echo "FIN-7A"; date +%T.%N; fi
   adb shell input tap $(($4 + 100 * DENSITE / 160)) $(($3 + 28 * DENSITE / 160))
   devant MotsActivity 10
 }
@@ -364,6 +365,13 @@ ouvrir_mots() {
   [ -z "$(ecran | grep 'text="Mot de passe principal"')" ] || { echo "Rien n'a été écrit ; écran visé :"; adb shell dumpsys window | grep -E "mCurrentFocus|mInputMethodTarget"; }
   toucher "Ouvrir" || { adb shell input keyevent KEYCODE_BACK; sleep 1; toucher "Ouvrir"; } || true
   sleep 5
+  if ecran | grep -q 'text="Mot de passe incorrect"'; then
+    echo "Premier essai refusé :"; adb logcat -d -s nguba-essai | grep champ | head -3
+    adb logcat -d -v time | grep -E "MotsActivity|InputMethod" | tail -12 | cut -c1-220
+    adb shell input text "essai%sde%smots%s42"; sleep 2
+    toucher "Ouvrir" || true
+    sleep 5
+  fi
 }
 adb shell am start -W -n com.exemple.leurre/.Connexion; sleep 3
 CHAMP=$(milieu 'content-desc="champ-mot"')
