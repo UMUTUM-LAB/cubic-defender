@@ -369,7 +369,16 @@ if ! proposition $CHAMP 7a-proposition; then
 fi
 note "OK : Nguba proposé dans l'écran de connexion"
 ouvrir_mots
-toucher "Banque&#10;eric" || { ecran | grep -o 'text="[^"]\+"'; rate "ÉCHEC : compte lié à l'application absent"; }
+if ! toucher "Banque&#10;eric"; then
+  ecran | grep -o 'text="[^"]\+"'
+  # Ce que « input text » écrit vraiment, relu dans un champ lisible.
+  adb shell am force-stop com.exemple.leurre
+  adb shell am start -W -n com.exemple.leurre/.Connexion; sleep 3
+  NOM=$(milieu 'content-desc="champ-nom"')
+  adb shell input tap ${NOM% * *}; sleep 1; adb shell input text "essai%sde%smots%s42"; sleep 2
+  ecran | grep 'champ-nom' | grep -o 'text="[^"]*"'
+  rate "ÉCHEC : compte lié à l'application absent"
+fi
 devant "leurre/.Connexion" 10 || true
 sleep 2
 toucher "Entrer" || true
@@ -386,14 +395,19 @@ sleep 4; adb exec-out screencap -p > "$CAP/7b-enregistrer.png"
 # La fenêtre d'Android est hors de portée de l'essai : son image est écrite dans le journal.
 if [ "$(stat -c %s "$CAP/7b-enregistrer.png")" -lt 300000 ]; then echo "DEBUT-7B"; base64 -w 1000 "$CAP/7b-enregistrer.png"; echo "FIN-7B"; fi
 adb shell dumpsys autofill | grep -iE "save|session" | head -20 | cut -c1-200
-toucher "Save" || toucher "Update" || true
-if devant MotsActivity 8; then
+# « Enregistrer » est en bas à droite, plus ou moins haut selon la barre de navigation.
+read -r LARGE HAUTE < <(adb shell wm size | tr -d '\r' | tail -1 | grep -o '[0-9]*x[0-9]*' | tr x ' ')
+for D in 40 64 88; do
+  adb shell input tap $((LARGE - 60 * DENSITE / 160)) $((HAUTE - D * DENSITE / 160))
+  ! devant MotsActivity 3 || break
+done
+if devant MotsActivity 2; then
   [ -z "$(ecran | grep 'Mot de passe principal')" ] || ouvrir_mots
   toucher "Enregistrer un nouveau compte" || true
   sleep 3
   adb shell am start -W -n $P/.MainActivity --ez essai_mots_liste true; sleep 3
   note "Comptes après l'enregistrement : $(lire mots-liste.txt | cut -c1-300)"
-else note "Enregistrement d'un compte non essayé : fenêtre d'Android illisible ici"; fi
+else note "Enregistrement d'un compte non essayé : bouton d'Android non trouvé par l'essai"; fi
 # Même chose dans une page Web affichée par une application : elle est reconnue à sa signature, pas à l'adresse qu'elle annonce.
 adb shell am start -W -n com.exemple.leurre/.Connexion --ez web true; sleep 5
 D=$((DENSITE)); L=$(adb shell wm size | tr -d '\r' | grep -o '[0-9]*x' | tail -1 | tr -d x)

@@ -82,16 +82,21 @@ class MotsActivity : Activity() {
         titre("Vos mots de passe")
         texte(if (intent.getStringExtra(MODE) == ENREGISTRER) "Ouvrez-les pour enregistrer ce compte." else "Ouvrez-les pour remplir : $lieu")
         val mot = champ("Mot de passe principal", secret = true)
+        // Sous le champ, et non dans un message qui disparaît.
+        val refus = TextView(this).apply { textSize = 16f; setTextColor(Color.parseColor("#F87171")); visibility = View.GONE }
+        poser(refus, haut = 6)
         lateinit var b: Button
         b = bouton("Ouvrir", fort = true) {
             b.isEnabled = false
             b.text = "Ouverture"
+            refus.visibility = View.GONE
             travail({ Mots.ouvrir(mot.text.toString(), false) }) { erreur ->
                 if (erreur == null) suite() else {
                     b.isEnabled = true
                     b.text = "Ouvrir"
                     mot.text.clear()
-                    dire(erreur)
+                    refus.text = erreur
+                    refus.visibility = View.VISIBLE
                 }
             }
         }
