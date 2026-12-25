@@ -46,6 +46,9 @@ object MisesAJour {
         }
     }
 
+    /** Le serveur répond-il ? Ne demande qu'une signature de quelques octets. */
+    fun joignable() = runCatching { demander("rules-bundle.json.sig") }.isSuccess
+
     /** Télécharge `nom` seulement si sa signature a changé depuis la dernière fois. */
     private fun verifier(nom: String, installer: (ByteArray, String) -> String) {
         val sig = String(telecharger("$nom.sig")).trim()

@@ -37,7 +37,7 @@ class QrActivity : Activity(), TextureView.SurfaceTextureListener {
         super.onCreate(etat)
         vue = TextureView(this)
         val texte = TextView(this).apply {
-            text = "Placez le QR code au centre. Nguba vous dira où il mène avant de l'ouvrir."
+            text = Langue.dire("Placez le QR code au centre. Nguba vous dira où il mène avant de l'ouvrir.")
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xB0000000.toInt())
             textSize = 16f

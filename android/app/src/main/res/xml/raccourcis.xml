@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="analyse" android:enabled="true" android:icon="@drawable/r_analyse" android:shortcutShortLabel="@string/r_analyse">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.umutumlab.nguba" android:targetClass="com.umutumlab.nguba.MainActivity">
+            <extra android:name="vue" android:value="analyser" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="message" android:enabled="true" android:icon="@drawable/r_message" android:shortcutShortLabel="@string/r_message">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.umutumlab.nguba" android:targetClass="com.umutumlab.nguba.MainActivity">
+            <extra android:name="vue" android:value="message" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="qr" android:enabled="true" android:icon="@drawable/r_qr" android:shortcutShortLabel="@string/r_qr">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.umutumlab.nguba" android:targetClass="com.umutumlab.nguba.MainActivity">
+            <extra android:name="vue" android:value="qr" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="urgence" android:enabled="true" android:icon="@drawable/r_urgence" android:shortcutShortLabel="@string/r_urgence">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.umutumlab.nguba" android:targetClass="com.umutumlab.nguba.MainActivity">
+            <extra android:name="vue" android:value="urgence" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -78,6 +78,26 @@ object Memoire {
     var theme: String
         get() = prefs.getString("theme", "cobalt")!!
         set(v) = prefs.edit().putString("theme", v).apply()
+    /** Visite guidée déjà vue, ou passée. */
+    var visite: Boolean
+        get() = prefs.getBoolean("visite", false)
+        set(v) = prefs.edit().putBoolean("visite", v).apply()
+    /** « auto » (comme le téléphone), « fr » ou « en » : voir [Langue]. */
+    var langue: String
+        get() = prefs.getString("langue", "auto")!!
+        set(v) = prefs.edit().putString("langue", v).apply()
+    /** Taille du texte choisie dans Nguba, en pourcentage de celle du téléphone. */
+    var taille: Int
+        get() = prefs.getInt("taille", 100)
+        set(v) = prefs.edit().putInt("taille", v.coerceIn(100, 160)).apply()
+    /** Accueil réduit à l'essentiel, avec de gros boutons. */
+    var simple: Boolean
+        get() = prefs.getBoolean("simple", false)
+        set(v) = prefs.edit().putBoolean("simple", v).apply()
+    /** Lignes de l'accueil : { ordre: [id], caches: [id] }. */
+    var accueil: JSONObject
+        get() = runCatching { JSONObject(prefs.getString("accueil", "")!!) }.getOrDefault(JSONObject())
+        set(v) = prefs.edit().putString("accueil", v.toString()).apply()
     /** Dernière archive des coffres et des mots de passe. */
     var derniereSauvegarde: Long
         get() = prefs.getLong("derniereSauvegarde", 0)
@@ -278,6 +298,8 @@ object Memoire {
         lignes.put(JSONObject().put("date", System.currentTimeMillis()).put("gravite", gravite).put("titre", titre).put("detail", detail))
         while (lignes.length() > JOURNAL_MAX) lignes.remove(0)
         ecrire("journal.json", lignes.toString())
+        // Tout ce qui change l'état affiché passe par le journal.
+        Widget.actualiser(ctx)
     }
 
     @Synchronized fun lignesJournal() = JSONArray(lignes.toString())

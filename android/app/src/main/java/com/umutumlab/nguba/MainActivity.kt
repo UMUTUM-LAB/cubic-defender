@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -38,6 +39,9 @@ class MainActivity : Activity() {
     private lateinit var cadre: FrameLayout
     private val appels = Executors.newFixedThreadPool(3)
     private var prete = false
+    private var zoom = 100
+    /** Taille du texte à l'écran, en %. */
+    @Volatile private var echelle = 100
     private val enAttente = mutableListOf<JSONObject>()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -50,6 +54,9 @@ class MainActivity : Activity() {
             allowContentAccess = false
             blockNetworkLoads = true
         }
+        // Taille du texte du téléphone (déjà comptée par Android), agrandie si l'utilisateur le veut dans Nguba.
+        zoom = web.settings.textZoom
+        agrandir()
         web.setBackgroundColor(Color.TRANSPARENT)
         web.isVerticalScrollBarEnabled = false
         // Le mot de passe d'un coffre ne doit pas être proposé à un autre gestionnaire.
@@ -72,11 +79,26 @@ class MainActivity : Activity() {
             i
         }
         setContentView(cadre)
-        couleurs(Memoire.theme)
+        couleurs()
         web.loadUrl("file:///android_asset/ui/index.html")
         GardeService.appliquer(this)
         if (etat == null) traiter(intent)
     }
+
+    private fun agrandir() {
+        echelle = zoom * Memoire.taille / 100
+        web.settings.textZoom = echelle
+    }
+
+    /** Le mode sombre du téléphone a changé, ou l'écran a tourné. */
+    override fun onConfigurationChanged(c: Configuration) {
+        super.onConfigurationChanged(c)
+        couleurs()
+        envoyer("retour")
+    }
+
+    /** « auto » : clair le jour, Cobalt la nuit, comme le téléphone. */
+    private fun theme() = Memoire.theme.let { if (it != "auto") it else if (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) "cobalt" else "clair" }
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
@@ -114,7 +136,10 @@ class MainActivity : Activity() {
     }
 
     private fun traiter(i: Intent) {
-        i.getStringExtra("vue")?.let { envoyer("vue", JSONObject().put("vue", it).put("param", i.getStringExtra("param") ?: JSONObject.NULL)) }
+        i.getStringExtra("vue")?.let { v ->
+            // « Analyser », depuis le widget ou un raccourci.
+            if (v == "analyser") { Analyse.lancer(false); envoyer("vue", JSONObject().put("vue", "accueil").put("param", JSONObject.NULL)) } else envoyer("vue", JSONObject().put("vue", v).put("param", i.getStringExtra("param") ?: JSONObject.NULL))
+        }
         // Version d'essai seulement : actions lancées par adb.
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             if (i.getBooleanExtra("essai_analyse", false)) Analyse.lancer(true)
@@ -126,6 +151,8 @@ class MainActivity : Activity() {
             i.getStringExtra("essai_acces")?.let { l -> l.split('=').let { Memoire.reglerAcces(it[0], it[1]) }; GardeReseau.appliquer(this) }
             i.getStringExtra("essai_sos")?.let { n -> runCatching { Sos.ajouter("Essai", n) }; Sos.lancer() }
             if (i.getBooleanExtra("essai_controle", false)) appels.execute { NgubaApp.noyau(); File(filesDir, "controle.txt").writeText(runCatching { "${Controle.faire(this)}\n${Sos.etat()}\n${Banque.etat()}\n${Reseau.resume()}" }.getOrElse { "erreur $it" }) }
+            i.getStringExtra("essai_langue")?.let { regler("langue", it); envoyer("retour") }
+            if (i.getBooleanExtra("essai_diagnostic", false)) appels.execute { File(filesDir, "diagnostic.txt").writeText(runCatching { NgubaApp.noyau(); "${Diagnostic.faire()}\n${Diagnostic.rapport()}\nfin" }.getOrElse { "erreur $it" }) }
             if (i.getBooleanExtra("essai_alarme", false)) AlarmeService.demarrer(this)
             if (i.getBooleanExtra("essai_simulation", false)) { Memoire.photoVoleur = true; AlarmeService.demarrer(this, simulation = true) }
             if (i.getBooleanExtra("essai_photo", false)) Memoire.photoVoleur = true
@@ -254,6 +281,12 @@ class MainActivity : Activity() {
                 envoyer("bulle", r.fold({ "Rapport enregistré" }, { "Rapport non enregistré : ${it.message}" }))
             }
         }
+        if (code == TEXTE && resultat == RESULT_OK) data?.data?.let { u ->
+            appels.execute {
+                val r = runCatching { (contentResolver.openOutputStream(u) ?: error("fichier non accessible")).use { it.write(aEnregistrer.toByteArray()) } }
+                envoyer("bulle", r.fold({ "Rapport enregistré" }, { "Rapport non enregistré : ${it.message}" }))
+            }
+        }
         if (code == DESINSTALLER) desinstallerSuivante()
         if (code == CHOISIR && resultat == RESULT_OK) data?.data?.let(::verifier)
         if (code == ACCORD_VPN) {
@@ -318,10 +351,17 @@ class MainActivity : Activity() {
     }
 
     private fun enregistrerRapport() {
-        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf").putExtra(Intent.EXTRA_TITLE, "Rapport-Nguba-${java.time.LocalDate.now()}.pdf")
-        @Suppress("DEPRECATION")
-        runCatching { startActivityForResult(i, RAPPORT) }.onFailure { envoyer("bulle", "Aucun gestionnaire de fichiers") }
+        creerFichier("application/pdf", "Rapport-Nguba-${java.time.LocalDate.now()}.pdf", RAPPORT)
     }
+
+    private fun creerFichier(type: String, nom: String, code: Int) {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, nom)
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(i, code) }.onFailure { envoyer("bulle", "Aucun gestionnaire de fichiers") }
+    }
+
+    /** Texte montré à l'utilisateur, en attente de l'endroit où l'écrire. */
+    private var aEnregistrer = ""
 
     private fun creerArchive() {
         choix = true
@@ -366,8 +406,9 @@ class MainActivity : Activity() {
         if (!isDestroyed) web.evaluateJavascript("$fonction(${args.joinToString(",") { JSONObject.quote(it) }})", null)
     }
 
-    private fun couleurs(theme: String) {
-        val fond = Color.parseColor(when (theme) { "violet" -> "#111114"; "clair" -> "#F3F5F9"; else -> "#0A0F1E" })
+    private fun couleurs() {
+        val theme = theme()
+        val fond = Color.parseColor(when (theme) { "violet" -> "#111114"; "clair" -> "#F3F5F9"; "contraste" -> "#000000"; else -> "#0A0F1E" })
         cadre.setBackgroundColor(fond)
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 35) {
@@ -410,6 +451,15 @@ class MainActivity : Activity() {
                 enAttente.clear()
             }
             "etat" -> return etat()
+            "visiteFaite" -> Memoire.visite = true
+            "accueil" -> Memoire.accueil = a
+            "diagnostic" -> return Diagnostic.faire()
+            "rapportAnonyme" -> { NgubaApp.noyau(); return Diagnostic.rapport() }
+            "partager" -> {
+                val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, a.getString("texte")).putExtra(Intent.EXTRA_SUBJECT, "Nguba")
+                runOnUiThread { startActivity(Intent.createChooser(i, null)) }
+            }
+            "enregistrerTexte" -> { aEnregistrer = a.getString("texte"); runOnUiThread { creerFichier("text/plain", "Nguba-diagnostic-${java.time.LocalDate.now()}.txt", TEXTE) } }
             "analyser" -> Analyse.lancer(a.getBoolean("complete"))
             "arreter" -> Analyse.arreter()
             "applications" -> return applications()
@@ -523,7 +573,7 @@ class MainActivity : Activity() {
                 val i = ModuleJoint.installer(this)
                 runOnUiThread { runCatching { startActivity(i) }.onFailure { envoyer("bulle", "Android n'a pas ouvert l'installation") } }
             }
-            "ouvrirModule" -> runOnUiThread { runCatching { startActivity(Intent().setClassName(Distance.MODULE, "${Distance.MODULE}.SmsActivity")) }.onFailure { envoyer("bulle", "Nguba SMS n'est pas installé") } }
+            "ouvrirModule" -> runOnUiThread { runCatching { startActivity(Intent().setClassName(Distance.MODULE, "${Distance.MODULE}.SmsActivity").putExtra("langue", Langue.active)) }.onFailure { envoyer("bulle", "Nguba SMS n'est pas installé") } }
             "alarmeActiver" -> runOnUiThread { if (a.getBoolean("oui")) AlarmeService.demarrer(this) else AlarmeService.arreter(this) }
             "journal" -> return Memoire.lignesJournal()
             "confiance" -> Memoire.faireConfiance(paquet(), a.getBoolean("oui"))
@@ -573,7 +623,15 @@ class MainActivity : Activity() {
             "nuit" -> Memoire.nuit = v as Boolean
             "economie" -> Memoire.economie = v as Boolean
             "majAuto" -> Memoire.majAuto = v as Boolean
-            "theme" -> { Memoire.theme = v as String; runOnUiThread { couleurs(v) }; return }
+            "theme" -> { Memoire.theme = v as String; runOnUiThread(::couleurs); return }
+            "langue" -> {
+                Memoire.langue = v as String
+                // Les noms donnés aux notifications et le widget suivent la langue.
+                Alertes.creerCanaux(this)
+                Widget.actualiser(this)
+            }
+            "taille" -> { Memoire.taille = v as Int; runOnUiThread(::agrandir); return }
+            "simple" -> { Memoire.simple = v as Boolean; return }
         }
         runOnUiThread { GardeService.appliquer(this) }
     }
@@ -639,6 +697,9 @@ class MainActivity : Activity() {
             .onFailure { envoyer("bulle", "Aucune application de téléphone") }
     }
 
+    /** Petit téléphone (Android Go) : l'interface se passe d'animations. */
+    private val leger by lazy { getSystemService(android.app.ActivityManager::class.java).isLowRamDevice }
+
     private fun etat(): JSONObject {
         val pret = NgubaApp.noyauPret
         return JSONObject()
@@ -649,9 +710,12 @@ class MainActivity : Activity() {
             .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
             .put("derniereMaj", Memoire.derniereMaj).put("nouvelleVersion", nouvelleVersion())
             .put("coffreOuvert", Coffre.ouvert).put("motsOuverts", Mots.ouvert).put("alarme", AlarmeService.etat).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
+            .put("visite", Memoire.visite || Memoire.derniereAnalyse.isNotEmpty()).put("accueil", Memoire.accueil)
+            .put("langue", Langue.active).put("theme", theme()).put("echelle", echelle).put("leger", leger)
             .put("urgence", Memoire.urgence).put("maximale", Memoire.maximale.isNotEmpty()).put("sosPret", Sos.pret)
             .put("reglages", JSONObject().put("pubs", Memoire.pubs).put("alerteBanque", Memoire.alerteBanque).put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
-                .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("nuit", Memoire.nuit).put("economie", Memoire.economie).put("theme", Memoire.theme))
+                .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("nuit", Memoire.nuit).put("economie", Memoire.economie).put("theme", Memoire.theme)
+                .put("langue", Memoire.langue).put("taille", Memoire.taille).put("simple", Memoire.simple))
             .put("autorisations", JSONObject()
                 .put("fichiers", Analyse.accesFichiers()).put("utilisation", Comportements.accesUtilisation())
                 .put("notifications", getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
@@ -747,6 +811,7 @@ class MainActivity : Activity() {
         private const val ARCHIVER = 17
         private const val REPRENDRE = 18
         private const val PROCHE = 19
+        private const val TEXTE = 20
         /** Renvoi d'appel : voir s'il existe, puis tout annuler. */
         private val CODES = setOf("*#21#", "*#62#", "##002#")
     }

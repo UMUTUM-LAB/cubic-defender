@@ -82,7 +82,7 @@ object Distance {
         }
         lien = c
         // Relié à Nguba, le module garde le droit de chercher la position écran éteint.
-        val i = Intent().setClassName(MODULE, "$MODULE.PositionService").putExtra("de", de)
+        val i = Intent().setClassName(MODULE, "$MODULE.PositionService").putExtra("de", de).putExtra("langue", Langue.active)
         if (!runCatching { ctx.bindService(i, c, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT) }.getOrDefault(false)) {
             fini()
             return Memoire.journal("attention", "Position non envoyée", "Le module Nguba SMS ne répond pas.")

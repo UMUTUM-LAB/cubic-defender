@@ -25,11 +25,11 @@ object Alertes {
 
     fun creerCanaux(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CANAL_GARDE, "Protection active", NotificationManager.IMPORTANCE_MIN))
-        nm.createNotificationChannel(NotificationChannel(DANGER, "Dangers", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(VERIFIER, "À vérifier", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(NotificationChannel(INFOS, "Informations", NotificationManager.IMPORTANCE_LOW))
-        nm.createNotificationChannel(NotificationChannel(CANAL_APPELS, "Appels refusés", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CANAL_GARDE, Langue.dire("Protection active"), NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(DANGER, Langue.dire("Dangers"), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(VERIFIER, Langue.dire("À vérifier"), NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(INFOS, Langue.dire("Informations"), NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CANAL_APPELS, Langue.dire("Appels refusés"), NotificationManager.IMPORTANCE_LOW))
     }
 
     /** Importance qui correspond à un niveau du noyau. */
@@ -48,21 +48,21 @@ object Alertes {
         .setContentIntent(ouvrir(c, vue, param))
 
     fun permanente(c: Context): Notification = base(c, CANAL_GARDE, "accueil")
-        .setContentTitle("Nguba vous protège")
-        .setContentText("Applications, téléchargements, caméra et micro surveillés")
+        .setContentTitle(Langue.dire("Nguba vous protège"))
+        .setContentText(Langue.dire("Applications, téléchargements, caméra et micro surveillés"))
         .setOngoing(true).build()
 
     /** Sans bouton : rétablir Internet se fait dans Nguba, téléphone déverrouillé. */
     fun urgence(c: Context): Notification = base(c, INFOS, "urgence")
-        .setContentTitle("Internet est coupé par Nguba").setContentText("Touchez pour suivre les étapes ou rétablir Internet.").setOngoing(true).build()
+        .setContentTitle(Langue.dire("Internet est coupé par Nguba")).setContentText(Langue.dire("Touchez pour suivre les étapes ou rétablir Internet.")).setOngoing(true).build()
 
     /** Sans bouton « Arrêter » : il serait utilisable par le voleur sur l'écran verrouillé. */
     fun alarme(c: Context, titre: String, texte: String): Notification = base(c, CANAL_GARDE, "alarme")
-        .setContentTitle(titre).setContentText(texte).setOngoing(true).build()
+        .setContentTitle(Langue.dire(titre)).setContentText(Langue.dire(texte)).setOngoing(true).build()
 
     /** Discrète : ni son, ni vibration. */
     fun appelRefuse(c: Context, numero: String, raison: String) = c.getSystemService(NotificationManager::class.java)
-        .notify("appel $numero", 2, base(c, CANAL_APPELS, "appels").setContentTitle("Appel refusé : $numero").setContentText(raison).setAutoCancel(true).build())
+        .notify("appel $numero", 2, base(c, CANAL_APPELS, "appels").setContentTitle(Langue.dire("Appel refusé : $numero")).setContentText(Langue.dire(raison)).setAutoCancel(true).build())
 
     /** Une alerte par sujet : la suivante sur le même sujet la remplace. */
     fun prevenir(
@@ -71,14 +71,14 @@ object Alertes {
     ) {
         c.getSystemService(NotificationManager::class.java).notify(
             sujet, 2,
-            base(c, canal, vue, param).setContentTitle(titre).setContentText(texte)
-                .setStyle(Notification.BigTextStyle().bigText(texte)).setAutoCancel(true).apply { boutons.forEach(::addAction) }.build(),
+            base(c, canal, vue, param).setContentTitle(Langue.dire(titre)).setContentText(Langue.dire(texte))
+                .setStyle(Notification.BigTextStyle().bigText(Langue.dire(texte))).setAutoCancel(true).apply { boutons.forEach(::addAction) }.build(),
         )
     }
 
     fun retirer(c: Context, sujet: String) = c.getSystemService(NotificationManager::class.java).cancel(sujet, 2)
 
-    private fun bouton(c: Context, nom: String, action: PendingIntent) = Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_notif), nom, action).apply {
+    private fun bouton(c: Context, nom: String, action: PendingIntent) = Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_notif), Langue.dire(nom), action).apply {
         // Écran verrouillé : seul le propriétaire du téléphone peut agir.
         if (Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true)
     }.build()

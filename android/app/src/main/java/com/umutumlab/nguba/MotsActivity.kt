@@ -88,12 +88,12 @@ class MotsActivity : Activity() {
         lateinit var b: Button
         b = bouton("Ouvrir", fort = true) {
             b.isEnabled = false
-            b.text = "Ouverture"
+            b.text = Langue.dire("Ouverture")
             refus.visibility = View.GONE
             travail({ Mots.ouvrir(mot.text.toString(), false) }) { erreur ->
                 if (erreur == null) suite() else {
                     b.isEnabled = true
-                    b.text = "Ouvrir"
+                    b.text = Langue.dire("Ouvrir")
                     mot.text.clear()
                     refus.text = erreur
                     refus.visibility = View.VISIBLE
@@ -165,9 +165,9 @@ class MotsActivity : Activity() {
             ailleurs -> "Ce compte est prévu pour $prevu. Vous êtes sur $site. Un faux site imite souvent le vrai : comparez bien les deux adresses."
             else -> "Ce compte n'a jamais servi ici ($lieu). Nguba le retiendra pour la prochaine fois."
         }
-        AlertDialog.Builder(this).setTitle(if (copie || ailleurs) "Est-ce le bon endroit ?" else c.getString("title")).setMessage(message)
-            .setNegativeButton("Annuler", null)
-            .setPositiveButton(if (copie || ailleurs) "Remplir quand même" else "Remplir") { _, _ ->
+        AlertDialog.Builder(this).setTitle(if (copie || ailleurs) Langue.dire("Est-ce le bon endroit ?") else c.getString("title")).setMessage(Langue.dire(message))
+            .setNegativeButton(Langue.dire("Annuler"), null)
+            .setPositiveButton(Langue.dire(if (copie || ailleurs) "Remplir quand même" else "Remplir")) { _, _ ->
                 if (copie || ailleurs) return@setPositiveButton remplir(id)
                 travail({
                     if (site.isEmpty()) Mots.lier(id, paquet) else Mots.ecrire(Mots.lire(id).put("site", site))
@@ -251,7 +251,7 @@ class MotsActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun Intent.id(cle: String) = getParcelableExtra<AutofillId>(cle)
 
-    private fun dire(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+    private fun dire(t: String) = Toast.makeText(this, Langue.dire(t), Toast.LENGTH_LONG).show()
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     private fun poser(v: View, ou: LinearLayout = page, haut: Int = 12) = v.also {
@@ -260,12 +260,12 @@ class MotsActivity : Activity() {
 
     private fun fond(couleur: String, bord: String = couleur) = GradientDrawable().apply { setColor(Color.parseColor(couleur)); cornerRadius = dp(12).toFloat(); setStroke(dp(1), Color.parseColor(bord)) }
 
-    private fun titre(t: String) { poser(TextView(this).apply { text = t; textSize = 22f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD) }) }
-    private fun texte(t: String) { poser(TextView(this).apply { text = t; textSize = 16f; setTextColor(Color.parseColor("#A9B4D0")) }, haut = 6) }
-    private fun avis(t: String) { poser(TextView(this).apply { text = t; textSize = 16f; setTextColor(Color.WHITE); background = fond("#4A1D24", "#F87171"); setPadding(dp(14), dp(12), dp(14), dp(12)) }) }
+    private fun titre(t: String) { poser(TextView(this).apply { text = Langue.dire(t); textSize = 22f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD) }) }
+    private fun texte(t: String) { poser(TextView(this).apply { text = Langue.dire(t); textSize = 16f; setTextColor(Color.parseColor("#A9B4D0")) }, haut = 6) }
+    private fun avis(t: String) { poser(TextView(this).apply { text = Langue.dire(t); textSize = 16f; setTextColor(Color.WHITE); background = fond("#4A1D24", "#F87171"); setPadding(dp(14), dp(12), dp(14), dp(12)) }) }
 
     private fun champ(nom: String, secret: Boolean = false) = EditText(this).apply {
-        hint = nom
+        hint = Langue.dire(nom)
         inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         setTextColor(Color.WHITE)
         setHintTextColor(Color.parseColor("#7F8BAA"))
@@ -275,7 +275,7 @@ class MotsActivity : Activity() {
     }
 
     private fun bouton(t: String, fort: Boolean = false, action: () -> Unit) = Button(this).apply {
-        text = t
+        text = Langue.dire(t)
         isAllCaps = false
         textSize = 16f
         setTextColor(Color.WHITE)

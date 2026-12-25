@@ -53,7 +53,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden|density"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
@@ -61,24 +61,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!-- « Partager » un fichier vers Nguba pour l'analyser. -->
-            <intent-filter android:label="Analyser avec Nguba">
+            <intent-filter android:label="@string/analyser_avec">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
             <!-- APK touchée dans un gestionnaire de fichiers : rapport avant de l'installer. -->
-            <intent-filter android:label="Vérifier avec Nguba">
+            <intent-filter android:label="@string/verifier_avec">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
             </intent-filter>
             <!-- Texte sélectionné dans une autre application : « Vérifier avec Nguba ». -->
-            <intent-filter android:label="Vérifier avec Nguba">
+            <intent-filter android:label="@string/verifier_avec">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Appui long sur l'icône. -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/raccourcis" />
         </activity>
+
+        <receiver android:name=".Widget" android:exported="false" android:label="@string/widget">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />
+        </receiver>
 
         <service
             android:name=".GardeService"

@@ -30,7 +30,7 @@ object Sos {
     /** Numéro → résultat, pour l'envoi en cours ou le dernier. */
     private val resultats = linkedMapOf<String, JSONObject>()
 
-    val message get() = Memoire.sos.optString("message").ifEmpty { MESSAGE }
+    val message get() = Memoire.sos.optString("message").ifEmpty { Langue.dire(MESSAGE) }
     private fun proches() = Memoire.sos.optJSONArray("proches").let { l -> (0 until (l?.length() ?: 0)).map { l!!.getJSONObject(it) } }
     val pret get() = proches().isNotEmpty()
 
@@ -89,7 +89,7 @@ object Sos {
         }
         lien = c
         val i = Intent().setClassName(Distance.MODULE, "${Distance.MODULE}.SosService")
-            .putExtra("numeros", l.map { it.getString("numero") }.toTypedArray()).putExtra("message", message).putExtra("position", Memoire.sos.optBoolean("position", true))
+            .putExtra("langue", Langue.active).putExtra("numeros", l.map { it.getString("numero") }.toTypedArray()).putExtra("message", message).putExtra("position", Memoire.sos.optBoolean("position", true))
         // Relié à Nguba, le module garde le droit de chercher la position.
         if (!runCatching { ctx.bindService(i, c, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT) }.getOrDefault(false)) {
             l.forEach { resultat(it.getString("numero"), false, "Nguba SMS ne répond pas") }
