@@ -18,6 +18,7 @@ pub mod manifest;
 pub mod message;
 pub mod network;
 pub mod qr;
+pub mod release;
 pub mod sites;
 pub mod sms;
 pub mod vault;
@@ -27,12 +28,13 @@ use app::{AppReport, Context};
 use indicators::Indicators;
 use sites::Sites;
 use nguba_engine::quarantine::{Quarantine, QuarantineEntry};
+use nguba_engine::cache::{self, VerdictCache};
 use nguba_engine::{bundle, risk, Detection, Engine, ScanEvent};
 use serde::Serialize;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[cfg(target_pointer_width = "64")]
 const MAX_FILE: u64 = 100 << 20;
@@ -43,6 +45,8 @@ struct Loaded {
     engine: Engine,
     indicators: Indicators,
     sites: Sites,
+    /// Fichiers sains déjà vus avec ces signatures.
+    seen: VerdictCache,
 }
 
 pub struct Core {
@@ -83,9 +87,28 @@ pub struct FileFinding {
 #[derive(Debug, Default, Serialize)]
 pub struct FolderReport {
     pub files: u32,
+    /// Fichiers inchangés depuis une analyse saine : pas relus.
+    pub unchanged: u32,
     pub errors: u32,
     pub cancelled: bool,
     pub findings: Vec<FileFinding>,
+}
+
+fn fingerprint(e: &Engine, i: &Indicators) -> String {
+    format!("{}-{}-{}", env!("CARGO_PKG_VERSION"), e.fingerprint(), i.version)
+}
+
+/// Au-delà, un seul fichier est lu à la fois : la mémoire d'un téléphone est comptée.
+const HEAVY: u64 = 8 << 20;
+
+/// Identité d'un fichier dont le verdict peut être gardé ; `None` sur une clé USB
+/// ou une carte, dont les dates peuvent être écrites ailleurs.
+fn keepable(path: &Path) -> Option<cache::Identity> {
+    let removable = path.starts_with("/storage") && !path.starts_with("/storage/emulated") || path.starts_with("/mnt");
+    let mut id = cache::identity(path).filter(|_| !removable)?;
+    // Android renumérote les fichiers à chaque démarrage ; la date de changement suffit.
+    id.file_id = 0;
+    Some(id)
 }
 
 impl Core {
@@ -103,7 +126,9 @@ impl Core {
         // Le dossier de l'application est privé : le cache de règles compilées y est sûr.
         let mut engine = Engine::load_cached(data_dir, &data_dir.join("rules.cache")).map_err(io::Error::other)?;
         engine.set_max_file_size(MAX_FILE);
-        Ok(Loaded { engine, indicators: Indicators::load(data_dir), sites: Sites::load(data_dir) })
+        let indicators = Indicators::load(data_dir);
+        let seen = VerdictCache::open(&data_dir.join("fichiers.cache"), &fingerprint(&engine, &indicators));
+        Ok(Loaded { engine, indicators, sites: Sites::load(data_dir), seen })
     }
 
     fn get(&self) -> Arc<Loaded> {
@@ -120,13 +145,21 @@ impl Core {
             families_version: l.indicators.version,
             sites: l.sites.len(),
             sites_version: l.sites.version,
-            fingerprint: format!("{}-{}-{}", env!("CARGO_PKG_VERSION"), l.engine.fingerprint(), l.indicators.version),
+            fingerprint: fingerprint(&l.engine, &l.indicators),
         }
     }
 
     pub fn analyze_app(&self, paths: &[PathBuf], ctx: &Context) -> io::Result<AppReport> {
         let l = self.get();
         app::analyze(paths, ctx, &l.engine, &l.indicators)
+    }
+
+    /// Rapport complet sur un APK pas encore installé, même s'il est sain.
+    pub fn check_apk(&self, path: &Path, label: &str) -> io::Result<AppReport> {
+        if !app::is_apk(path) {
+            return Err(io::Error::other("Ce fichier n'est pas une application Android"));
+        }
+        self.analyze_app(&[path.into()], &Context { label: label.into(), ..Default::default() })
     }
 
     /// Question DNS contenue dans un paquet du VPN local.
@@ -182,31 +215,62 @@ impl Core {
         }
     }
 
-    /// Analyse des dossiers ; avancement par [`Core::progress`], arrêt par [`Core::cancel`].
-    pub fn scan_folders(&self, roots: &[PathBuf]) -> FolderReport {
+    /// Analyse des dossiers sur `threads` fils ; avancement par [`Core::progress`], arrêt par [`Core::cancel`].
+    pub fn scan_folders(&self, roots: &[PathBuf], threads: usize) -> FolderReport {
         self.cancel.store(false, Relaxed);
         self.seen.store(0, Relaxed);
-        let mut out = FolderReport::default();
-        for e in roots.iter().flat_map(|r| walkdir::WalkDir::new(r).follow_links(false)) {
-            if self.cancel.load(Relaxed) {
-                out.cancelled = true;
-                break;
+        let l = self.get();
+        let files = Mutex::new(roots.iter().flat_map(|r| walkdir::WalkDir::new(r).follow_links(false)));
+        let heavy = Mutex::new(());
+        let out = Mutex::new(FolderReport::default());
+        let work = || {
+            let mut own = FolderReport::default();
+            while !self.cancel.load(Relaxed) {
+                let Some(e) = files.lock().unwrap_or_else(|e| e.into_inner()).next() else { break };
+                let Ok(e) = e else {
+                    own.errors += 1;
+                    continue;
+                };
+                if !e.file_type().is_file() {
+                    continue;
+                }
+                own.files += 1;
+                self.seen.fetch_add(1, Relaxed);
+                // Identité relevée avant la lecture : un fichier modifié pendant l'analyse sera relu.
+                let id = keepable(e.path());
+                if id.is_some_and(|id| l.seen.lookup(e.path(), &id).is_some()) {
+                    own.unchanged += 1;
+                    continue;
+                }
+                let _one = (e.metadata().map_or(0, |m| m.len()) > HEAVY).then(|| heavy.lock().unwrap_or_else(|e| e.into_inner()));
+                match self.scan_file(e.path()) {
+                    Ok(None) => {
+                        if let Some(id) = id {
+                            l.seen.insert_clean(e.path(), id, [0; 32]);
+                        }
+                    }
+                    // « À surveiller » ne vaut pas une alerte pour un simple fichier.
+                    Ok(f) => own.findings.extend(f.filter(|f| f.level != "attention")),
+                    Err(_) => own.errors += 1,
+                }
             }
-            let Ok(e) = e else {
-                out.errors += 1;
-                continue;
-            };
-            if !e.file_type().is_file() {
-                continue;
+            let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+            o.files += own.files;
+            o.unchanged += own.unchanged;
+            o.errors += own.errors;
+            o.findings.append(&mut own.findings);
+        };
+        std::thread::scope(|s| {
+            for _ in 1..threads.clamp(1, 8) {
+                s.spawn(work);
             }
-            out.files += 1;
-            self.seen.store(out.files, Relaxed);
-            match self.scan_file(e.path()) {
-                // « À surveiller » ne vaut pas une alerte pour un simple fichier.
-                Ok(f) => out.findings.extend(f.filter(|f| f.level != "attention")),
-                Err(_) => out.errors += 1,
-            }
-        }
+            work();
+        });
+        // Sans cache enregistré, la prochaine analyse sera seulement plus longue.
+        let _ = l.seen.save();
+        let mut out = out.into_inner().unwrap_or_else(|e| e.into_inner());
+        out.cancelled = self.cancel.load(Relaxed);
+        out.findings.sort_by(|a, b| a.path.cmp(&b.path));
         out
     }
 
@@ -288,9 +352,20 @@ mod tests {
 
         let core = Core::open(&dir.join("data")).unwrap();
         assert!(core.status().rules > 1000);
-        let r = core.scan_folders(std::slice::from_ref(&files));
+        let r = core.scan_folders(std::slice::from_ref(&files), 3);
         assert_eq!((r.files, r.errors, r.findings.len(), core.progress()), (2, 0, 1, 2));
         assert_eq!(r.findings[0].level, "malveillant");
+
+        // Seul le fichier sain et inchangé est sauté, même après un redémarrage.
+        let again = |c: &Core| {
+            let r = c.scan_folders(std::slice::from_ref(&files), 2);
+            (r.files, r.unchanged, r.findings.len())
+        };
+        assert_eq!(again(&core), (2, 1, 1));
+        assert_eq!(again(&Core::open(&dir.join("data")).unwrap()), (2, 1, 1));
+        std::fs::write(files.join("note.txt"), &eicar).unwrap();
+        assert_eq!(again(&core), (2, 0, 2));
+        assert!(core.check_apk(&bad, "").is_err());
 
         let e = core.quarantine_add(&bad, "EICAR").unwrap();
         assert!(!bad.exists());

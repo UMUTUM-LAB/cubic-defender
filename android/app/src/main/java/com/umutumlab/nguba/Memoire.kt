@@ -28,6 +28,18 @@ object Memoire {
     var majAuto: Boolean
         get() = prefs.getBoolean("majAuto", true)
         set(v) = prefs.edit().putBoolean("majAuto", v).apply()
+    /** Analyse complète la nuit, téléphone en charge. */
+    var nuit: Boolean
+        get() = prefs.getBoolean("nuit", true)
+        set(v) = prefs.edit().putBoolean("nuit", v).apply()
+    /** Moins de relevés quand la batterie est faible. */
+    var economie: Boolean
+        get() = prefs.getBoolean("economie", true)
+        set(v) = prefs.edit().putBoolean("economie", v).apply()
+    /** Avis de nouvelle version de Nguba, vide s'il n'y en a pas. */
+    var nouvelleVersion: String
+        get() = prefs.getString("nouvelleVersion", "")!!
+        set(v) = prefs.edit().putString("nouvelleVersion", v).apply()
     /** Photo par la caméra avant pendant la sirène. */
     var photoVoleur: Boolean
         get() = prefs.getBoolean("photoVoleur", false)
@@ -188,6 +200,34 @@ object Memoire {
         val l = appelsRefuses().put(JSONObject().put("date", System.currentTimeMillis()).put("numero", numero).put("raison", raison))
         while (l.length() > 50) l.remove(0)
         ecrire("appels-refuses.json", l.toString())
+    }
+
+    /** Applications présentes au dernier relevé (voir [Historique]) ; `null` la première fois. */
+    fun applicationsConnues(): JSONObject? = lire("connues.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
+    fun retenirConnues(c: JSONObject) = ecrire("connues.json", c.toString())
+
+    @Synchronized fun historique(): JSONArray = lire("historique.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+
+    @Synchronized fun noterHistorique(nouveaux: List<JSONObject>) {
+        if (nouveaux.isEmpty()) return
+        val l = historique()
+        nouveaux.forEach(l::put)
+        while (l.length() > 500) l.remove(0)
+        ecrire("historique.json", l.toString())
+    }
+
+    /** Note du téléphone : la dernière de chaque jour, sur trois mois. */
+    @Synchronized fun noterNote(score: Int): JSONArray {
+        val l = lire("notes.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+        val jour = java.time.LocalDate.now().toString()
+        val dernier = l.optJSONObject(l.length() - 1)
+        if (dernier?.getString("jour") == jour) {
+            if (dernier.getInt("score") == score) return l
+            dernier.put("score", score)
+        } else l.put(JSONObject().put("jour", jour).put("score", score))
+        while (l.length() > 92) l.remove(0)
+        ecrire("notes.json", l.toString())
+        return l
     }
 
     private val lignes: JSONArray by lazy { lire("journal.json")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray() }

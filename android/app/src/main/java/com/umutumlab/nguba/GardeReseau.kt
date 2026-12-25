@@ -64,7 +64,7 @@ class GardeReseau : VpnService() {
     override fun onRevoke() {
         Memoire.reseau = false
         Memoire.journal("attention", "Protection réseau arrêtée", "Un autre VPN a pris sa place, ou elle a été coupée dans les réglages d'Android.")
-        Alertes.prevenir(this, "reseau", "Protection réseau arrêtée", "Un autre VPN a pris sa place, ou elle a été coupée dans les réglages d'Android. Touchez pour la réactiver.", "reseau")
+        Alertes.prevenir(this, "reseau", "Protection réseau arrêtée", "Un autre VPN a pris sa place, ou elle a été coupée dans les réglages d'Android. Touchez pour la réactiver.", "reseau", Alertes.VERIFIER)
         terminer()
     }
 

@@ -64,6 +64,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- APK touchée dans un gestionnaire de fichiers : rapport avant de l'installer. -->
+            <intent-filter android:label="Vérifier avec Nguba">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+            </intent-filter>
             <!-- Texte sélectionné dans une autre application : « Vérifier avec Nguba ». -->
             <intent-filter android:label="Vérifier avec Nguba">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -132,6 +138,14 @@
             android:name=".TacheQuotidienne"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".TacheNuit"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Boutons des notifications. -->
+        <receiver android:name=".Geste" android:exported="false" />
 
         <receiver
             android:name=".Demarrage"

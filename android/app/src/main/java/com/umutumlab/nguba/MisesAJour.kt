@@ -54,6 +54,19 @@ object MisesAJour {
         Memoire.retenirSignature(nom, sig)
     }
 
+    /** Avis de nouvelle version de Nguba : l'utilisateur choisit de la télécharger ou non. */
+    private fun chercherVersion() {
+        val avis = try {
+            Noyau.lire(Noyau.nouvelleVersion(telecharger("nguba-android.json"), String(telecharger("nguba-android.json.sig")).trim()))?.toString() ?: ""
+        } catch (e: FileNotFoundException) {
+            ""
+        }
+        if (avis.isNotEmpty() && avis != Memoire.nouvelleVersion) org.json.JSONObject(avis).let {
+            Alertes.prevenir(NgubaApp.instance, "version", "Nguba ${it.getString("version")} est disponible", it.getString("notes").ifEmpty { "Touchez pour voir." }, "accueil", Alertes.INFOS)
+        }
+        Memoire.nouvelleVersion = avis
+    }
+
     /** Renvoie une phrase à afficher. Ne pas appeler sur le fil d'affichage. */
     @Synchronized fun chercher(): String {
         fun etat() = NgubaApp.noyau().let { it.getString("fingerprint") + it.getLong("sites_version") }
@@ -64,6 +77,7 @@ object MisesAJour {
         } catch (e: FileNotFoundException) {
             // Pas de liste plus récente que celle de l'application.
         }
+        runCatching(::chercherVersion)
         Memoire.derniereMaj = System.currentTimeMillis()
         if (etat() == avant) return "Signatures déjà à jour"
         Memoire.journal("ok", "Signatures mises à jour", NgubaApp.noyau().let { "${it.getInt("rules")} règles, ${it.getInt("families")} familles et ${it.getInt("sites")} sites d'arnaque" })

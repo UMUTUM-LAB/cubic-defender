@@ -109,7 +109,7 @@ class AlarmeService : Service(), SensorEventListener {
         Sirene.essai()
         if (Memoire.photoVoleur) Photo.prendre(this)
         Memoire.journal("ok", "Simulation réussie", "$motif : la sirène aurait sonné.")
-        Alertes.prevenir(this, "simulation", "Simulation réussie", "$motif : la vraie alarme aurait fait sonner la sirène.", "alarme")
+        Alertes.prevenir(this, "simulation", "Simulation réussie", "$motif : la vraie alarme aurait fait sonner la sirène.", "alarme", Alertes.INFOS)
         // La photo d'essai a besoin de quelques secondes.
         h.postDelayed(::stopSelf, if (Memoire.photoVoleur) 9000 else 1000)
     }

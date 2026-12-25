@@ -247,7 +247,7 @@ object Reseau {
             // Un réseau piégé est signalé à chaque fois qu'on le rejoint.
             if (!Memoire.nouvelleAlerte("liaison $titre", if (v.getString("level") == "danger") HEURE / 6 else 12 * HEURE)) return
             Memoire.journal(v.getString("level"), titre, v.getString("detail"))
-            Alertes.prevenir(ctx, "liaison", titre, v.getString("detail"), "reseau")
+            Alertes.prevenir(ctx, "liaison", titre, v.getString("detail"), "reseau", Alertes.VERIFIER)
         } catch (e: Exception) {
             Memoire.journal("attention", "Connexion non vérifiée", e.message ?: "")
         }
