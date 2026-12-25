@@ -257,11 +257,30 @@ pub(crate) fn is_windows_critical(pid: u32) -> bool {
     }
 }
 
+/// Le processus n'existe plus (les commandes comme `reg` durent quelques millisecondes).
+fn has_exited(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    // SAFETY: handle vérifié puis fermé.
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return GetLastError() == ERROR_INVALID_PARAMETER;
+        }
+        let done = WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
+        CloseHandle(h);
+        done
+    }
+}
+
 pub(crate) fn kill(pid: u32) -> Result<(), String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE, PROCESS_SYNCHRONIZE};
     // Garde-fou absolu : jamais d'arrêt d'un processus vital de Windows, qui
     // ferait planter tout l'ordinateur (écran bleu puis redémarrage).
+    if has_exited(pid) {
+        return Err("déjà terminé".into());
+    }
     if pid == std::process::id() || is_windows_critical(pid) {
         return Err("processus vital de Windows : non arrêté (cela ferait planter l'ordinateur)".into());
     }

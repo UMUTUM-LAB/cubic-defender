@@ -724,6 +724,58 @@ jobs:
           if (Test-Path "$env:RUNNER_TEMP\fr\nguba-fake-ransom.exe") { throw "exécutable non mis en quarantaine" }
           Write-Host "Anti-rançongiciel OK : processus arrêté après $locked fichiers"
 
+      - name: Intrusion (gestes inoffensifs de même forme contre le vrai service)
+        shell: pwsh
+        run: |
+          $svc = "$PWD\target\release\nguba-service.exe"
+          $data = "$env:ProgramData\Nguba"
+          $t = "$env:RUNNER_TEMP\intrusion"
+          New-Item -ItemType Directory -Force $t, $data | Out-Null
+          @{ watch_paths = @($t); auto_quarantine = $false; update_interval_hours = 0 } | ConvertTo-Json | Set-Content "$data\config.json" -Encoding utf8
+          Remove-Item "$data\events.jsonl" -ErrorAction SilentlyContinue
+          & $svc install; & $svc start
+          if ($LASTEXITCODE) { Get-Content "$data\service-error.txt" -ErrorAction SilentlyContinue; throw "start" }
+          Start-Sleep 6
+          # Usages normaux : aucune alerte attendue.
+          reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" | Out-Null
+          net user | Out-Null
+          net localgroup | Out-Null
+          sc.exe query | Out-Null
+          reg add "HKCU\Software\NgubaEssai" /v a /d b /f | Out-Null
+          reg delete "HKCU\Software\NgubaEssai" /f | Out-Null
+          Start-Sleep 5
+          $normal = @(Get-Content "$data\events.jsonl" -ErrorAction SilentlyContinue | Where-Object { $_ -match '"event":"exploit_behavior"' })
+          # 1. Réglage qui détourne un programme de Windows (rien n'est lancé, puis effacé).
+          $k = "HKCU\Software\Classes\ms-" + "settings"
+          reg add "$k\Shell\Open\command" /d "C:\Windows\Temp\nguba-essai-absent.exe" /f | Out-Null
+          reg delete $k /f | Out-Null
+          # 2. Compte créé puis supprimé.
+          net user ngubaessai "Ng-$([guid]::NewGuid().ToString().Substring(0,10))" /add | Out-Null
+          net user ngubaessai /delete | Out-Null
+          # 3. Commande lancée par WMI, résultat renvoyé par le partage administratif.
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'cmd.exe /Q /c ping -n 40 127.0.0.1 1> \\127.0.0.1\ADMIN$\nguba-essai.txt 2>&1' }
+          Write-Host "WMI : code $($r.ReturnValue), processus $($r.ProcessId)"
+          # 4. Outil renommé, reconnu à sa commande (ici une copie de cmd.exe qui attend).
+          Copy-Item "$env:SystemRoot\System32\cmd.exe" "$t\outil.exe"
+          $word = "kerb" + "eros::ptt"
+          $p = Start-Process "$t\outil.exe" -ArgumentList "/c ping -n 40 127.0.0.1 >nul & rem $word" -PassThru -WindowStyle Hidden
+          $null = $p.Handle
+          $stopped = $p.WaitForExit(20000)
+          Start-Sleep 5
+          & $svc stop; & $svc uninstall
+          Remove-Item "$env:SystemRoot\nguba-essai.txt" -Force -ErrorAction SilentlyContinue
+          $ev = @(Get-Content "$data\events.jsonl")
+          Write-Host "--- journal ---"; $ev | Where-Object { $_ -match 'exploit_behavior|ETW' } | ForEach-Object { Write-Host $_ }
+          if ($normal.Count) { throw "alerte sur un usage normal" }
+          foreach ($rule in "uac_bypass", "account_created", "remote_exec", "password_theft") {
+            if (-not ($ev | Where-Object { $_ -match "`"rule`":`"$rule`"" })) { throw "non détecté : $rule" }
+          }
+          if ($ev | Where-Object { $_ -match 'ngubaessai Ng-' }) { throw "mot de passe écrit dans le journal" }
+          if (-not $stopped) { throw "outil renommé non arrêté" }
+          if ($p.ExitCode -ne 49374) { throw "outil renommé terminé sans être arrêté (code $($p.ExitCode))" }
+          if (Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue) { throw "commande à distance non arrêtée" }
+          Write-Host "Intrusion OK"
+
       - name: Pas de fausse alerte (vrai 7-Zip, fichier restauré, nos propres programmes)
         shell: pwsh
         run: |
