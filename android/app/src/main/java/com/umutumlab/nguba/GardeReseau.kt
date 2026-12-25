@@ -31,8 +31,16 @@ import java.util.concurrent.TimeUnit
  * Seules les questions DNS (« quelle est l'adresse de ce serveur ? ») y passent :
  * Nguba note qui les pose, refuse celles qui visent un serveur d'espion ou de virus
  * et transmet les autres au réseau habituel. Le contenu des connexions n'y entre pas.
+ *
+ * En urgence, tout le trafic y entre et rien n'en sort : Internet est coupé.
  */
 class GardeReseau : VpnService() {
+    /**
+     * Ce que fait le tunnel : couper Internet, ou filtrer sauf pour les applications [libres].
+     * Un changement de [reglages] le rouvre : Android oublie alors les adresses déjà données.
+     */
+    private data class Plan(val coupure: Boolean, val libres: Set<String> = emptySet(), val reglages: List<Any> = emptyList())
+
     private var tunnel: ParcelFileDescriptor? = null
     /** Écrire dans ce tube réveille et arrête la lecture. */
     private var arret: ParcelFileDescriptor? = null
@@ -49,11 +57,12 @@ class GardeReseau : VpnService() {
     override fun onStartCommand(i: Intent?, drapeaux: Int, id: Int): Int {
         // Lancé par Android lui-même (« VPN permanent ») : l'utilisateur le veut.
         if (i?.action == SERVICE_INTERFACE) Memoire.reseau = true
-        if (!voulue(this)) {
+        val p = voulu(this)
+        if (p == null) {
             terminer()
-        } else if (tunnel == null) {
-            runCatching { ouvrir() }.onFailure {
-                Memoire.journal("attention", "Protection réseau non démarrée", it.message ?: "")
+        } else if (p != plan) {
+            runCatching { ouvrir(p) }.onFailure {
+                Memoire.journal("attention", if (p.coupure) "Internet n'a pas pu être coupé" else "Protection réseau non démarrée", it.message ?: "")
                 terminer()
             }
         }
@@ -62,6 +71,7 @@ class GardeReseau : VpnService() {
 
     /** L'utilisateur a choisi un autre VPN, ou a coupé celui-ci dans les réglages d'Android. */
     override fun onRevoke() {
+        if (Memoire.urgence != 0L) Urgence.finir(this)
         Memoire.reseau = false
         Memoire.journal("attention", "Protection réseau arrêtée", "Un autre VPN a pris sa place, ou elle a été coupée dans les réglages d'Android.")
         Alertes.prevenir(this, "reseau", "Protection réseau arrêtée", "Un autre VPN a pris sa place, ou elle a été coupée dans les réglages d'Android. Touchez pour la réactiver.", "reseau", Alertes.VERIFIER)
@@ -79,27 +89,36 @@ class GardeReseau : VpnService() {
         super.onDestroy()
     }
 
-    private fun ouvrir() {
-        val b = Builder().setSession("Nguba")
-            .addAddress(ICI, 32).addDnsServer(SERVEUR).addRoute(SERVEUR, 32).setMtu(TAILLE)
-            // Tout le reste, IPv6 compris, garde son chemin normal.
-            .allowFamily(OsConstants.AF_INET).allowFamily(OsConstants.AF_INET6).allowBypass()
+    private fun ouvrir(voulu: Plan) {
+        val b = Builder().setSession("Nguba").addAddress(ICI, 32).setMtu(TAILLE)
             // Nos propres questions partent par le vrai réseau.
             .addDisallowedApplication(packageName)
+        if (voulu.coupure) {
+            // Sans adresse IPv6 dans le tunnel, Android refuse de lui-même tout le trafic IPv6.
+            b.addRoute("0.0.0.0", 0)
+        } else {
+            b.addDnsServer(SERVEUR).addRoute(SERVEUR, 32)
+                // Tout le reste, IPv6 compris, garde son chemin normal.
+                .allowFamily(OsConstants.AF_INET).allowFamily(OsConstants.AF_INET6).allowBypass()
+            // Une application désinstallée depuis n'empêche pas les autres d'être protégées.
+            voulu.libres.forEach { runCatching { b.addDisallowedApplication(it) } }
+        }
         if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
+        // Le nouveau tunnel remplace l'ancien sans laisser passer de trafic entre les deux.
         val t = b.establish() ?: throw IllegalStateException("Android n'a pas accordé le VPN")
+        fermer()
         val (reveil, signal) = ParcelFileDescriptor.createPipe()
         tunnel = t
         arret = signal
         val p = ThreadPoolExecutor(FILS, FILS, 30, TimeUnit.SECONDS, ArrayBlockingQueue(ATTENTE), ThreadPoolExecutor.DiscardOldestPolicy())
         p.allowCoreThreadTimeOut(true)
         travaux = p
-        lecture = Thread({ lire(t, reveil, p) }, "nguba-vpn").apply { start() }
-        active = true
+        lecture = Thread({ lire(t, reveil, p, voulu.coupure) }, "nguba-vpn").apply { start() }
+        plan = voulu
     }
 
     private fun fermer() {
-        active = false
+        plan = null
         runCatching { arret?.close() }
         arret = null
         lecture?.join(2000)
@@ -111,7 +130,7 @@ class GardeReseau : VpnService() {
         Reseau.enregistrer()
     }
 
-    private fun lire(t: ParcelFileDescriptor, reveil: ParcelFileDescriptor, p: ThreadPoolExecutor) = reveil.use {
+    private fun lire(t: ParcelFileDescriptor, reveil: ParcelFileDescriptor, p: ThreadPoolExecutor, coupure: Boolean) = reveil.use {
         val paquet = ByteArray(TAILLE)
         val attendus = arrayOf(t, reveil).map { d -> StructPollfd().apply { fd = d.fileDescriptor; events = OsConstants.POLLIN.toShort() } }.toTypedArray()
         try {
@@ -124,13 +143,13 @@ class GardeReseau : VpnService() {
                     continue
                 }
                 val n = Os.read(t.fileDescriptor, paquet, 0, paquet.size)
-                if (n > 0) paquet.copyOf(n).let { q -> p.execute { runCatching { traiter(q) } } }
+                if (n > 0 && !coupure) paquet.copyOf(n).let { q -> p.execute { runCatching { traiter(q) } } }
             }
         } catch (e: Exception) {
             Memoire.journal("attention", "Protection réseau interrompue", e.message ?: "")
         }
         // Lecture finie sans qu'on l'ait demandé : rendre aussitôt Internet au téléphone.
-        if (active) principal.post {
+        if (plan != null) principal.post {
             if (tunnel === t) terminer()
         }
     }
@@ -143,21 +162,31 @@ class GardeReseau : VpnService() {
 
     private fun traiter(paquet: ByteArray) {
         val q = Noyau.lire(Noyau.dnsLire(paquet)) as JSONObject? ?: return rendre(Noyau.tcpRefuser(paquet))
-        // Rouvert par l'utilisateur, sous-domaines compris.
-        if (q.getBoolean("block") && Memoire.sitesAutorises.any { q.getString("name").let { n -> n == it || n.endsWith(".$it") } }) q.put("block", false).put("autorise", true)
         // Tant que l'application attend sa réponse, Android sait encore qui a posé la question.
-        val qui = proprietaire(q.getInt("port"))
-        if (q.getBoolean("block")) rendre(Noyau.dnsRefuser(paquet, NOM_INCONNU)) else transmettre(paquet, q)
-        Reseau.noter(qui, q)
+        val qui = proprietaires(q.getInt("port"))
+        val nom = q.getString("name")
+        val motif = when {
+            qui.any(Reseau::coupee) -> "coupure"
+            // Rouvert par l'utilisateur, sous-domaines compris.
+            Memoire.sitesAutorises.any { nom == it || nom.endsWith(".$it") } -> { q.put("autorise", true); "" }
+            q.getBoolean("block") -> q.getJSONObject("known").getString("kind")
+            q.getBoolean("ad") && Memoire.pubs -> "publicite"
+            // Outil de suivi honnête : coupé seulement en sécurité maximale.
+            q.has("known") && Memoire.maximale.isNotEmpty() -> q.getJSONObject("known").getString("kind")
+            else -> ""
+        }
+        q.put("motif", motif)
+        if (motif.isNotEmpty()) rendre(Noyau.dnsRefuser(paquet, NOM_INCONNU)) else transmettre(paquet, q)
+        Reseau.noter(qui.firstOrNull(), q)
     }
 
-    /** Application qui a posé la question depuis ce port ; `null` si Android ne le dit pas. */
-    private fun proprietaire(port: Int): String? {
+    /** Application qui a posé la question depuis ce port, plusieurs si elles partagent leur identité ; aucune si Android ne le dit pas. */
+    private fun proprietaires(port: Int): List<String> {
         val uid = if (Build.VERSION.SDK_INT >= 29) runCatching {
             cm.getConnectionOwnerUid(OsConstants.IPPROTO_UDP, InetSocketAddress(ICI, port), InetSocketAddress(SERVEUR, 53))
         }.getOrDefault(-1) else ancien(port)
-        if (uid < android.os.Process.FIRST_APPLICATION_UID) return null
-        return packageManager.getPackagesForUid(uid)?.firstOrNull()
+        if (uid < android.os.Process.FIRST_APPLICATION_UID) return emptyList()
+        return packageManager.getPackagesForUid(uid)?.toList().orEmpty()
     }
 
     /** Android 8 et 9 : tables du système, lisibles par tous. */
@@ -223,21 +252,32 @@ class GardeReseau : VpnService() {
         private const val REESSAYER = 2
         private const val NOM_INCONNU = 3
 
-        @Volatile var active = false
-            private set
+        /** Travail du tunnel ouvert ; `null` : aucun. */
+        @Volatile private var plan: Plan? = null
+        /** Les connexions sont filtrées. */
+        val active get() = plan?.coupure == false
+        /** Internet est coupé par le bouton « Urgence ». */
+        val coupure get() = plan?.coupure == true
 
         private var service: GardeReseau? = null
 
-        // Sans noyau, aucune question n'aurait de réponse : le tunnel attend son chargement.
-        private fun voulue(c: Context) = NgubaApp.noyauPret && Memoire.reseau && Memoire.garde && prepare(c) == null && Reseau.obstacle() == null
+        private fun voulu(c: Context): Plan? = when {
+            prepare(c) != null -> null
+            // Rien à lire dans le tunnel : ni le noyau ni le réglage du DNS ne comptent.
+            Memoire.urgence != 0L -> Plan(true)
+            // Sans noyau, aucune question n'aurait de réponse : le tunnel attend son chargement.
+            NgubaApp.noyauPret && Memoire.reseau && Memoire.garde && Reseau.obstacle() == null -> Plan(
+                false, Memoire.appsLibres.toSet(), listOf(Memoire.pubs, Memoire.maximale.isNotEmpty(), Memoire.appsCoupees.toSet(), Memoire.sitesAutorises.toSet()))
+            else -> null
+        }
 
         /** Applique le réglage : démarre ou arrête le VPN local. */
         @SuppressLint("VpnServicePolicy")
         fun appliquer(c: Context) {
-            val v = voulue(c)
-            if (v == active) return
+            val v = voulu(c)
+            if (v == plan) return
             // Le service de surveillance est au premier plan : ce démarrage est permis.
-            if (v) runCatching { c.startService(Intent(c, GardeReseau::class.java)) }
+            if (v != null) runCatching { c.startService(Intent(c, GardeReseau::class.java)) }
             else service?.let { s -> s.principal.post(s::terminer) }
         }
     }

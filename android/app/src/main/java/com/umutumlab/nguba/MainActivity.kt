@@ -14,6 +14,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.util.Base64
 import android.view.View
@@ -118,6 +119,13 @@ class MainActivity : Activity() {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             if (i.getBooleanExtra("essai_analyse", false)) Analyse.lancer(true)
             if (i.getBooleanExtra("essai_reseau", false)) activerReseau()
+            if (i.getBooleanExtra("essai_urgence", false)) demanderVpn("refus") { Urgence.commencer(this) }
+            if (i.getBooleanExtra("essai_urgence_fin", false)) Urgence.finir(this)
+            if (i.getBooleanExtra("essai_maximale", false)) demanderVpn("refus") { Maximale.activer(this) }
+            if (i.getBooleanExtra("essai_maximale_fin", false)) Maximale.arreter(this)
+            i.getStringExtra("essai_acces")?.let { l -> l.split('=').let { Memoire.reglerAcces(it[0], it[1]) }; GardeReseau.appliquer(this) }
+            i.getStringExtra("essai_sos")?.let { n -> runCatching { Sos.ajouter("Essai", n) }; Sos.lancer() }
+            if (i.getBooleanExtra("essai_controle", false)) appels.execute { NgubaApp.noyau(); File(filesDir, "controle.txt").writeText(runCatching { "${Controle.faire(this)}\n${Sos.etat()}\n${Banque.etat()}\n${Reseau.resume()}" }.getOrElse { "erreur $it" }) }
             if (i.getBooleanExtra("essai_alarme", false)) AlarmeService.demarrer(this)
             if (i.getBooleanExtra("essai_simulation", false)) { Memoire.photoVoleur = true; AlarmeService.demarrer(this, simulation = true) }
             if (i.getBooleanExtra("essai_photo", false)) Memoire.photoVoleur = true
@@ -249,8 +257,9 @@ class MainActivity : Activity() {
         if (code == DESINSTALLER) desinstallerSuivante()
         if (code == CHOISIR && resultat == RESULT_OK) data?.data?.let(::verifier)
         if (code == ACCORD_VPN) {
-            if (resultat == RESULT_OK) reseauAccorde() else envoyer("bulle", "Sans votre accord, la protection réseau reste arrêtée")
+            if (resultat == RESULT_OK) vpnAccorde() else { envoyer("bulle", apresVpn?.first); apresVpn = null }
         }
+        if (code == PROCHE && resultat == RESULT_OK) data?.data?.let { u -> appels.execute { ajouterProche(u) } }
     }
 
     private fun montrerQr(texte: String) = appels.execute {
@@ -416,7 +425,36 @@ class MainActivity : Activity() {
             "autoriserSite" -> {
                 Memoire.autoriserSite(a.getString("nom"), a.getBoolean("oui"))
                 Memoire.journal(if (a.getBoolean("oui")) "attention" else "ok", "${a.getString("nom")} ${if (a.getBoolean("oui")) "autorisé par vous" else "bloqué de nouveau"}")
+                runOnUiThread { GardeReseau.appliquer(this) }
             }
+            "reglerAcces" -> {
+                val acces = a.getString("acces")
+                require(acces in setOf("libre", "coupe", "protege"))
+                Memoire.reglerAcces(paquet(), acces)
+                val app = Comportements.acteur(paquet()).getString("label")
+                Memoire.journal(if (acces == "protege") "ok" else "attention", when (acces) { "libre" -> "$app laissée hors de la protection réseau"; "coupe" -> "Internet coupé pour $app"; else -> "Réseau de $app remis à la normale" })
+                runOnUiThread { if (acces == "coupe" && !Memoire.reseau) activerReseau() else GardeReseau.appliquer(this) }
+            }
+            "acces" -> return JSONObject().put("acces", Reseau.acces(paquet())).put("active", GardeReseau.active).put("possible", Build.VERSION.SDK_INT >= 29)
+            "urgence" -> return JSONObject().put("depuis", Memoire.urgence).put("coupure", GardeReseau.coupure).put("etapes", JSONArray(Memoire.etapes))
+            "urgenceCommencer" -> runOnUiThread { demanderVpn("Sans votre accord, Nguba ne peut pas couper Internet : mettez le téléphone en mode avion") { Urgence.commencer(this) } }
+            "urgenceFinir" -> runOnUiThread { Urgence.finir(this) }
+            "urgenceEtape" -> Memoire.etapes = Memoire.etapes.toMutableSet().apply { if (a.getBoolean("fait")) add(a.getString("id")) else remove(a.getString("id")) }
+            "maximale" -> runOnUiThread {
+                if (a.getBoolean("oui")) demanderVpn("Sans votre accord, la sécurité maximale ne peut pas protéger le réseau") { Maximale.activer(this) } else Maximale.arreter(this)
+            }
+            "sos" -> return Sos.etat()
+            "sosRegler" -> Sos.regler(a.getString("message"), a.getBoolean("position"))
+            "sosAjouter" -> Sos.ajouter(a.optString("nom"), a.getString("numero"))
+            "sosRetirer" -> Sos.retirer(a.getString("numero"))
+            "sosChoisir" -> runOnUiThread(::choisirProche)
+            "sosLancer" -> if (Sos.direct) Sos.lancer() else {
+                require(Sos.pret) { "Choisissez d'abord un proche" }
+                runOnUiThread { runCatching { startActivity(Sos.aLaMain()) }.onFailure { envoyer("bulle", "Aucune application de messages") } }
+            }
+            "sosAnnuler" -> Sos.annuler()
+            "banque" -> { NgubaApp.noyau(); return Banque.etat() }
+            "controle" -> { NgubaApp.noyau(); return Controle.faire(this) }
             "ecoute" -> { NgubaApp.noyau(); return Telephone.ecoute() }
             "composer" -> runOnUiThread { composer(a.getString("code")) }
             "scannerQr" -> runOnUiThread(::scanner)
@@ -530,6 +568,8 @@ class MainActivity : Activity() {
             "telechargements" -> Memoire.telechargements = v as Boolean
             "comportements" -> Memoire.comportements = v as Boolean
             "reseau" -> { if (v as Boolean) runOnUiThread(::activerReseau) else couperReseau(); return }
+            "pubs" -> { Memoire.pubs = v as Boolean; if (v && !Memoire.reseau) { runOnUiThread(::activerReseau); return } }
+            "alerteBanque" -> { Memoire.alerteBanque = v as Boolean; Comportements.revoir() }
             "nuit" -> Memoire.nuit = v as Boolean
             "economie" -> Memoire.economie = v as Boolean
             "majAuto" -> Memoire.majAuto = v as Boolean
@@ -539,16 +579,43 @@ class MainActivity : Activity() {
     }
 
     /** Demande l'accord d'Android (« Demande de connexion ») s'il n'a pas encore été donné. */
-    private fun activerReseau() {
+    private fun activerReseau() = demanderVpn("Sans votre accord, la protection réseau reste arrêtée", ::reseauAccorde)
+
+    /** Ce qui attend l'accord d'Android, et ce qu'il faut dire en cas de refus. */
+    private var apresVpn: Pair<String, () -> Unit>? = null
+
+    private fun demanderVpn(refus: String, suite: () -> Unit) {
+        apresVpn = refus to suite
         val accord = try {
             VpnService.prepare(this)
         } catch (e: Exception) {
             null
         }
-        if (accord == null) reseauAccorde() else runCatching {
+        if (accord == null) vpnAccorde() else runCatching {
             @Suppress("DEPRECATION")
             startActivityForResult(accord, ACCORD_VPN)
         }.onFailure { envoyer("bulle", "Ce téléphone ne permet pas la protection réseau") }
+    }
+
+    private fun vpnAccorde() {
+        apresVpn?.second?.invoke()
+        apresVpn = null
+        envoyer("retour")
+    }
+
+    private fun choisirProche() {
+        // L'utilisateur montre un seul contact : Nguba n'a pas accès aux autres.
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI), PROCHE) }.onFailure { envoyer("bulle", "Aucune application de contacts : tapez le numéro") }
+    }
+
+    private fun ajouterProche(u: Uri) {
+        val colonnes = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
+        val r = runCatching {
+            contentResolver.query(u, colonnes, null, null, null)!!.use { check(it.moveToFirst()); Sos.ajouter(it.getString(0).orEmpty(), it.getString(1).orEmpty()) }
+        }
+        envoyer("bulle", r.fold({ "Proche ajouté" }, { it.message ?: "Contact illisible : tapez le numéro" }))
+        envoyer("retour")
     }
 
     private fun reseauAccorde() {
@@ -557,7 +624,6 @@ class MainActivity : Activity() {
         Memoire.garde = true
         Memoire.journal("ok", "Protection réseau activée", "Les serveurs d'espions et de virus connus sont bloqués.")
         GardeService.appliquer(this)
-        envoyer("retour")
     }
 
     private fun couperReseau() {
@@ -583,7 +649,8 @@ class MainActivity : Activity() {
             .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
             .put("derniereMaj", Memoire.derniereMaj).put("nouvelleVersion", nouvelleVersion())
             .put("coffreOuvert", Coffre.ouvert).put("motsOuverts", Mots.ouvert).put("alarme", AlarmeService.etat).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
-            .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
+            .put("urgence", Memoire.urgence).put("maximale", Memoire.maximale.isNotEmpty()).put("sosPret", Sos.pret)
+            .put("reglages", JSONObject().put("pubs", Memoire.pubs).put("alerteBanque", Memoire.alerteBanque).put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
                 .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("nuit", Memoire.nuit).put("economie", Memoire.economie).put("theme", Memoire.theme))
             .put("autorisations", JSONObject()
                 .put("fichiers", Analyse.accesFichiers()).put("utilisation", Comportements.accesUtilisation())
@@ -659,6 +726,7 @@ class MainActivity : Activity() {
             "reseau" -> Settings.ACTION_WIRELESS_SETTINGS
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
             "mobile" -> Settings.ACTION_NETWORK_OPERATOR_SETTINGS
+            "avion" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
             "vpn" -> Settings.ACTION_VPN_SETTINGS
             "sources" -> Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
             else -> Settings.ACTION_SETTINGS
@@ -678,6 +746,7 @@ class MainActivity : Activity() {
         private const val DESINSTALLER = 16
         private const val ARCHIVER = 17
         private const val REPRENDRE = 18
+        private const val PROCHE = 19
         /** Renvoi d'appel : voir s'il existe, puis tout annuler. */
         private val CODES = setOf("*#21#", "*#62#", "##002#")
     }

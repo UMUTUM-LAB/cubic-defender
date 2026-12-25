@@ -33,7 +33,10 @@ object Reseau {
 
     /* ---------- serveurs contactés ---------- */
 
-    private class Serveur(var fois: Int, var date: Long, var bloque: Boolean, var famille: JSONObject?)
+    private class Serveur(var fois: Int, var date: Long, var bloque: Boolean, var famille: JSONObject?, var pub: Boolean) {
+        /** Dernier ajout aux chiffres du jour. */
+        var compte = 0L
+    }
 
     /** Application (vide : inconnue) → serveur → relevé. */
     private val releves: MutableMap<String, MutableMap<String, Serveur>> by lazy(::charger)
@@ -50,7 +53,7 @@ object Reseau {
             for (s in l.keys()) {
                 val x = l.getJSONObject(s)
                 if (x.getLong("date") < limite) continue
-                m.getOrPut(p, ::mutableMapOf)[s] = Serveur(x.getInt("fois"), x.getLong("date"), x.optBoolean("bloque"), x.optJSONObject("famille"))
+                m.getOrPut(p, ::mutableMapOf)[s] = Serveur(x.getInt("fois"), x.getLong("date"), x.optBoolean("bloque"), x.optJSONObject("famille"), x.optBoolean("pub"))
             }
         }
         return m
@@ -60,7 +63,7 @@ object Reseau {
         val j = JSONObject()
         for ((p, l) in releves) {
             val o = JSONObject()
-            for ((s, x) in l) o.put(s, JSONObject().put("fois", x.fois).put("date", x.date).put("bloque", x.bloque).putOpt("famille", x.famille))
+            for ((s, x) in l) o.put(s, JSONObject().put("fois", x.fois).put("date", x.date).put("bloque", x.bloque).put("pub", x.pub).putOpt("famille", x.famille))
             j.put(p, o)
         }
         return j
@@ -71,19 +74,26 @@ object Reseau {
         val nom = q.getString("name")
         val famille = q.optJSONObject("known")
         val maintenant = System.currentTimeMillis()
+        val motif = q.getString("motif")
         synchronized(this) {
             val l = releves.getOrPut(paquet ?: "", ::mutableMapOf)
-            val s = l.getOrPut(nom) { Serveur(0, 0, false, famille) }
+            val s = l.getOrPut(nom) { Serveur(0, 0, false, famille, false) }
             // Le téléphone pose deux questions par visite (IPv4 et IPv6) : une seule est comptée.
             if (maintenant - s.date > 2000) s.fois++
             s.date = maintenant
-            s.bloque = q.getBoolean("block")
+            // Une application bloquée redemande sans cesse : ses essais rapprochés comptent pour un.
+            if (maintenant - s.compte > 30_000) {
+                s.compte = maintenant
+                Compteurs.noter(paquet ?: "", motif)
+            }
+            s.bloque = motif.isNotEmpty()
+            s.pub = q.getBoolean("ad")
             s.famille = famille
             if (l.size > SERVEURS_MAX) l.entries.filter { it.value.famille == null }.minByOrNull { it.value.date }?.let { l.remove(it.key) }
             modifie = true
             if (famille != null || maintenant - ecritLe > 60_000) enregistrer()
         }
-        if (famille != null && !q.optBoolean("autorise")) signaler(paquet, nom, q.getBoolean("block"), famille)
+        if (famille != null && !q.optBoolean("autorise")) signaler(paquet, nom, motif.isNotEmpty(), famille)
     }
 
     @Synchronized fun enregistrer() {
@@ -94,10 +104,24 @@ object Reseau {
         releves.values.forEach { l -> l.values.removeAll { it.date < limite } }
         releves.values.removeAll { it.isEmpty() }
         runCatching { Memoire.retenirReseau(json()) }
+        runCatching { Compteurs.enregistrer() }
+    }
+
+    /** Privée d'Internet par l'utilisateur, ou suspecte en sécurité maximale. */
+    fun coupee(paquet: String): Boolean = paquet in Memoire.appsCoupees ||
+        Memoire.maximale.isNotEmpty() && paquet !in Memoire.confiance && Memoire.rapport(paquet)?.optJSONObject("rapport")?.optString("level") in setOf("suspect", "malveillant")
+
+    /** Réglage d'Internet d'une application : `libre`, `coupe`, `suspecte` ou `protege`. */
+    fun acces(paquet: String) = when {
+        paquet in Memoire.appsLibres -> "libre"
+        paquet in Memoire.appsCoupees -> "coupe"
+        coupee(paquet) -> "suspecte"
+        else -> "protege"
     }
 
     @Synchronized fun effacer() {
         releves.clear()
+        Compteurs.effacer()
         Memoire.retenirReseau(JSONObject())
     }
 
@@ -141,13 +165,15 @@ object Reseau {
         synchronized(this) {
             for ((p, l) in releves.entries.sortedByDescending { e -> e.value.values.maxOf { it.date } }) {
                 applications.put(JSONObject().put("package", p).put("label", if (p.isEmpty()) "" else nom(p))
-                    .put("date", l.values.maxOf { it.date })
+                    .put("date", l.values.maxOf { it.date }).put("acces", acces(p))
                     .put("serveurs", JSONArray(l.entries.sortedByDescending { it.value.date }.map { (s, x) ->
-                        JSONObject().put("nom", s).put("autorise", s in autorises).put("fois", x.fois).put("date", x.date).put("bloque", x.bloque).putOpt("famille", x.famille)
+                        JSONObject().put("nom", s).put("autorise", s in autorises).put("fois", x.fois).put("date", x.date).put("bloque", x.bloque).put("pub", x.pub).putOpt("famille", x.famille)
                     })))
             }
         }
-        return JSONObject().put("active", GardeReseau.active).put("obstacle", obstacle() ?: JSONObject.NULL)
+        val reglees = (Memoire.appsLibres + Memoire.appsCoupees).filter { runCatching { ctx.packageManager.getApplicationInfo(it, 0) }.isSuccess }
+        return JSONObject().put("active", GardeReseau.active).put("coupure", GardeReseau.coupure).put("jours", Compteurs.jours(::nom))
+            .put("reglees", JSONArray(reglees.map { JSONObject().put("package", it).put("label", nom(it)).put("acces", acces(it)) })).put("obstacle", obstacle() ?: JSONObject.NULL)
             .put("teste", essai?.let { it.first == reseauReel() } == true)
             .put("identifiable", Build.VERSION.SDK_INT >= 29).put("autorisee", VpnService.prepare(ctx) == null)
             .put("liaison", Noyau.objet(Noyau.liaison(liaison().toString()))).put("applications", applications)

@@ -41,6 +41,7 @@ class GardeService : Service() {
                 Intent.ACTION_PACKAGE_ADDED -> Analyse.nouvelleApplication(p, remplacement)
                 Intent.ACTION_PACKAGE_REMOVED -> if (!remplacement) { Memoire.oublier(p); Alertes.retirer(c, p) }
             }
+            Comportements.revoir()
             if (!remplacement || i.action == Intent.ACTION_PACKAGE_ADDED) releves.execute { runCatching { Historique.relever() } }
         }
     }
@@ -80,6 +81,7 @@ class GardeService : Service() {
         surveillerTelechargements()
         Reseau.surveiller()
         GardeReseau.appliquer(this)
+        Urgence.rappeler(this)
         if (Memoire.comportements) Comportements.demarrer(this) else Comportements.arreter()
         return START_STICKY
     }
@@ -190,6 +192,7 @@ class TacheQuotidienne : JobService() {
                 }
             }
             runCatching { Telephone.bilan() }
+            runCatching { NgubaApp.noyau(); Controle.verifier(this) }
             // Inutile juste après une analyse complète, comme celle de la nuit.
             if (Memoire.garde && !Analyse.completeRecente()) Analyse.lancer(complete = false, automatique = true)
             // L'analyse est la tâche suivante de la même file : la fin est annoncée après elle.

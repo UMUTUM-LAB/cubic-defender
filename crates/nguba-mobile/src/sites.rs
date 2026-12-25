@@ -1,6 +1,8 @@
 //! Sites d'arnaque connus (hameçonnage). Seule une empreinte de chaque domaine
 //! est gardée : la liste entière tient dans 2 Mo.
 //! Liste intégrée, remplaçable par une version plus récente signée par NGUBA.
+//!
+//! Les serveurs de publicité et de suivi sont rangés de la même façon, à part.
 
 use nguba_engine::bundle;
 use sha2::{Digest, Sha256};
@@ -12,6 +14,8 @@ use std::path::Path;
 const FILE: &str = "sites-arnaque.bin";
 const SIG: &str = "sites-arnaque.bin.sig";
 const MAGIC: &[u8] = b"NGSITES1";
+/// Différente, pour qu'une liste ne soit jamais prise pour l'autre.
+const ADS_MAGIC: &[u8] = b"NGPUBS_1";
 const HEADER: usize = 16;
 /// Octets gardés par empreinte : une confusion sur 2,9 millions de questions.
 const LEN: usize = 5;
@@ -22,10 +26,10 @@ pub struct Sites {
 }
 
 impl Sites {
-    fn parse(data: Cow<'static, [u8]>) -> io::Result<Self> {
+    fn parse(data: Cow<'static, [u8]>, magic: &[u8]) -> io::Result<Self> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "liste de sites illisible");
         let body = data.get(HEADER..).ok_or_else(invalid)?;
-        if !data.starts_with(MAGIC) || body.len() % LEN != 0 || !body.as_chunks::<LEN>().0.is_sorted() {
+        if !data.starts_with(magic) || body.len() % LEN != 0 || !body.as_chunks::<LEN>().0.is_sorted() {
             return Err(invalid());
         }
         let version = u64::from_le_bytes(data[8..HEADER].try_into().expect("longueur fixe"));
@@ -33,7 +37,12 @@ impl Sites {
     }
 
     pub fn embedded() -> Self {
-        Self::parse(Cow::Borrowed(include_bytes!("../indicators/sites-arnaque.bin"))).expect("liste intégrée invalide")
+        Self::parse(Cow::Borrowed(include_bytes!("../indicators/sites-arnaque.bin")), MAGIC).expect("liste intégrée invalide")
+    }
+
+    /// Serveurs de publicité et de suivi ; la liste change avec chaque version de Nguba.
+    pub fn ads() -> Self {
+        Self::parse(Cow::Borrowed(include_bytes!("../indicators/pubs.bin")), ADS_MAGIC).expect("liste intégrée invalide")
     }
 
     /// La plus récente entre la liste intégrée et celle installée, revérifiée à chaque chargement.
@@ -43,7 +52,7 @@ impl Sites {
             let b = fs::read(data_dir.join(FILE)).ok()?;
             let sig = fs::read_to_string(data_dir.join(SIG)).ok()?;
             bundle::verify_detached_with(&b, &sig, bundle::PUBLIC_KEY_HEX).ok()?;
-            Self::parse(b.into()).ok()
+            Self::parse(b.into(), MAGIC).ok()
         };
         match installed() {
             Some(i) if i.version > own.version => i,
@@ -53,7 +62,7 @@ impl Sites {
 
     pub fn install(data_dir: &Path, bytes: &[u8], sig: &str) -> io::Result<u64> {
         bundle::verify_detached_with(bytes, sig, bundle::PUBLIC_KEY_HEX)?;
-        let v = Self::parse(bytes.to_vec().into())?.version;
+        let v = Self::parse(bytes.to_vec().into(), MAGIC)?.version;
         if v > Self::load(data_dir).version {
             let tmp = data_dir.join("sites-arnaque.tmp");
             fs::write(&tmp, bytes)?;
@@ -86,7 +95,7 @@ impl Sites {
         false
     }
 
-    /// `host` ou l'un de ses domaines parents est-il un site d'arnaque connu ?
+    /// `host` ou l'un de ses domaines parents est-il dans la liste ?
     pub fn contains(&self, host: &str) -> bool {
         let host = host.trim_matches('.').to_ascii_lowercase();
         let mut h = host.as_str();
@@ -116,12 +125,29 @@ mod tests {
     }
 
     #[test]
+    fn ads_are_known_and_useful_servers_are_not() {
+        let s = Sites::ads();
+        assert!(s.len() > 20_000);
+        for ad in ["ad.doubleclick.net", "app-measurement.com", "an.facebook.com", "googleads.g.doubleclick.net", "ads.mopub.com", "adservice.google.cm", "analytics.tiktok.com"] {
+            assert!(s.contains(ad), "{ad}");
+        }
+        for good in [
+            "graph.instagram.com", "graph.facebook.com", "www.facebook.com", "g.whatsapp.net", "web.telegram.org", "play.googleapis.com", "fcm.googleapis.com", "accounts.google.com",
+            "www.youtube.com", "i.ytimg.com", "api.twitter.com", "orange.cm", "mtn.cm", "api.maxit.orange.com", "ecobank.com", "paypal.com", "account.xiaomi.com", "sec.intl.miui.com",
+            "h.online-metrix.net", "onesignal.com", "wa.me", "cloudfront.net", "s3.amazonaws.com", "github.com", "com", "",
+        ] {
+            assert!(!s.contains(good), "{good}");
+        }
+    }
+
+    #[test]
     fn broken_or_unsigned_lists_are_refused() {
-        assert!(Sites::parse(Cow::Borrowed(b"NGSITES1")).is_err());
+        assert!(Sites::parse(Cow::Borrowed(b"NGSITES1"), MAGIC).is_err());
         let mut l = [MAGIC, &1u64.to_le_bytes(), &[2; LEN], &[1; LEN]].concat();
-        assert!(Sites::parse(l.clone().into()).is_err());
+        assert!(Sites::parse(l.clone().into(), MAGIC).is_err());
         l.truncate(HEADER + LEN);
-        assert_eq!(Sites::parse(l.clone().into()).unwrap().len(), 1);
+        assert_eq!(Sites::parse(l.clone().into(), MAGIC).unwrap().len(), 1);
+        assert!(Sites::parse(l.clone().into(), ADS_MAGIC).is_err());
         let d = tempfile::tempdir().unwrap();
         assert!(Sites::install(d.path(), &l, &"00".repeat(64)).is_err());
         assert!(!d.path().join(FILE).exists());

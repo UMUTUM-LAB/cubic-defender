@@ -3,6 +3,17 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.32.0 — 25/12/2026 — Réseau et urgence sur Android
+
+- **Bouton « Urgence »** : coupe Internet pour toutes les applications sauf Nguba, lance une analyse complète, puis guide pas à pas (banque, droits dangereux, renvois d'appel, mots de passe). Les appels et les SMS marchent toujours.
+- **SOS par SMS** : message de détresse à cinq proches au plus, avec la dernière position connue puis une position précise, après cinq secondes pour annuler. Le résultat de chaque envoi est affiché. Sans le module Nguba SMS, l'application de messages s'ouvre avec le texte prêt.
+- **Sécurité maximale** : toutes les protections d'un coup, applications suspectes privées d'Internet, puis retour aux réglages d'avant.
+- **Publicités et traqueurs** : 24 000 serveurs bloqués au choix (listes d'AdAway, d'Anudeep ND et de Steven Black). Chaque serveur peut être rouvert.
+- **Internet par application** : protégée, coupée (Android 10 et plus) ou laissée hors protection. Une application qui connaît déjà l'adresse de ses serveurs peut échapper à la coupure.
+- **Graphiques** : connexions bloquées par jour, par menace et par application, sur 7 ou 30 jours.
+- **Banque ouverte** : alerte si une application douteuse peut s'afficher par-dessus ou lire l'écran.
+- **Contrôle de Nguba** : signature et empreinte de l'APK installée ; une autre application qui se présente comme Nguba est signalée.
+
 ## 0.31.0 — 25/12/2026 — Mots de passe et coffre sur Android
 
 - **Gestionnaire de mots de passe** : comptes chiffrés dans le téléphone (XChaCha20-Poly1305, Argon2id) et ouverts par un seul mot de passe principal, ou par l'empreinte (Android 10 et plus). Générateur, cinq anciens mots de passe gardés par compte, copie effacée du presse-papiers après 45 secondes.

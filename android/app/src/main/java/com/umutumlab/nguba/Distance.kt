@@ -107,6 +107,7 @@ class Relais : ContentProvider() {
         when (methode) {
             "sms" -> runCatching { Distance.sms(texte.orEmpty(), extra?.getString("de").orEmpty()) }
                 .onFailure { Memoire.journal("attention", "SMS non vérifié", it.message ?: "") }
+            "sos" -> Sos.nouvelle(extra ?: return null)
             "position" -> Handler(Looper.getMainLooper()).post { Distance.fini(extra?.getBoolean("envoyee") == true, texte.orEmpty()) }
         }
         return null

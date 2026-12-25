@@ -21,6 +21,10 @@ object Noyau {
     @JvmStatic external fun annuler()
     @JvmStatic external fun bilan(etat: String): String
     @JvmStatic external fun comportement(genre: String, faits: String): String
+    @JvmStatic external fun controle(faits: String): String
+    @JvmStatic external fun banques(applications: String): String
+    @JvmStatic external fun guetteurs(droits: String): String
+    @JvmStatic external fun banqueOuverte(banque: String, guetteurs: String): String
     @JvmStatic external fun ecoute(faits: String): String
     @JvmStatic external fun liaison(faits: String): String
     @JvmStatic external fun dnsLire(paquet: ByteArray): String

@@ -3,7 +3,7 @@
 
 use crate::passwords::{self, Book, Target};
 use crate::vault::Vault;
-use crate::{app::Context, behavior, calls, device, guard, network, qr, release, sms, wiretap, Core};
+use crate::{app::Context, bank, behavior, calls, device, guard, network, own, qr, release, sms, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
@@ -99,6 +99,30 @@ export!(Java_com_umutumlab_nguba_Noyau_comportement(env, kind: JString<'l>, fact
         "contact" => Ok(behavior::contact(&serde_json::from_str(&f).map_err(err)?)),
         k => Err(format!("comportement inconnu : {k}")),
     }
+});
+
+// Contrôle de notre propre APK.
+export!(Java_com_umutumlab_nguba_Noyau_controle(env, facts: JString<'l>) {
+    let f: own::Facts = serde_json::from_str(&text(env, &facts)?).map_err(err)?;
+    own::check(&f).map_err(err)
+});
+
+// Parmi des applications, celles d'une banque ou d'un portefeuille.
+export!(Java_com_umutumlab_nguba_Noyau_banques(env, apps: JString<'l>) {
+    let l: Vec<behavior::Actor> = serde_json::from_str(&text(env, &apps)?).map_err(err)?;
+    Ok(l.iter().filter(|a| bank::is_bank(&a.package, &a.label)).map(|a| a.package.clone()).collect::<Vec<_>>())
+});
+
+// Applications douteuses qui peuvent recouvrir l'écran ou le lire.
+export!(Java_com_umutumlab_nguba_Noyau_guetteurs(env, holders: JString<'l>) {
+    let l: Vec<guard::Holder> = serde_json::from_str(&text(env, &holders)?).map_err(err)?;
+    Ok(bank::watchers(&l))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_banqueOuverte(env, bank: JString<'l>, watchers: JString<'l>) {
+    let b = text(env, &bank)?;
+    let l: Vec<bank::Watcher> = serde_json::from_str(&text(env, &watchers)?).map_err(err)?;
+    Ok(bank::opened(&b, &l))
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_ecoute(env, facts: JString<'l>) {

@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "nguba"
-include(":app", ":sms", ":leurre")
+include(":app", ":sms", ":leurre", ":banque")

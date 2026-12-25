@@ -1,0 +1,74 @@
+# Domaines présents dans les listes de publicités, mais utiles à un vrai service.
+# Bloquer un domaine bloque ses sous-domaines : un site, un magasin ou un service
+# de connexion ne doit jamais figurer dans la liste de Nguba.
+
+# Font marcher une application ou un site
+graph.instagram.com
+cdns.gigya.com
+tiqcdn.com
+s.zkcdn.net
+uapi.adrise.tv
+manifest.auditude.com
+servicelayer.king.com
+ecommerce.iap.unity3d.com
+events.iap.unity3d.com
+config.uca.cloud.unity3d.com
+imwx.com
+yandex.st
+geoplugin.net
+extreme-ip-lookup.com
+yotpo.com
+unifiedlayer.com
+stun.services.mozilla.com
+ultimedia.com
+voodoo.io
+ximad.com
+
+# Contrôle antifraude des banques et des paiements
+online-metrix.net
+fpjscdn.net
+sentry.pay.xiaomi.com
+
+# Liens qui ouvrent la bonne page d'une application
+onelink.me
+bnc.lt
+app.link
+smart.link
+branch.io
+adj.st
+found.ee
+
+# Notifications des applications
+onesignal.com
+pushwoosh.com
+getui.com
+igexin.com
+register.xmpush.xiaomi.com
+batch.com
+leanplum.com
+exacttargetapis.com
+
+# Vrais sites et vraies entreprises
+marketingplatform.google.com
+ads.google.com
+ads.pinterest.com
+ads.tiktok.com
+advertising.amazon.com
+advertising.amazon.in
+bingads.microsoft.com
+corp.sts.microsoft.com
+corpext.msitadfs.glbdns2.microsoft.com
+diagnostics.support.microsoft.com
+gemini.yahoo.com
+joinhoney.com
+mywot.com
+polldaddy.com
+schibsted.com
+schibsted.io
+ziffdavis.com
+sportsinteraction.com
+stripchat.com
+camsoda.com
+statcounter.com
+uceprotect.net
+unimhk.com

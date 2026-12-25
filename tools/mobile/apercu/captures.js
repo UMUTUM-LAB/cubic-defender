@@ -31,6 +31,11 @@ const VUES = [
   ['51-mot', 'alerte', 'cobalt', 'mot', 'a', () => document.querySelectorAll('.carte .btn')[0].click()], ['52-mot-faible', 'alerte', 'clair', 'mot', 'c'], ['53-compte', 'alerte', 'cobalt', 'compte', 'a'],
   ['54-principal', 'alerte', 'violet', 'principal'], ['55-sauvegarde', 'alerte', 'cobalt', 'sauvegarde'], ['56-coffre-autre', 'alerte', 'cobalt', 'coffre-autre'],
   ['57-element-versions', 'alerte', 'cobalt', 'element', { id: '2', group: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 840e3, added: 1766500000 }],
+  ['58-urgence', 'ok', 'cobalt', 'urgence'], ['59-urgence-etapes', 'analyse', 'cobalt', 'urgence'], ['60-securite-maximale', 'ok', 'cobalt', 'maximale'], ['61-securite-maximale-active', 'alerte', 'clair', 'maximale'],
+  ['62-chiffres', 'alerte', 'cobalt', 'chiffres', undefined, () => document.querySelectorAll('.zone')[4].dispatchEvent(new MouseEvent('click'))], ['63-chiffres-30-jours', 'alerte', 'clair', 'chiffres', undefined, () => { periode = 30; dessiner(); }],
+  ['64-acces-internet', 'alerte', 'cobalt', 'internet', { package: 'com.exemple.jeu', label: 'Jeu gratuit' }], ['65-acces-ancien-android', 'ok', 'clair', 'internet', { package: 'com.exemple.jeu', label: 'Jeu gratuit' }],
+  ['66-sos-a-preparer', 'ok', 'cobalt', 'sos'], ['67-sos-envoye', 'alerte', 'cobalt', 'sos'], ['68-sos-compte', 'acces', 'violet', 'sos'], ['69-sos-numero', 'ok', 'cobalt', 'sos-numero'],
+  ['70-controle', 'ok', 'cobalt', 'controle'], ['71-controle-danger', 'alerte', 'cobalt', 'controle'], ['72-serveur-publicite', 'alerte', 'cobalt', 'serveur', { nom: 'pub.exemple.net', pub: true }], ['73-serveurs-meteo', 'alerte', 'cobalt', 'serveurs', 'com.exemple.meteo'],
   ['46-note-claire', 'ok', 'clair', 'telephone'], ['47-reglages-haut', 'ok', 'cobalt', 'reglages'],
 ];
 (async () => {

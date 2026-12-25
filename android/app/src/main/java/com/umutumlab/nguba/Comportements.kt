@@ -116,6 +116,7 @@ object Comportements {
         ctx.getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(ecouteMicro)
         poste.removeCallbacksAndMessages(null)
         poste.post {
+            Banque.arreter(poste)
             cameras.clear()
             camera = null
             micros.clear()
@@ -221,6 +222,7 @@ object Comportements {
         try {
             NgubaApp.noyau()
             droits()
+            h?.let(Banque::revoir)
             for ((paquet, octets) in envois()) {
                 val v = Noyau.lire(Noyau.comportement("envoi", JSONObject().put("app", acteur(paquet)).put("bytes", octets).toString())) as JSONObject? ?: continue
                 // Le total bouge à chaque relevé : une seule ligne par application et par jour.
@@ -269,10 +271,16 @@ object Comportements {
     }
 
     /** Pour l'écran « Mes comptes » : qui peut lire les codes ou l'écran. */
-    fun comptes(): JSONArray {
+    fun comptes(): JSONArray = Noyau.liste(Noyau.comptes(titulaires().toString()))
+
+    /** Chaque application ajoutée avec ses droits sensibles. */
+    fun titulaires(): JSONArray {
         val d = releverDroits()
-        return Noyau.liste(Noyau.comptes(JSONArray(d.keys().asSequence().map { JSONObject().put("app", acteur(it)).put("rights", d.getJSONArray(it)) }.toList()).toString()))
+        return JSONArray(d.keys().asSequence().map { JSONObject().put("app", acteur(it)).put("rights", d.getJSONArray(it)) }.toList())
     }
+
+    /** Relève les droits sans attendre le prochain tour : nouvelle application, réglage changé. */
+    fun revoir() { h?.post(::releverSansRisque) }
 
     /** Applications inscrites dans un réglage du système (« paquet/service:paquet/service »). */
     fun composants(reglage: String): Set<String> = runCatching { Settings.Secure.getString(ctx.contentResolver, reglage) }.getOrNull()

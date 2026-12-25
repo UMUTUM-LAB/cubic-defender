@@ -28,7 +28,7 @@ const donnees = {
     { genre: 'micro', level: 'danger', date: T - 3e5, duree: 754e3, title: 'Sync Services utilise le micro en cachette', detail: 'Application jugée dangereuse ou suspecte par Nguba, active sans être à l\'écran.', packages: ['com.exemple.espion'] }] },
   reseau: { active: true, identifiable: true, obstacle: null, autorisee: true, liaison: { level: 'attention', title: 'Wi-Fi ouvert, sans mot de passe', detail: 'Ce réseau n\'a pas de mot de passe : une personne proche peut voir quels sites vous visitez, ou imiter ce réseau. Pour la banque et le mobile money, préférez les données mobiles.' }, applications: [
     { package: 'com.exemple.espion', label: 'Sync Services', date: T - 6e4, serveurs: [{ nom: 'panel.espion.example', fois: 14, date: T - 6e4, bloque: true, famille: { family: 'Exemple', kind: 'espion', du: 'du logiciel espion Exemple' } }, { nom: 'cdn.exemple.net', fois: 2, date: T - 9e5, bloque: false }] },
-    { package: 'com.exemple.meteo', label: 'Météo', date: T - 3e5, serveurs: ['api.meteo.example', 'images.meteo.example', 'pub.exemple.net'].map((nom, i) => ({ nom, fois: 9 - i, date: T - 3e5, bloque: false })) },
+    { package: 'com.exemple.meteo', label: 'Météo', date: T - 3e5, serveurs: ['api.meteo.example', 'images.meteo.example', 'pub.exemple.net'].map((nom, i) => ({ nom, fois: 9 - i, date: T - 3e5, bloque: i === 2, pub: i === 2 })) },
     { package: '', label: '', date: T - 5e5, serveurs: [{ nom: 'heure.exemple.net', fois: 1, date: T - 5e5, bloque: false }] }] },
   message: { level: 'danger', title: 'Très probablement une arnaque', advice: 'N\'ouvrez pas le lien, ne répondez pas et supprimez le message. Si vous avez déjà donné un code, prévenez tout de suite votre banque ou votre opérateur.', hosts: ['orange-money-promo.example'], reasons: [
     { level: 'danger', text: 'orange-money-promo.example est un site d\'arnaque connu.' }, { level: 'attention', text: 'Il annonce un gain. On ne gagne pas à un jeu auquel on n\'a pas joué.' }] },
@@ -80,12 +80,25 @@ donnees.historique = [
   { package: 'com.exemple.jeu', label: 'Jeu gratuit', genre: 'supprimee', version: '1.0', origine: '', date: T - 2e8 },
   { package: 'com.exemple.meteo', label: 'Météo', genre: 'maj', version: '7.3', origine: '', date: T - 8e6 }];
 donnees.bilan.courbe = cas === 'ok' ? [52, 52, 60, 60, 60, 75, 75, 70, 70, 70].map((score, i) => ({ jour: new Date(T - (9 - i) * 864e5).toISOString().slice(0, 10), score })) : [];
+const parJour = i => ({ jour: new Date(T - (12 - i) * 864e5).toISOString().slice(0, 10), contacts: 340 + i * 37 % 210, motifs: { publicite: 40 + i * 53 % 120, arnaque: i % 5 ? 0 : 2, espion: i > 9 ? 6 : 0, coupure: i > 7 ? 11 : 0 },
+  applications: [{ package: 'com.exemple.jeu', label: 'Jeu gratuit', contacts: 120, bloques: 30 + i * 41 % 90 }, { package: 'com.exemple.meteo', label: 'Météo', contacts: 80, bloques: 14 }, { package: 'com.exemple.espion', label: 'Sync Services', contacts: 20, bloques: i > 9 ? 6 : 0 }, { package: '', label: '', contacts: 60, bloques: 0 }] });
+Object.assign(donnees.reseau, { coupure: false, jours: cas === 'ok' ? [] : Array.from({ length: 13 }, (_, i) => parJour(i)),
+  reglees: cas === 'alerte' ? [{ package: 'com.exemple.jeu', label: 'Jeu gratuit', acces: 'coupe' }, { package: 'com.exemple.radio', label: 'Radio', acces: 'libre' }] : [] });
+donnees.acces = { acces: cas === 'alerte' ? 'coupe' : 'protege', active: true, possible: cas !== 'ok' };
+donnees.urgence = { depuis: etatUrgence(), coupure: true, etapes: ['banque'] };
+function etatUrgence() { return cas === 'ok' ? 0 : T - 2e5; }
+donnees.sos = { message: 'J\'ai besoin d\'aide. Appelez-moi, et prévenez les secours si je ne réponds pas.', position: true, max: 5, direct: cas === 'alerte', envoi: false, reste: cas === 'acces' ? 4200 : 0, module: { position: cas === 'alerte' },
+  proches: cas === 'ok' ? [] : [{ nom: 'Maman', numero: '+237699000000' }, { nom: '', numero: '+237677000000' }], resultats: cas === 'alerte' ? [{ nom: 'Maman', numero: '+237699000000', envoye: true, detail: '' }, { nom: '', numero: '+237677000000', envoye: false, detail: 'Pas de réseau mobile' }] : [] };
+donnees.banque = { active: true, acces: cas === 'alerte', surveillance: true, banques: cas === 'alerte' ? ['Ma banque', 'Mobile Money'] : [] };
+donnees.controle = cas === 'alerte' ? { level: 'danger', title: 'Cette Nguba n\'est pas l\'originale', detail: 'Elle est signée par quelqu\'un d\'autre : elle a pu être modifiée. Désinstallez-la, puis reprenez l\'APK auprès de sa vraie source.', sha256: 'c0ffee'.repeat(10) + 'abcd', cert: 'ab12'.repeat(16) }
+  : { level: 'ok', title: 'Nguba est intacte', detail: 'Cette application est signée par la clé de Nguba. Android refuse d\'installer une copie modifiée qui garderait cette signature.', sha256: 'c0ffee'.repeat(10) + 'abcd', cert: '203d72275074fa6c1be0a3a95d73443142112fb4361cf70ed493adab278d982e' };
 const etatFictif = {
-  nouvelleVersion: cas === 'acces' ? { version: '0.32.0', url: 'https://github.com/UMUTUM-LAB/cubic-defender-updates', notes: 'Protection réseau et bouton d\'urgence.' } : null,
-  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.31.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
+  nouvelleVersion: cas === 'acces' ? { version: '0.33.0', url: 'https://github.com/UMUTUM-LAB/cubic-defender-updates', notes: 'Protection réseau et bouton d\'urgence.' } : null,
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401, ads: 24090 }, version: '0.32.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
   derniereAnalyse: { date: T - 2e5, complete: true, arretee: false, duree: 74e3, inchanges: 389, alertes: cas === 'alerte' ? 3 : 0, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
-  reglages: { garde: true, telechargements: true, comportements: true, nuit: true, economie: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
+  urgence: cas === 'analyse' ? T - 2e5 : 0, maximale: cas === 'alerte', sosPret: cas !== 'ok',
+  reglages: { pubs: cas === 'alerte', alerteBanque: true, garde: true, telechargements: true, comportements: true, nuit: true, economie: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },
 };
 window.Pont = { appeler(id, nom, args) {
   const a = JSON.parse(args);
