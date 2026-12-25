@@ -8,13 +8,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io;
+use std::sync::OnceLock;
 
 /// Empreinte SHA-256 du certificat qui signe toutes les versions publiées.
 pub const CERT: &str = "203d72275074fa6c1be0a3a95d73443142112fb4361cf70ed493adab278d982e";
 const PACKAGE: &str = "com.umutumlab.nguba";
 
+/// Certificat de la version d'essai en marche : ses copies ne sont pas des imitations.
+static TRIAL: OnceLock<String> = OnceLock::new();
+
 pub fn ours(cert: &[u8]) -> bool {
-    hex::encode(Sha256::digest(cert)) == CERT
+    let c = hex::encode(Sha256::digest(cert));
+    c == CERT || TRIAL.get() == Some(&c)
 }
 
 /// L'application se présente-t-elle comme Nguba ? `label` en minuscules.
@@ -51,6 +56,9 @@ pub fn check(f: &Facts) -> io::Result<Check> {
     let (level, title, detail) = if good(&inside) && good(&f.certs) {
         ("ok", "Nguba est intacte", "Cette application est signée par la clé de Nguba. Android refuse d'installer une copie modifiée qui garderait cette signature.")
     } else if f.debuggable {
+        if let Some(c) = inside.first() {
+            let _ = TRIAL.set(c.clone());
+        }
         ("info", "Version d'essai de Nguba", "Elle n'est pas signée par la clé des versions publiées. Ne l'utilisez pas pour protéger un vrai téléphone.")
     } else {
         ("danger", "Cette Nguba n'est pas l'originale", "Elle est signée par quelqu'un d'autre : elle a pu être modifiée. Désinstallez-la, puis reprenez l'APK auprès de sa vraie source.")
@@ -71,7 +79,9 @@ mod tests {
         // Même si Android est trompé et annonce le bon certificat.
         let c = check(&Facts { path: path.clone(), certs: vec![CERT.into()], debuggable: false }).unwrap();
         assert_eq!((c.level, c.sha256.len(), c.cert), ("danger", 64, hex::encode(Sha256::digest(b"AUTRE"))));
+        assert!(!ours(b"AUTRE"));
         assert_eq!(check(&Facts { path, debuggable: true, ..Default::default() }).unwrap().level, "info");
+        assert!(ours(b"AUTRE") && !ours(b"ENCORE UN"));
         assert!(check(&Facts::default()).is_err());
     }
 

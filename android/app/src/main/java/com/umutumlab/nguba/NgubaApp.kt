@@ -5,13 +5,19 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 
 class NgubaApp : Application() {
     /** Chargement des règles (quelques secondes la première fois), hors du fil d'affichage. */
-    private val chargement = object : FutureTask<JSONObject>({ Noyau.objet(Noyau.demarrer(filesDir.path)) }) {
+    private val chargement = object : FutureTask<JSONObject>({
+        Noyau.objet(Noyau.demarrer(filesDir.path)).also {
+            // Version d'essai : le noyau doit connaître sa signature avant toute analyse.
+            if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) runCatching { Controle.faire(this) }
+        }
+    }) {
         // La protection réseau attendait le noyau.
         override fun done() = GardeReseau.appliquer(this@NgubaApp)
     }
