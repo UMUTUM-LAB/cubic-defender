@@ -244,13 +244,14 @@ if [ -n "${4:-}" ]; then
   [ "$API" -lt 35 ] || adb shell appops set $P.sms ACCESS_RESTRICTED_SETTINGS deny || true
   adb shell am start -W -n $P.sms/.SmsActivity
   sleep 2
-  toucher "Autoriser" || rate "ÉCHEC : bouton Autoriser absent du module"
+  # Le module suit la langue du téléphone tant que Nguba ne lui a pas transmis la sienne.
+  toucher "Allow" || toucher "Autoriser" || rate "ÉCHEC : bouton Autoriser absent du module"
   sleep 3
   note "Réponse d'Android : $(ecran | grep -o 'text="[^"]\+"' | head -5 | tr '\n' ' ' || true)"
   if [ "$API" -ge 35 ]; then adb shell input keyevent KEYCODE_BACK
   else toucher "Deny" || toucher "Don.t allow" || adb shell input keyevent KEYCODE_BACK; fi
   sleep 2
-  if ecran | grep -q "à débloquer"; then note "OK : le module explique comment débloquer les SMS"
+  if ecran | grep -qE "à débloquer|needs unlocking"; then note "OK : le module explique comment débloquer les SMS"
   elif [ "$API" -ge 35 ]; then rate "ÉCHEC : pas de guide après le refus d'Android"
   else note "Guide non relevé après un refus simple"; fi
   adb shell appops set $P.sms ACCESS_RESTRICTED_SETTINGS allow || true
