@@ -1,0 +1,41 @@
+name: APK signées dans la version publiée
+
+# La clé de signature n'est pas sur GitHub : les APK sont signées ailleurs, puis déposées
+# dans cubic-defender-updates. Ce travail les vérifie et les ajoute à la version publiée.
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths: ["android/apk-signees.txt", ".github/workflows/apk-release.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Télécharger et vérifier
+        run: |
+          set -euo pipefail
+          SOURCE=$(sed -n 's/^source //p' android/apk-signees.txt)
+          CERT=$(sed -n 's/^certificat //p' android/apk-signees.txt)
+          mkdir apk
+          grep -E '^[0-9a-f]{64}  Nguba-[0-9.]+-(arm64|armv7)\.apk$' android/apk-signees.txt > apk/SHA256SUMS-Android.txt
+          cd apk
+          while read -r _ NOM; do
+            curl -fsSL --retry 5 -o "$NOM" "https://raw.githubusercontent.com/UMUTUM-LAB/cubic-defender-updates/$SOURCE/$NOM"
+          done < SHA256SUMS-Android.txt
+          sha256sum -c SHA256SUMS-Android.txt
+          SIGNEUR=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          for A in *.apk; do
+            grep -q "certificate SHA-256 digest: $CERT" <<< "$("$SIGNEUR" verify --print-certs "$A")" || { echo "::error::$A : signature inattendue"; exit 1; }
+          done
+          ls -l
+      - name: Ajouter à la version
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" apk/*

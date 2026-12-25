@@ -62,6 +62,8 @@ Il installe le logiciel dans `Program Files`, ajoute un raccourci au menu Démar
 et active la protection en temps réel. La désinstallation (Paramètres > Applications)
 retire aussi le service.
 
+Sur Android 8 ou plus récent, prenez `Nguba-x.y.z-arm64.apk` sur la même page (`armv7` pour les anciens téléphones 32 bits).
+
 ## Règles de détection et mises à jour
 
 - Règles de base intégrées : EICAR + 1 240 règles

@@ -12,6 +12,7 @@ Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.corre
 - **Accueil à votre goût** : fonctions à ranger ou à cacher, affichage simple à gros boutons, widget, raccourcis sur l'icône.
 - **Confort de lecture** : trois tailles de texte en plus de celle du téléphone, thème automatique, contraste fort, page annoncée aux lecteurs d'écran, menu à gauche et deux colonnes sur tablette et téléphone pliable, sans animation sur Android Go.
 - **Dossier d'audit et texte de confidentialité** dans `docs/android/`.
+- **APK signées sur la page de téléchargement** : à chaque version publiée, elles sont vérifiées puis ajoutées à côté des programmes Windows.
 - **Android 16** ajouté aux essais automatiques.
 - **Corrigé** : une analyse complète demandée pendant une analyse rapide, depuis l'accueil ou le bouton « Urgence », était oubliée. Elle part maintenant juste après.
 - **Bibliothèques mises à jour** (`wasmtime` 48.0.12, `serde_json` 1.0.157) : 20 failles connues corrigées, sur Android comme sur Windows.
