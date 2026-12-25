@@ -82,12 +82,6 @@ class MotsActivity : Activity() {
         titre("Vos mots de passe")
         texte(if (intent.getStringExtra(MODE) == ENREGISTRER) "Ouvrez-les pour enregistrer ce compte." else "Ouvrez-les pour remplir : $lieu")
         val mot = champ("Mot de passe principal", secret = true)
-        // Version d'essai seulement : ce que l'émulateur écrit vraiment, et quand.
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) mot.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable?) { android.util.Log.i("nguba-essai", "champ [$s]") }
-        })
         // Sous le champ, et non dans un message qui disparaît.
         val refus = TextView(this).apply { textSize = 16f; setTextColor(Color.parseColor("#F87171")); visibility = View.GONE }
         poser(refus, haut = 6)
