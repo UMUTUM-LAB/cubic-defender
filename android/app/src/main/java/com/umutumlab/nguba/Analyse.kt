@@ -23,6 +23,9 @@ object Analyse {
     @Volatile var enCours = false
         private set
     @Volatile private var arret = false
+    /** Complète demandée pendant une analyse rapide : automatique ou non, `null` si aucune. */
+    private var ensuite: Boolean? = null
+    private var completeEnCours = false
     @Volatile private var etape = ""
     private val fait = AtomicInteger()
     @Volatile private var total = 0
@@ -39,15 +42,20 @@ object Analyse {
     /** Clé USB ou carte en cours d'analyse. */
     @Volatile private var supportEnCours: File? = null
 
-    fun arreter() {
+    @Synchronized fun arreter() {
+        ensuite = null
         arret = true
         if (fichiersEnCours) Noyau.annuler()
     }
 
-    /** Lance une analyse en arrière-plan ; sans effet s'il y en a déjà une. */
+    /** Lance une analyse en arrière-plan. Une complète demandée pendant une rapide part juste après elle. */
     @Synchronized fun lancer(complete: Boolean, automatique: Boolean = false) {
-        if (enCours) return
+        if (enCours) {
+            if (complete && !completeEnCours) ensuite = automatique
+            return
+        }
         enCours = true
+        completeEnCours = complete
         arret = false
         etape = "Préparation de l'analyse"
         fait.set(0)
@@ -58,10 +66,15 @@ object Analyse {
             } catch (e: Exception) {
                 Memoire.journal("attention", "Analyse interrompue", e.message ?: "")
             } finally {
-                fichiersEnCours = false
-                enCours = false
+                finir()
             }
         }
+    }
+
+    @Synchronized private fun finir() {
+        fichiersEnCours = false
+        enCours = false
+        ensuite?.let { ensuite = null; lancer(true, it) }
     }
 
     private fun tout(complete: Boolean, automatique: Boolean) {

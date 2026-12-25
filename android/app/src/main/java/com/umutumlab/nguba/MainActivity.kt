@@ -159,7 +159,7 @@ class MainActivity : Activity() {
             if (i.getBooleanExtra("essai_simulation", false)) { Memoire.photoVoleur = true; AlarmeService.demarrer(this, simulation = true) }
             if (i.getBooleanExtra("essai_photo", false)) Memoire.photoVoleur = true
             i.getStringExtra("essai_secret")?.let { Memoire.secret = it }
-            if (i.getBooleanExtra("essai_nuit", false)) Analyse.lancer(complete = true, automatique = true)
+            if (i.getBooleanExtra("essai_nuit", false)) { Analyse.lancer(false); Analyse.lancer(complete = true, automatique = true) }
             if (i.getBooleanExtra("essai_rapport", false)) appels.execute {
                 val r = runCatching { File(filesDir, "rapport.pdf").outputStream().use { Rapport().ecrire(it) } }
                 File(filesDir, "rapport.txt").writeText(r.fold({ "rapport écrit" }, { "erreur $it" }))

@@ -307,6 +307,7 @@ note "OK : l'installateur de Nguba n'est pas signalé"
 
 # 10. Analyses et applications.
 # Analyse de nuit : les fichiers déjà vus et inchangés ne sont pas relus.
+# Elle est demandée pendant une analyse rapide, et doit partir juste après elle.
 AVANT=$(lire journal.json | grep -o "Analyse complète terminée" | wc -l)
 adb shell am start -W -n $P/.MainActivity --ez essai_nuit true
 for i in $(seq 120); do [ "$(lire journal.json | grep -o "Analyse complète terminée" | wc -l)" -gt "$AVANT" ] && break; sleep 1; [ "$i" -lt 120 ] || rate "ÉCHEC : analyse de nuit"; done
