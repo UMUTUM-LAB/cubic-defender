@@ -58,10 +58,11 @@ Captures de la version 0.24. Cliquez sur une image pour l'agrandir. Les programm
 ## Installation
 
 Téléchargez `Nguba-Setup-x.y.z.exe` depuis la page des releases et lancez-le.
-Sur Android 8 ou plus récent, prenez `Nguba-x.y.z-arm64.apk` sur la même page (`armv7` pour les anciens téléphones 32 bits).
 Il installe le logiciel dans `Program Files`, ajoute un raccourci au menu Démarrer
 et active la protection en temps réel. La désinstallation (Paramètres > Applications)
 retire aussi le service.
+
+Sur Android 8 ou plus récent, prenez `Nguba-x.y.z-arm64.apk` sur la même page (`armv7` pour les anciens téléphones 32 bits).
 
 ## Règles de détection et mises à jour
 
