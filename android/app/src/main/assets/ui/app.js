@@ -40,29 +40,33 @@ function dire(t) {
   let r = dejaDits.get(t);
   if (r === undefined) {
     if (dejaDits.size > 2000) dejaDits.clear();
-    dejaDits.set(t, r = traduire(t, 0));
+    const [, avant, coeur, apres] = /^(\s*)([^]*?)(\s*)$/.exec(t);
+    dejaDits.set(t, r = avant + traduire(coeur, 0) + apres);
   }
   return r;
 }
 function traduire(t, niveau) {
   if (Object.prototype.hasOwnProperty.call(ANGLAIS.textes, t)) return ANGLAIS.textes[t];
   if (niveau > 4 || !/[a-zà-ÿ]/i.test(t)) return t;
-  if (!modeles) modeles = ANGLAIS.modeles.map(([fr, en]) => {
+  if (!modeles) modeles = [ANGLAIS.modeles, ANGLAIS.faibles].map(l => l.map(([fr, en]) => {
     const fixes = fr.split(/\{\d+\}/);
-    return { repere: fixes.reduce((a, b) => b.length > a.length ? b : a), en, forme: new RegExp('^' + fixes.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([^]+?)') + '$') };
-  });
-  for (const m of modeles) {
-    const r = t.indexOf(m.repere) >= 0 && m.forme.exec(t);
-    if (r) return m.en.replace(TROU, (_, i) => traduire(r[i], niveau + 1));
-  }
+    return { repere: fixes.reduce((a, b) => b.length > a.length ? b : a), en, forme: new RegExp('^' + fixes.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([^]*?)') + '$') };
+  }));
+  const couper = coupe => t.split(coupe).map((x, i, m) => coupe === '. ' && i < m.length - 1 ? traduire(x + '.', niveau + 1).replace(/\.$/, '') : traduire(x, niveau + 1)).join(coupe);
+  const suivre = l => {
+    for (const m of l) {
+      const r = t.indexOf(m.repere) >= 0 && m.forme.exec(t);
+      if (r) return m.en.replace(TROU, (_, i) => traduire(r[i], niveau + 1));
+    }
+  };
+  for (const c of ['\n', ' · ']) if (t.indexOf(c) >= 0) return couper(c);
+  const net = suivre(modeles[0]);
+  if (net !== undefined) return net;
   const compte = /^([\d\s,.\u00a0\u202f]+) ([^]+)$/.exec(t);
   if (compte) return compte[1] + ' ' + traduire(compte[2], niveau + 1);
-  for (const coupe of ['\n', ' · ', '. ', ' ; ', ', ']) {
-    if (t.indexOf(coupe) < 0) continue;
-    const m = t.split(coupe);
-    return m.map((x, i) => coupe === '. ' && i < m.length - 1 ? traduire(x + '.', niveau + 1).replace(/\.$/, '') : traduire(x, niveau + 1)).join(coupe);
-  }
-  return t;
+  for (const c of ['. ', ' ; ']) if (t.indexOf(c) >= 0) return couper(c);
+  const vague = suivre(modeles[1]);
+  return vague !== undefined ? vague : /[^.]\.$/.test(t) ? traduire(t.slice(0, -1), niveau + 1) + '.' : t.indexOf(', ') >= 0 ? couper(', ') : t;
 }
 const ecrire = (e, t) => { e.textContent = dire(t); };
 /** Attributs lus à voix haute ou affichés. */

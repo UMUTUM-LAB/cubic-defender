@@ -3,6 +3,17 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 1.0.0 — 26/12/2026 — Nguba pour tout le monde sur Android
+
+- **Visite guidée** à la première ouverture, puis **aide** avec recherche : questions fréquentes, mots difficiles et marches à suivre pour chaque réglage à corriger.
+- **Diagnostic** : Nguba vérifie qu'elle marche bien sur ce téléphone (reconnaissance d'un faux virus d'essai, listes, surveillance, alertes, batterie, erreurs récentes) et propose le geste qui corrige.
+- **Rapport sans données personnelles** : l'état de Nguba et son journal, sans nom d'application, de fichier, de site ou de personne. Il est montré en entier avant d'être enregistré ou partagé.
+- **Français ou anglais** : toute l'application, ses notifications, ses rapports et le module Nguba SMS. Les arnaques écrites en anglais sont mieux reconnues, et le mot secret accepte « alarm » et « location ».
+- **Accueil à votre goût** : fonctions à ranger ou à cacher, affichage simple à gros boutons, widget, raccourcis sur l'icône.
+- **Confort de lecture** : trois tailles de texte en plus de celle du téléphone, thème automatique, contraste fort, page annoncée aux lecteurs d'écran, menu à gauche et deux colonnes sur tablette et téléphone pliable, sans animation sur Android Go.
+- **Dossier d'audit et texte de confidentialité** dans `docs/android/`.
+- **Android 16** ajouté aux essais automatiques.
+
 ## 0.32.0 — 25/12/2026 — Réseau et urgence sur Android
 
 - **Bouton « Urgence »** : coupe Internet pour toutes les applications sauf Nguba, lance une analyse complète, puis guide pas à pas (banque, droits dangereux, renvois d'appel, mots de passe). Les appels et les SMS marchent toujours.

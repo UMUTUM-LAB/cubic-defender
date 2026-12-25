@@ -73,6 +73,12 @@ function agrandir(z) {
     await p.waitForTimeout(500);
     const large = await p.evaluate(() => document.getElementById('contenu').scrollWidth > innerWidth);
     if (large) { console.error(nom, 'déborde en largeur'); process.exitCode = 1; }
+    // En anglais, un mot français oublié se voit ici (les données inventées restent en français).
+    if (process.env.RESTES) for (const t of await p.evaluate(() => {
+      const l = Array.from(document.querySelectorAll('[aria-label], [placeholder]')).map(e => e.getAttribute('aria-label') || e.placeholder), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) if (!w.currentNode.parentNode.closest('bdi, pre, script')) l.push(w.currentNode.data);
+      return l;
+    })) if (/[à-ÿ]|\b(le|la|les|des|une?|vous|votre|est|pour|dans|sur|avec|pas|du|en|de)\b/i.test(t)) console.log(nom + '\t' + t);
     await p.screenshot({ path: path.join(sortie, nom + '.png'), fullPage: false });
     await p.close();
   }

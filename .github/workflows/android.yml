@@ -26,6 +26,11 @@ jobs:
         with: { gradle-version: "8.14.3" }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
+      - name: Textes anglais complets et à jour
+        run: |
+          npm install --prefix /tmp/outils --no-save --ignore-scripts acorn@8.15.0
+          NODE_PATH=/tmp/outils/node_modules node tools/mobile/langues/extraire.js --ecrire
+          git diff --exit-code android/app/src/main/assets/ui/en.js
       - name: Tests du noyau mobile
         run: cargo test -p nguba-mobile
       - name: Noyau pour Android
@@ -44,8 +49,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Android 8, 11 et 15.
-        api: [26, 30, 35]
+        # Android 8, 11, 15 et 16.
+        api: [26, 30, 35, 36]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

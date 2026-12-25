@@ -50,6 +50,15 @@ class Widget : AppWidgetProvider() {
             }
         }
 
+        /** Pour les essais : les textes du widget, une fois dessiné par Android. */
+        fun textes(c: Context): String {
+            val v = vue(c).apply(c, android.widget.FrameLayout(c)) as android.view.ViewGroup
+            val l = mutableListOf<String>()
+            fun lire(g: android.view.ViewGroup) { for (i in 0 until g.childCount) g.getChildAt(i).let { if (it is android.view.ViewGroup) lire(it) else if (it is android.widget.TextView) l += it.text.toString() } }
+            lire(v)
+            return l.joinToString(" | ")
+        }
+
         private fun ouvrir(c: Context, vue: String) = PendingIntent.getActivity(
             c, "widget $vue".hashCode(), Intent(c, MainActivity::class.java).putExtra("vue", vue).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

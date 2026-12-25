@@ -11,7 +11,7 @@ const liste = path.join(__dirname, 'anglais.txt');
 
 /** Vrai pour un texte lu par une personne : une phrase, un mot accentué ou un mot qui commence par une majuscule. */
 const lisible = t => /[a-zà-ÿ]{2}/i.test(t.replace(/\{\d+\}/g, '')) && (/[a-zà-ÿ»\d}] .*[a-zà-ÿ{]/i.test(t) || /[à-ÿÀ-Ý]/.test(t) || /^[A-Z][a-zà-ÿ]{2,}/.test(t))
-  && !/^[a-z]+([A-Z_.:/-][\w.*:/-]*)+$/.test(t) && !/^(https?|content|package|android|com|M\d)[\w./:]/.test(t) && !/^[\w./-]+\.(kt|rs|js|json|txt|bin|zip|pdf)$/.test(t);
+  && !/HTTP\/1/.test(t) && !/^([A-Z][a-z]*){2,}$/.test(t) && !/^[a-z]+([A-Z_.:/-][\w.*:/-]*)+$/.test(t) && !/^(https?|content|package|android|com|M\d)[\w./:]/.test(t) && !/^[\w./-]+\.(kt|rs|js|json|txt|bin|zip|pdf)$/.test(t);
 const numeroter = morceaux => morceaux.reduce((a, b, i) => a + (i ? `{${i}}` : '') + b, '');
 
 const trouves = new Map();
@@ -87,6 +87,7 @@ function code(fichier) {
 
 for (const f of ['app.js', 'aide.js']) interfaceWeb(f);
 for (const d of ['android/app/src/main/java/com/umutumlab/nguba', 'crates/nguba-mobile/src']) for (const f of fs.readdirSync(path.join(racine, d)).sort()) code(path.join(racine, d, f));
+for (const f of ['crates/nguba-engine/src/risk.rs', 'android/sms/src/main/java/com/umutumlab/nguba/sms/Envoi.kt']) code(path.join(racine, f));
 
 /* anglais.txt : une ligne « F français », une ligne « A anglais » ; « - français » : à ne pas traduire. */
 const lire = t => t.replace(/\\n/g, '\n');
@@ -102,12 +103,12 @@ let defaut = false;
 for (const [a, b] of connus) if (trous(a) !== trous(b)) { defaut = true; console.error('Données variables différentes : ' + a); }
 const manquants = [...trouves].filter(([t]) => !connus.has(t) && !ignores.has(t));
 if (process.argv.includes('--ecrire')) {
-  const textes = {}, modeles = [];
-  for (const [a, b] of connus) if (/\{\d+\}/.test(a)) modeles.push([a, b]); else textes[a] = b;
+  const textes = {}, modeles = [], faibles = [];
+  for (const [a, b] of connus) if (/\{\d+\}/.test(a)) (a.replace(/\{\d+\}/g, '').replace(/[^a-zà-ÿ]/gi, '').length > 4 ? modeles : faibles).push([a, b]); else textes[a] = b;
   // Le modèle le plus précis d'abord.
   const fixe = m => m[0].replace(/\{\d+\}/g, '').length;
-  modeles.sort((a, b) => fixe(b) - fixe(a));
-  fs.writeFileSync(path.join(ui, 'en.js'), `/* Fait par tools/mobile/langues/extraire.js à partir de anglais.txt. */\nconst ANGLAIS = ${JSON.stringify({ textes, modeles })};\n`);
+  for (const l of [modeles, faibles]) l.sort((a, b) => fixe(b) - fixe(a));
+  fs.writeFileSync(path.join(ui, 'en.js'), `/* Fait par tools/mobile/langues/extraire.js à partir de anglais.txt. */\nconst ANGLAIS = ${JSON.stringify({ textes, modeles, faibles })};\n`);
 }
 for (const [t, ou] of manquants) console.log(`${ou}\t${t.replace(/\n/g, '\\n')}`);
 console.error(`${trouves.size} textes, ${connus.size} traduits, ${manquants.length} sans traduction`);

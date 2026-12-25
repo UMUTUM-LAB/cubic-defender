@@ -55,6 +55,14 @@ for i in $(seq 420); do adb shell run-as $P ls files | grep -q rules.cache && br
   [ -n "$(adb shell pidof $P)" ] || [ "$i" -lt 30 ] || rate "ÉCHEC : l'application s'est arrêtée au démarrage ($DEPART)"
   [ "$i" -lt 420 ] || rate "ÉCHEC : le noyau n'a pas démarré"; done
 note "OK : noyau démarré en moins de $i s (API $API, $(adb shell getprop ro.product.cpu.abi))"
+# Première ouverture : visite guidée, en anglais sur un téléphone qui n'est pas en français.
+nguba() { adb shell am start -W -n $P/.MainActivity "$@" >/dev/null; }
+for i in $(seq 8); do ecran > /tmp/ecran.txt; ! grep -qE "Welcome to Nguba|Bienvenue dans Nguba" /tmp/ecran.txt || break; sleep 3; done
+if grep -q "Welcome to Nguba" /tmp/ecran.txt; then note "OK : visite guidée en anglais"
+elif grep -q "Bienvenue dans Nguba" /tmp/ecran.txt; then rate "ÉCHEC : l'anglais n'est pas choisi sur un téléphone en anglais"
+else note "Visite guidée illisible par uiautomator : voir la capture"; fi
+capture 0-visite
+nguba --es essai_langue fr --ez essai_visite true
 capture 1-accueil
 
 # 1. Application inquiétante installée hors magasin : analysée toute seule.
@@ -436,7 +444,6 @@ if [ -n "${5:-}" ]; then
     JOINTS=$(adb logcat -d -s BanqueEssai | tr -d '\r' | sed -n "/fini $((TOUR - 1))\$/,/fini $TOUR\$/p" | grep -o '[a-z0-9.]*=[a-zé0-9.:]*' | tr '\n' ' ')
     note "Tour $TOUR : $JOINTS"
   }
-  nguba() { adb shell am start -W -n $P/.MainActivity "$@" >/dev/null; }
   nguba --ez essai_reseau true
   adb shell log -t BanqueEssai -p i "fini 0"
   joindre example.com,ad.doubleclick.net,8.8.8.8
@@ -492,6 +499,35 @@ if [ -n "${5:-}" ]; then
   attendre 30 controle.txt "Version d'essai de Nguba" "contrôle de l'APK"
   lire controle.txt | grep -q '"publicite":' || rate "ÉCHEC : blocages absents des chiffres du jour"
 fi
+
+# 13. Widget, raccourcis, diagnostic, rapport sans données personnelles, anglais, grandes lettres et tablette.
+adb shell dumpsys appwidget | grep -q "$P/.*Widget" || rate "ÉCHEC : widget absent"
+adb shell dumpsys shortcut | grep -q "ShortcutInfo {id=urgence" || note "Raccourcis non listés par cette version d'Android"
+nguba --ez essai_widget true
+attendre 30 widget.txt "à vérifier.*Analyser.*Message.*Urgence" "widget dessiné"
+nguba --ez essai_diagnostic true
+attendre 60 diagnostic.txt "^fin" "diagnostic"
+lire diagnostic.txt > /tmp/diagnostic.txt
+grep -q "faux virus d'essai est bien reconnu" /tmp/diagnostic.txt || rate "ÉCHEC : essai de reconnaissance"
+grep -q "\[masqué\] : application suspecte" /tmp/diagnostic.txt || rate "ÉCHEC : journal absent du rapport"
+# Noms de l'application factice, du fichier, du site, du contact et du numéro.
+! sed -n '/Rapport de Nguba/,$p' /tmp/diagnostic.txt | grep -niE "whatsapp|essai\.com|spystealth|5555|à Essai|leurre|banque d" || rate "ÉCHEC : donnée personnelle dans le rapport"
+sed -n '/Rapport de Nguba/,$p' /tmp/diagnostic.txt
+note "OK : rapport sans nom, ni numéro, ni site"
+adb shell run-as $P rm files/diagnostic.txt files/widget.txt
+nguba --es essai_langue en --ez essai_diagnostic true --ez essai_widget true
+attendre 60 diagnostic.txt "The scan engine works" "rapport en anglais"
+attendre 30 widget.txt "to check.*Scan.*Emergency" "widget en anglais"
+RESTE=$(sed -n '/Nguba report/,$p' <(lire diagnostic.txt) | grep -E " (est|sont|vos|les|des|par|pour) " || true)
+[ -z "$RESTE" ] || rate "ÉCHEC : français dans le rapport en anglais : $RESTE"
+nguba --es vue accueil; capture 10-anglais
+adb shell settings put system font_scale 1.3; nguba --es vue reglages; capture 11-grandes-lettres
+adb shell settings put system font_scale 1.0
+TAILLE=$(adb shell wm size | sed -n 's/Physical size: //p' | tr -d '\r'); DENSITE=$(adb shell wm density | sed -n 's/Physical density: //p' | tr -d '\r')
+adb shell wm size 1280x800; adb shell wm density 160; nguba --es vue accueil; capture 12-tablette
+adb shell wm size reset; adb shell wm density reset
+note "OK : grandes lettres et tablette ($TAILLE, $DENSITE)"
+nguba --es essai_langue fr
 
 # Aucune application du système ne doit être signalée.
 lire applications.json > /tmp/applications.json

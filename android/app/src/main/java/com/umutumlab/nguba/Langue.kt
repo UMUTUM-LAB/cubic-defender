@@ -18,11 +18,15 @@ object Langue {
     private val textes: JSONObject by lazy {
         JSONObject(NgubaApp.instance.assets.open("ui/en.js").bufferedReader().use { it.readText() }.substringAfter('=').substringBeforeLast(';'))
     }
-    private val modeles: List<Modele> by lazy {
-        val l = textes.getJSONArray("modeles")
-        (0 until l.length()).map(l::getJSONArray).map { m ->
+    private val nets by lazy { modeles("modeles") }
+    /** Modèles avec trop peu de mots fixes pour passer avant le découpage en phrases. */
+    private val vagues by lazy { modeles("faibles") }
+
+    private fun modeles(cle: String): List<Modele> {
+        val l = textes.getJSONArray(cle)
+        return (0 until l.length()).map(l::getJSONArray).map { m ->
             val fixes = m.getString(0).split(TROU)
-            Modele(fixes.maxByOrNull { it.length }!!, Regex(fixes.joinToString("(.+?)", "^", "$") { Regex.escape(it) }, RegexOption.DOT_MATCHES_ALL), m.getString(1))
+            Modele(fixes.maxByOrNull { it.length }!!, Regex(fixes.joinToString("(.*?)", "^", "$") { Regex.escape(it) }, RegexOption.DOT_MATCHES_ALL), m.getString(1))
         }
     }
     private val TROU = Regex("\\{\\d+\\}")
@@ -33,26 +37,31 @@ object Langue {
 
     fun dire(t: String): String {
         if (active == "fr" || t.isEmpty()) return t
-        return synchronized(vus) { vus.getOrPut(t) { runCatching { traduire(t, 0) }.getOrDefault(t) } }
+        return synchronized(vus) { vus.getOrPut(t) { runCatching { t.trim().let { t.replace(it, traduire(it, 0)) } }.getOrDefault(t) } }
     }
 
     private fun traduire(t: String, niveau: Int): String {
         val exact = textes.getJSONObject("textes").optString(t)
         if (exact.isNotEmpty() || niveau > 4 || t.none(Char::isLetter)) return exact.ifEmpty { t }
-        for (m in modeles) {
+        for (c in listOf("\n", " · ")) if (c in t) return couper(t, c, niveau)
+        suivre(nets, t, niveau)?.let { return it }
+        COMPTE.find(t)?.let { r -> return "${r.groupValues[1]} ${traduire(r.groupValues[2], niveau + 1)}" }
+        for (c in listOf(". ", " ; ")) if (c in t) return couper(t, c, niveau)
+        return suivre(vagues, t, niveau) ?: if (t.length > 1 && t.endsWith('.') && !t.endsWith("..")) traduire(t.dropLast(1), niveau + 1) + "." else if (", " in t) couper(t, ", ", niveau) else t
+    }
+
+    private fun suivre(l: List<Modele>, t: String, niveau: Int): String? {
+        for (m in l) {
             if (m.repere !in t) continue
             val r = m.forme.find(t) ?: continue
             return TROU.replace(m.sens) { traduire(r.groupValues[it.value.trim('{', '}').toInt()], niveau + 1) }
         }
-        COMPTE.find(t)?.let { r -> return "${r.groupValues[1]} ${traduire(r.groupValues[2], niveau + 1)}" }
-        // Plusieurs phrases ou plusieurs éléments réunis.
-        for (coupe in listOf("\n", " · ", ". ", " ; ", ", ")) {
-            if (coupe !in t) continue
-            val morceaux = t.split(coupe)
-            return morceaux.mapIndexed { i, x ->
-                if (coupe == ". " && i < morceaux.lastIndex) traduire("$x.", niveau + 1).removeSuffix(".") else traduire(x, niveau + 1)
-            }.joinToString(coupe)
-        }
-        return t
+        return null
+    }
+
+    /** Plusieurs phrases ou plusieurs éléments réunis. */
+    private fun couper(t: String, coupe: String, niveau: Int): String {
+        val m = t.split(coupe)
+        return m.mapIndexed { i, x -> if (coupe == ". " && i < m.lastIndex) traduire("$x.", niveau + 1).removeSuffix(".") else traduire(x, niveau + 1) }.joinToString(coupe)
     }
 }

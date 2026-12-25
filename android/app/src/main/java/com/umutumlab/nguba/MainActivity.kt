@@ -152,6 +152,8 @@ class MainActivity : Activity() {
             i.getStringExtra("essai_sos")?.let { n -> runCatching { Sos.ajouter("Essai", n) }; Sos.lancer() }
             if (i.getBooleanExtra("essai_controle", false)) appels.execute { NgubaApp.noyau(); File(filesDir, "controle.txt").writeText(runCatching { "${Controle.faire(this)}\n${Sos.etat()}\n${Banque.etat()}\n${Reseau.resume()}" }.getOrElse { "erreur $it" }) }
             i.getStringExtra("essai_langue")?.let { regler("langue", it); envoyer("retour") }
+            if (i.getBooleanExtra("essai_visite", false)) { Memoire.visite = true; envoyer("vue", JSONObject().put("vue", "accueil").put("param", JSONObject.NULL)) }
+            if (i.getBooleanExtra("essai_widget", false)) runOnUiThread { File(filesDir, "widget.txt").writeText(runCatching { Widget.textes(this) }.getOrElse { "erreur $it" }) }
             if (i.getBooleanExtra("essai_diagnostic", false)) appels.execute { File(filesDir, "diagnostic.txt").writeText(runCatching { NgubaApp.noyau(); "${Diagnostic.faire()}\n${Diagnostic.rapport()}\nfin" }.getOrElse { "erreur $it" }) }
             if (i.getBooleanExtra("essai_alarme", false)) AlarmeService.demarrer(this)
             if (i.getBooleanExtra("essai_simulation", false)) { Memoire.photoVoleur = true; AlarmeService.demarrer(this, simulation = true) }
