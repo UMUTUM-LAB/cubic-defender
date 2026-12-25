@@ -32,6 +32,8 @@ pub struct Watcher {
     pub label: String,
     /// Lit l'écran (accessibilité), en plus ou à la place de l'affichage par-dessus.
     pub reads: bool,
+    /// Demande l'affichage par-dessus, sans qu'Android dise s'il est accordé (jusqu'à Android 9).
+    pub unsure: bool,
 }
 
 /// Seules les applications douteuses comptent : beaucoup d'applications honnêtes ont ces droits,
@@ -40,25 +42,32 @@ pub fn watchers(all: &[Holder]) -> Vec<Watcher> {
     let has = |h: &Holder, r: &str| h.rights.iter().any(|x| x == r);
     all.iter()
         .filter(|h| !h.app.system && !h.app.trusted && (h.app.bad() || h.app.external))
-        .filter(|h| has(h, "accessibilite") || has(h, "superposition"))
-        .map(|h| Watcher { package: h.app.package.clone(), label: h.app.label.clone(), reads: has(h, "accessibilite") })
+        .filter(|h| has(h, "accessibilite") || has(h, "superposition") || has(h, "superposition_demandee"))
+        .map(|h| {
+            let reads = has(h, "accessibilite");
+            Watcher { package: h.app.package.clone(), label: h.app.label.clone(), reads, unsure: !reads && !has(h, "superposition") }
+        })
         .collect()
 }
 
 /// `bank` vient de s'ouvrir.
 pub fn opened(bank: &str, watchers: &[Watcher]) -> Option<Verdict> {
-    let w = watchers.iter().find(|w| w.reads).or(watchers.first())?;
+    let w = watchers.iter().find(|w| w.reads).or(watchers.iter().find(|w| !w.unsure)).or(watchers.first())?;
     let more = match watchers.len() - 1 {
         0 => String::new(),
         1 => " (et une autre)".into(),
         n => format!(" (et {n} autres)"),
     };
-    let can = if w.reads { "lire l'écran et appuyer à votre place" } else { "afficher un faux écran par-dessus" };
+    let (level, can) = match w {
+        w if w.reads => ("danger", "peut lire l'écran et appuyer à votre place"),
+        w if w.unsure => ("attention", "demande le droit d'afficher un écran par-dessus les autres"),
+        _ => ("danger", "peut afficher un faux écran par-dessus"),
+    };
     Some(Verdict {
-        level: "danger",
+        level,
         notify: true,
         title: format!("Attention avant d'utiliser {bank}"),
-        detail: format!("« {} »{more} ne vient pas d'un magasin reconnu ou paraît suspecte, et peut {can}. Ne tapez aucun code avant de lui avoir retiré ce droit.", w.label),
+        detail: format!("« {} »{more} ne vient pas d'un magasin reconnu ou paraît suspecte, et {can}. Ne tapez aucun code avant de lui avoir retiré ce droit.", w.label),
         packages: watchers.iter().map(|w| w.package.clone()).collect(),
     })
 }
@@ -96,6 +105,8 @@ mod tests {
         assert_eq!(w.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["Lampe"]);
         assert!(opened("MoMo", &w).unwrap().detail.contains("« Lampe » ne vient pas"));
         assert!(opened("MoMo", &[]).is_none());
+        let v = opened("MoMo", &watchers(&[h("Lampe", true, "sain", false, &["superposition_demandee"])])).unwrap();
+        assert!(v.level == "attention" && v.detail.contains("demande le droit"));
         let w = watchers(&[h("Lampe", true, "", false, &["superposition"]), h("Faux", false, "suspect", false, &["accessibilite"])]);
         assert!(opened("MoMo", &w).unwrap().detail.starts_with("« Faux » (et une autre)"));
     }

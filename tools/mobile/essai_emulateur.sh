@@ -479,6 +479,7 @@ if [ -n "${5:-}" ]; then
   adb shell appops set com.exemple.leurre SYSTEM_ALERT_WINDOW allow
   nguba; sleep 6
   adb shell am force-stop com.exemple.banque; adb shell am start -W -n com.exemple.banque/.Accueil >/dev/null
+  echo "Droits relevés : $(lire droits.json)"
   attendre 40 comportements.json "Attention avant d'utiliser Banque d'essai" "alerte à l'ouverture de la banque"
 
   if [ -n "${4:-}" ]; then

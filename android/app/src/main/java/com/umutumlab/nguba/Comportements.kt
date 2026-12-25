@@ -129,9 +129,12 @@ object Comportements {
     fun accesUtilisation() = accorde("android:get_usage_stats", Process.myUid(), ctx.packageName)
 
     @Suppress("DEPRECATION")
-    private fun accorde(operation: String, uid: Int, paquet: String) = runCatching {
+    private fun accorde(operation: String, uid: Int, paquet: String) = reglage(operation, uid, paquet) == true
+
+    /** `null` si Android refuse de répondre : jusqu'à Android 9, une application ne lit que ses propres réglages. */
+    private fun reglage(operation: String, uid: Int, paquet: String): Boolean? = runCatching {
         ctx.getSystemService(AppOpsManager::class.java).checkOpNoThrow(operation, uid, paquet) == AppOpsManager.MODE_ALLOWED
-    }.getOrDefault(false)
+    }.getOrNull()
 
     /* ---------- caméra et micro ---------- */
 
@@ -252,7 +255,11 @@ object Comportements {
                 if (n in notifications) add("notifications")
                 if (n in clavier) add("clavier")
                 if (n == sms) add("sms_defaut")
-                if (demande(p, Manifest.permission.SYSTEM_ALERT_WINDOW) && accorde("android:system_alert_window", a.uid, n)) add("superposition")
+                if (demande(p, Manifest.permission.SYSTEM_ALERT_WINDOW)) when (reglage("android:system_alert_window", a.uid, n)) {
+                    true -> add("superposition")
+                    null -> add("superposition_demandee")
+                    false -> {}
+                }
                 for ((droit, cle) in DROITS) if (cle !in this && donne(p, droit)) add(cle)
             }))
         }
