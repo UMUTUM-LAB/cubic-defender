@@ -42,9 +42,24 @@ object Noyau {
     @JvmStatic external fun coffreOuvrir(dossier: String, motDePasse: String, creer: Boolean): String
     @JvmStatic external fun coffreFermer(): String
     @JvmStatic external fun coffreListe(): String
-    @JvmStatic external fun coffreAjouter(chemin: String, nom: String, type: String, date: Long): String
+    @JvmStatic external fun coffreAjouter(chemin: String, nom: String, type: String, date: Long, groupe: String): String
     @JvmStatic external fun coffreExtraire(id: String, cible: String): String
     @JvmStatic external fun coffreSupprimer(id: String): String
+    @JvmStatic external fun motsExiste(chemin: String): String
+    @JvmStatic external fun motsOuvrir(chemin: String, motDePasse: String, creer: Boolean): String
+    @JvmStatic external fun motsOuvrirCle(chemin: String, cle: String): String
+    @JvmStatic external fun motsCle(): String
+    @JvmStatic external fun motsFermer(): String
+    @JvmStatic external fun motsListe(): String
+    @JvmStatic external fun motsPour(cible: String): String
+    @JvmStatic external fun motsLire(id: String): String
+    @JvmStatic external fun motsEcrire(compte: String, date: Long): String
+    @JvmStatic external fun motsLier(id: String, application: String, date: Long): String
+    @JvmStatic external fun motsSupprimer(id: String, date: Long): String
+    @JvmStatic external fun motsChanger(ancien: String, nouveau: String): String
+    @JvmStatic external fun motsFusionner(chemin: String): String
+    @JvmStatic external fun motsSolidite(motDePasse: String, aPropos: String): String
+    @JvmStatic external fun motsGenerer(longueur: Int, signes: Boolean): String
     @JvmStatic external fun quarantaineAjouter(chemin: String, motif: String): String
     @JvmStatic external fun quarantaineListe(): String
     @JvmStatic external fun quarantaineRestaurer(id: String): String

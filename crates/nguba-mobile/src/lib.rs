@@ -17,6 +17,7 @@ mod jni_api;
 pub mod manifest;
 pub mod message;
 pub mod network;
+pub mod passwords;
 pub mod qr;
 pub mod release;
 pub mod sites;

