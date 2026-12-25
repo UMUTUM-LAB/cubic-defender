@@ -140,10 +140,16 @@ else
 fi
 capture 3-analyse
 # La vérification quotidienne d'Android peut démarrer juste avant l'appui : « Arrêter » a alors pris la place du bouton.
-if lire journal.json | grep -q "Analyse rapide arrêtée"; then
-  note "Appui tombé sur « Arrêter » pendant la vérification quotidienne : analyse complète relancée"
-  adb shell am start -n $P/.MainActivity --ez essai_analyse true
-fi
+# L'arrêt n'est écrit dans le journal qu'une fois l'application en cours d'analyse terminée.
+for _ in $(seq 40); do
+  if lire journal.json | grep -q "Analyse rapide arrêtée"; then
+    note "Appui tombé sur « Arrêter » pendant la vérification quotidienne : analyse complète relancée"
+    adb shell am start -n $P/.MainActivity --ez essai_analyse true
+    break
+  fi
+  ! lire journal.json | grep -q "Analyse complète terminée" || break
+  sleep 1
+done
 attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
 note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
 capture 4-fin
@@ -331,6 +337,90 @@ if [ "$API" -ge 30 ]; then
   lire journal.json | grep -q 'Clé USB ou carte[^}]*[1-9][0-9]* fichier(s) à vérifier' && rate "ÉCHEC : le stockage interne est pris pour une clé USB"
   note "Clé USB imitée : $(lire journal.json | grep -o 'Clé USB ou carte[^}]*' | tail -1) ; volumes : $(adb shell sm list-volumes all | tr '\r\n' '  ' | cut -c1-200)"
 fi
+
+# 11. Mots de passe : coffres séparés, archive reprise comme sur un téléphone neuf, remplissage automatique.
+adb shell am start -W -n $P/.MainActivity --ez essai_mots true
+for _ in $(seq 60); do [ -n "$(lire mots.txt)" ] && break; sleep 1; done
+note "Mots de passe et coffres : $(lire mots.txt | tr '\n' ' ')"
+lire mots.txt | grep -q "^separes=true archive=5/5 gardes=2 versions=2 rendus=1 signature=64" || rate "ÉCHEC : coffres, mots de passe ou archive"
+note "OK : archive chiffrée reprise"
+devant() { for _ in $(seq "$2"); do adb shell dumpsys activity activities | grep -qE "ResumedActivity.*$1" && return; sleep 1; done; return 1; }
+# milieu MOTIF : milieu et bas du premier élément dont la description répond au motif.
+milieu() { ecran | grep -E "$1" | head -1 | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | awk '{print int(($1+$3)/2), int(($2+$4)/2), $4, $1}'; }
+DENSITE=$(adb shell wm density | tr -d '\r' | grep -o '[0-9]*$' | tail -1)
+adb shell settings put secure autofill_service $P/$P.Remplissage
+# proposition X Y BAS GAUCHE : touche le champ, puis la ligne « Remplir avec Nguba » qu'Android affiche dessous.
+proposition() {
+  adb shell input tap "$1" "$2"; sleep 4
+  adb exec-out screencap -p > "$CAP/$5.png"
+  # Android 8 propose dès l'ouverture, sous le premier champ : le premier appui a alors déjà choisi Nguba.
+  ! devant MotsActivity 1 || return 0
+  adb shell input tap $(($4 + 100 * DENSITE / 160)) $(($3 + 28 * DENSITE / 160))
+  devant MotsActivity 10
+}
+ouvrir_mots() {
+  sleep 2
+  toucher "Mot de passe principal" || true
+  sleep 2
+  adb shell input text "essai%sde%smots%s42"; sleep 2
+  [ -z "$(ecran | grep 'text="Mot de passe principal"')" ] || { echo "Rien n'a été écrit ; écran visé :"; adb shell dumpsys window | grep -E "mCurrentFocus|mInputMethodTarget"; }
+  toucher "Ouvrir" || { adb shell input keyevent KEYCODE_BACK; sleep 1; toucher "Ouvrir"; } || true
+  sleep 5
+}
+adb shell am start -W -n com.exemple.leurre/.Connexion; sleep 3
+CHAMP=$(milieu 'content-desc="champ-mot"')
+note "Champ du mot de passe : $CHAMP (densité $DENSITE)"
+# shellcheck disable=SC2086
+if ! proposition $CHAMP 7a-proposition; then
+  adb shell dumpsys autofill | head -60 | cut -c1-200
+  rate "ÉCHEC : Nguba n'est pas proposé pour remplir"
+fi
+note "OK : Nguba proposé dans l'écran de connexion"
+ouvrir_mots
+if ! toucher "Banque&#10;eric"; then
+  ecran | grep -o 'text="[^"]\+"'
+  rate "ÉCHEC : compte lié à l'application absent"
+fi
+devant "leurre/.Connexion" 10 || true
+sleep 2
+toucher "Entrer" || true
+for _ in $(seq 10); do adb logcat -d -s leurre | grep -q "connexion " && break; sleep 1; done
+adb logcat -d -s leurre | grep -q "connexion eric/Essai-Rempli-9" || rate "ÉCHEC : remplissage ($(adb logcat -d -s leurre | grep connexion))"
+note "OK : identifiant et mot de passe remplis"
+# Un compte tapé à la main : Android propose de l'enregistrer. Sa fenêtre n'est pas toujours lisible par l'essai.
+adb shell am start -W -n com.exemple.leurre/.Connexion; sleep 3
+NOM=$(milieu 'content-desc="champ-nom"'); MOT=$(milieu 'content-desc="champ-mot"')
+adb shell input tap ${NOM% * *}; sleep 1; adb shell input text nouveau
+adb shell input tap ${MOT% * *}; sleep 1; adb shell input text Tape-A-La-Main-7
+sleep 1; toucher "Entrer" || true
+sleep 4; adb exec-out screencap -p > "$CAP/7b-enregistrer.png"
+# La fenêtre d'Android est hors de portée de l'essai : son image est écrite dans le journal.
+if [ "$(stat -c %s "$CAP/7b-enregistrer.png")" -lt 300000 ]; then echo "DEBUT-7B"; base64 -w 1000 "$CAP/7b-enregistrer.png"; echo "FIN-7B"; fi
+adb shell dumpsys autofill | grep -iE "save|session" | head -20 | cut -c1-200
+# « Enregistrer » est en bas à droite, plus ou moins haut selon la barre de navigation.
+read -r LARGE HAUTE < <(adb shell wm size | tr -d '\r' | tail -1 | grep -o '[0-9]*x[0-9]*' | tr x ' ')
+for D in 40 64 88; do
+  adb shell input tap $((LARGE - 60 * DENSITE / 160)) $((HAUTE - D * DENSITE / 160))
+  ! devant MotsActivity 3 || break
+done
+if devant MotsActivity 2; then
+  [ -z "$(ecran | grep 'Mot de passe principal')" ] || ouvrir_mots
+  toucher "Enregistrer un nouveau compte" || true
+  sleep 3
+  adb shell am start -W -n $P/.MainActivity --ez essai_mots_liste true; sleep 3
+  note "Comptes après l'enregistrement : $(lire mots-liste.txt | cut -c1-300)"
+else note "Enregistrement d'un compte non essayé : bouton d'Android non trouvé par l'essai"; fi
+# Même chose dans une page Web affichée par une application : elle est reconnue à sa signature, pas à l'adresse qu'elle annonce.
+adb shell am start -W -n com.exemple.leurre/.Connexion --ez web true; sleep 5
+D=$((DENSITE)); L=$(adb shell wm size | tr -d '\r' | grep -o '[0-9]*x' | tail -1 | tr -d x)
+HAUT=$(milieu 'class="android.webkit.WebView"' | awk '{print 2*$2-$3}')
+if proposition $((L / 2)) $((${HAUT:-0} + 190 * D / 160)) $((${HAUT:-0} + 220 * D / 160)) 0 7c-page; then
+  [ -z "$(ecran | grep 'Mot de passe principal')" ] || ouvrir_mots
+  toucher "Banque&#10;eric" || true
+  sleep 4
+  note "Page Web remplie : $(adb logcat -d -s leurre | grep 'page ' | tail -1 | grep -o 'page .*')"
+else note "Page Web : proposition non ouverte par l'essai"; fi
+adb shell settings delete secure autofill_service || true
 
 # Aucune application du système ne doit être signalée.
 lire applications.json > /tmp/applications.json

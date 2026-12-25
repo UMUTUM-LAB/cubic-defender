@@ -65,14 +65,24 @@ donnees.appels = { possible: cas !== 'analyse', actif: cas === 'alerte', regles:
   refuses: cas === 'alerte' ? [{ date: T - 4e6, numero: '+999 555 01 00', raison: 'Début de numéro bloqué' }, { date: T - 2e5, numero: '', raison: 'Numéro masqué' }] : [] };
 donnees.coffre = { ouvert: cas === 'alerte', existe: cas !== 'ok', sauvegarde: false, originaux: 2, elements: [
   { id: '1', name: 'Carte nationale d\'identité.jpg', mime: 'image/jpeg', size: 2.4e6, added: T / 1e3 - 60 }, { id: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 840e3, added: T / 1e3 - 9e4 }] };
+donnees.coffre.place = true;
+donnees.coffre.elements[1].group = '2';
+donnees.coffre.elements.push({ id: '3', group: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 790e3, added: T / 1e3 - 9e6 });
+const compteFictif = (id, title, user, site, issues = [], apps = []) => ({ id, title, user, site, issues, apps, changed: T / 1e3 - 9e5 });
+donnees.mots = { ouvert: cas === 'alerte', existe: cas !== 'ok', empreinte: cas === 'ok' ? 'absente' : cas === 'alerte' ? 'possible' : 'active', remplissage: 'possible', sauvegarde: cas === 'alerte' ? T - 3e8 : 0, comptes: cas !== 'alerte' ? [] : [
+  compteFictif('a', 'Banque', '677 00 00 00', 'banque.example', [], [{ package: 'com.exemple.banque', label: 'Ma banque' }]), compteFictif('b', 'E-mail', 'moi@exemple.org', 'exemple.org', ['reutilise']),
+  compteFictif('c', 'Forum', 'moi', 'forum.example', ['faible', 'reutilise']), compteFictif('d', 'Impôts', '0123456', 'impots.example')] };
+donnees.motsLire = { id: 'a', title: 'Banque', user: '677 00 00 00', password: 'Kx7!vuT2pqLm=4Rs', site: 'banque.example', notes: '', apps: [], history: [{ password: 'ancien-Mot-2024', until: T / 1e3 - 9e5 }] };
+donnees.motsSolidite = { score: 4, advice: '' };
+donnees.motsGenerer = 'mR8+tqZ4vW?n2Hsd';
 donnees.historique = [
   { package: 'com.exemple.radio', label: 'Radio', genre: 'installee', version: '4.2.1', origine: 'Fichiers', date: T - 4e8 },
   { package: 'com.exemple.jeu', label: 'Jeu gratuit', genre: 'supprimee', version: '1.0', origine: '', date: T - 2e8 },
   { package: 'com.exemple.meteo', label: 'Météo', genre: 'maj', version: '7.3', origine: '', date: T - 8e6 }];
 donnees.bilan.courbe = cas === 'ok' ? [52, 52, 60, 60, 60, 75, 75, 70, 70, 70].map((score, i) => ({ jour: new Date(T - (9 - i) * 864e5).toISOString().slice(0, 10), score })) : [];
 const etatFictif = {
-  nouvelleVersion: cas === 'acces' ? { version: '0.31.0', url: 'https://github.com/UMUTUM-LAB/cubic-defender-updates', notes: 'Gestionnaire de mots de passe.' } : null,
-  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.30.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
+  nouvelleVersion: cas === 'acces' ? { version: '0.32.0', url: 'https://github.com/UMUTUM-LAB/cubic-defender-updates', notes: 'Protection réseau et bouton d\'urgence.' } : null,
+  noyau: { rules: 1261, rules_version: 2026122401, families: 181, families_version: 2026122402, sites: 379746, sites_version: 2026122401 }, version: '0.31.0', derniereMaj: T - 9e6, gardeActive: true, reseauActif: cas === 'alerte',
   avancement: cas === 'analyse' ? { enCours: true, etape: 'Messagerie', fait: 34, total: 81 } : { enCours: false, etape: '', fait: 0, total: 0 },
   derniereAnalyse: { date: T - 2e5, complete: true, arretee: false, duree: 74e3, inchanges: 389, alertes: cas === 'alerte' ? 3 : 0, applications: 81, fichiers: 412 }, alertes: cas === 'alerte' ? 3 : 0, alertesFichiers: cas === 'alerte' ? 1 : 0,
   reglages: { garde: true, telechargements: true, comportements: true, nuit: true, economie: true, reseau: cas === 'alerte', majAuto: true, theme: q.get('theme') || 'cobalt' }, autorisations: { fichiers: cas !== 'acces', utilisation: cas === 'alerte', notifications: true, batterie: false },

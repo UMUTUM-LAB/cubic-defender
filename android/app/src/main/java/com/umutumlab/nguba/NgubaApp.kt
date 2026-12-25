@@ -1,6 +1,10 @@
 package com.umutumlab.nguba
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
@@ -22,6 +26,10 @@ class NgubaApp : Application() {
         Analyse.revoir()
         TacheQuotidienne.planifier(this)
         TacheNuit.planifier(this)
+        // Écran éteint : les mots de passe se referment tout de suite.
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { Thread(Mots::fermer).start() }
+        }, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     companion object {

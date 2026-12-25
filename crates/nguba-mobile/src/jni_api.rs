@@ -1,6 +1,7 @@
 //! Pont JNI : `com.umutumlab.nguba.Noyau`. Tout passe en JSON ; une erreur ou
 //! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
 
+use crate::passwords::{self, Book, Target};
 use crate::vault::Vault;
 use crate::{app::Context, behavior, calls, device, guard, network, qr, release, sms, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
@@ -14,6 +15,8 @@ use std::sync::{Mutex, OnceLock};
 static CORE: OnceLock<Core> = OnceLock::new();
 /// Coffre ouvert ; `None` : fermé, sa clé n'est plus en mémoire.
 static VAULT: Mutex<Option<Vault>> = Mutex::new(None);
+/// Mots de passe ouverts, de la même façon.
+static BOOK: Mutex<Option<Book>> = Mutex::new(None);
 
 type Res<T> = Result<T, String>;
 
@@ -224,9 +227,9 @@ export!(Java_com_umutumlab_nguba_Noyau_coffreFermer(_env) {
 
 export!(Java_com_umutumlab_nguba_Noyau_coffreListe(_env) { vault(|v| v.list()) });
 
-export!(Java_com_umutumlab_nguba_Noyau_coffreAjouter(env, path: JString<'l>, name: JString<'l>, mime: JString<'l>, date: jlong) {
-    let (p, n, m) = (text(env, &path)?, text(env, &name)?, text(env, &mime)?);
-    vault(|v| v.add(Path::new(&p), &n, &m, date.max(0) as u64))
+export!(Java_com_umutumlab_nguba_Noyau_coffreAjouter(env, path: JString<'l>, name: JString<'l>, mime: JString<'l>, date: jlong, group: JString<'l>) {
+    let (p, n, m, g) = (text(env, &path)?, text(env, &name)?, text(env, &mime)?, text(env, &group)?);
+    vault(|v| v.add(Path::new(&p), &n, &m, date.max(0) as u64, Some(g.as_str()).filter(|g| !g.is_empty())))
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_coffreExtraire(env, id: JString<'l>, target: JString<'l>) {
@@ -237,6 +240,86 @@ export!(Java_com_umutumlab_nguba_Noyau_coffreExtraire(env, id: JString<'l>, targ
 export!(Java_com_umutumlab_nguba_Noyau_coffreSupprimer(env, id: JString<'l>) {
     let i = text(env, &id)?;
     vault(|v| v.delete(&i))
+});
+
+fn book<T>(f: impl FnOnce(&mut Book) -> std::io::Result<T>) -> Res<T> {
+    f(BOOK.lock().map_err(err)?.as_mut().ok_or("Les mots de passe sont fermés")?).map_err(err)
+}
+
+/// Texte secret : effacé de la mémoire après usage.
+fn hidden(env: &mut JNIEnv, s: &JString) -> Res<zeroize::Zeroizing<String>> {
+    text(env, s).map(zeroize::Zeroizing::new)
+}
+
+export!(Java_com_umutumlab_nguba_Noyau_motsExiste(env, path: JString<'l>) {
+    Ok(passwords::exists(Path::new(&text(env, &path)?)))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsOuvrir(env, path: JString<'l>, password: JString<'l>, create: jboolean) {
+    let (f, p) = (text(env, &path)?, hidden(env, &password)?);
+    let b = if create != 0 { Book::create(Path::new(&f), &p) } else { Book::open(Path::new(&f), &p) }.map_err(err)?;
+    *BOOK.lock().map_err(err)? = Some(b);
+    Ok(true)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsOuvrirCle(env, path: JString<'l>, key: JString<'l>) {
+    let (f, k) = (text(env, &path)?, hidden(env, &key)?);
+    *BOOK.lock().map_err(err)? = Some(Book::open_key(Path::new(&f), &k).map_err(err)?);
+    Ok(true)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsCle(_env) { book(|b| Ok(b.key().to_string())) });
+
+export!(Java_com_umutumlab_nguba_Noyau_motsFermer(_env) {
+    *BOOK.lock().map_err(err)? = None;
+    Ok(true)
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsListe(_env) { book(|b| Ok(b.list())) });
+
+export!(Java_com_umutumlab_nguba_Noyau_motsPour(env, target: JString<'l>) {
+    let t: Target = serde_json::from_str(&text(env, &target)?).map_err(err)?;
+    book(|b| Ok(b.matching(&t)))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsLire(env, id: JString<'l>) {
+    let i = text(env, &id)?;
+    book(|b| b.get(&i).cloned())
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsEcrire(env, entry: JString<'l>, date: jlong) {
+    let e = serde_json::from_str(&hidden(env, &entry)?).map_err(err)?;
+    book(|b| b.put(e, date.max(0) as u64))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsLier(env, id: JString<'l>, app: JString<'l>, date: jlong) {
+    let i = text(env, &id)?;
+    let a = serde_json::from_str(&text(env, &app)?).map_err(err)?;
+    book(|b| b.link(&i, a, date.max(0) as u64))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsSupprimer(env, id: JString<'l>, date: jlong) {
+    let i = text(env, &id)?;
+    book(|b| b.delete(&i, date.max(0) as u64))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsChanger(env, old: JString<'l>, new: JString<'l>) {
+    let (o, n) = (hidden(env, &old)?, hidden(env, &new)?);
+    book(|b| b.change_password(&o, &n))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsFusionner(env, path: JString<'l>) {
+    let p = text(env, &path)?;
+    book(|b| b.merge(Path::new(&p)))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsSolidite(env, password: JString<'l>, about: JString<'l>) {
+    let (p, a) = (hidden(env, &password)?, text(env, &about)?);
+    Ok(passwords::strength(&p, &[&a]))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_motsGenerer(_env, length: jint, symbols: jboolean) {
+    Ok(passwords::generate(length.max(0) as usize, symbols != 0))
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_quarantaineAjouter(env, path: JString<'l>, reason: JString<'l>) {

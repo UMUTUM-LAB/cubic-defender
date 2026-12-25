@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -50,6 +51,8 @@ class MainActivity : Activity() {
         }
         web.setBackgroundColor(Color.TRANSPARENT)
         web.isVerticalScrollBarEnabled = false
+        // Le mot de passe d'un coffre ne doit pas être proposé à un autre gestionnaire.
+        web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         web.webViewClient = object : WebViewClient() {
             // L'interface ne navigue jamais ailleurs que dans l'application.
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
@@ -88,11 +91,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        Mots.ecran(true)
         Coffre.revenir()
     }
 
     override fun onStop() {
         super.onStop()
+        Mots.ecran(false, choix)
         Coffre.quitter(choix)
     }
 
@@ -123,6 +128,8 @@ class MainActivity : Activity() {
                 File(filesDir, "rapport.txt").writeText(r.fold({ "rapport écrit" }, { "erreur $it" }))
             }
             if (i.getBooleanExtra("essai_module", false)) startActivity(ModuleJoint.installer(this))
+            if (i.getBooleanExtra("essai_mots", false)) appels.execute { File(filesDir, "mots.txt").writeText(runCatching { essaiMots() }.getOrElse { "erreur $it" }) }
+            if (i.getBooleanExtra("essai_mots_liste", false)) appels.execute { File(filesDir, "mots-liste.txt").writeText(runCatching { Noyau.motsListe() }.getOrElse { "erreur $it" }) }
             i.getStringExtra("essai_refus")?.let { FiltreAppels.lister("blocked", it, true) }
             if (i.getBooleanExtra("essai_ecoute", false)) appels.execute {
                 NgubaApp.noyau()
@@ -152,13 +159,48 @@ class MainActivity : Activity() {
         val (a, b) = File(cacheDir, "essai.a") to File(cacheDir, "essai.b")
         a.writeBytes(ByteArray(300_000) { (it * 7).toByte() })
         Noyau.lire(Noyau.coffreOuvrir(d.path, "essai de coffre", true))
-        val id = Noyau.objet(Noyau.coffreAjouter(a.path, "a.jpg", "image/jpeg", 1)).getString("id")
+        val id = Noyau.objet(Noyau.coffreAjouter(a.path, "a.jpg", "image/jpeg", 1, "")).getString("id")
         Noyau.lire(Noyau.coffreFermer())
         val refuse = runCatching { Noyau.lire(Noyau.coffreOuvrir(d.path, "mauvais mot", false)) }.isFailure
         Noyau.lire(Noyau.coffreOuvrir(d.path, "essai de coffre", false))
         Noyau.lire(Noyau.coffreExtraire(id, b.path))
         Noyau.lire(Noyau.coffreFermer())
         return if (refuse && a.readBytes().contentEquals(b.readBytes())) "intact" else "abîmé"
+    }
+
+    /** Mots de passe, plusieurs coffres, puis archive reprise comme sur un téléphone neuf (version d'essai seulement). */
+    private fun essaiMots(): String {
+        val f = File(cacheDir, "essai.c").apply { writeText("page 1") }
+        val seconde = "essai de coffre 2"
+        Coffre.fermer()
+        Coffre.ouvrir("essai de coffre 1", true)
+        val id = Noyau.objet(Noyau.coffreAjouter(f.path, "bail.pdf", "application/pdf", 1, "")).getString("id")
+        Noyau.objet(Noyau.coffreAjouter(f.path, "bail.pdf", "application/pdf", 2, id))
+        Coffre.ouvrir(seconde, true)
+        val separes = Coffre.etat().getJSONArray("elements").length() == 0 && Coffre.dossiers().size == 2
+        Coffre.fermer()
+        Mots.ouvrir("essai de mots 42", true)
+        val leurre = Mots.application("com.exemple.leurre")
+        Mots.ecrire(JSONObject().put("title", "Banque").put("user", "eric").put("password", "Essai-Rempli-9").put("apps", JSONArray().put(leurre)))
+        val archive = File(cacheDir, "essai.zip")
+        val n = archive.outputStream().use(Sauvegarde::ecrire)
+        val relu = archive.inputStream().use(Sauvegarde::compter)
+        Mots.ecrire(JSONObject().put("title", "Forum").put("user", "eric").put("password", "azerty"))
+        val fusion = archive.inputStream().use(Sauvegarde::reprendre)
+        val gardes = Noyau.liste(Noyau.motsListe()).length()
+        // Téléphone neuf : tout disparaît, l'archive le rend.
+        Mots.fermer()
+        Mots.fichier.delete()
+        Coffre.dossiers().forEach { it.deleteRecursively() }
+        val reprise = archive.inputStream().use(Sauvegarde::reprendre)
+        Coffre.ouvrir("essai de coffre 1", false)
+        val versions = Coffre.etat().getJSONArray("elements").length()
+        Coffre.fermer()
+        Mots.ouvrir("essai de mots 42", false)
+        val rendus = Noyau.liste(Noyau.motsListe()).length()
+        Mots.fermer()
+        archive.delete()
+        return "separes=$separes archive=$n/$relu gardes=$gardes versions=$versions rendus=$rendus signature=${leurre.getString("cert").length}\n$fusion\n$reprise"
     }
 
     private fun verifier(uri: Uri) {
@@ -184,9 +226,18 @@ class MainActivity : Activity() {
         if (code == AJOUTER && resultat == RESULT_OK && data != null) {
             val l = data.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
             appels.execute {
-                val r = runCatching { Coffre.ajouter(l) { envoyer("bulle", "Chiffrement ${it + 1} sur ${l.size}") } }
+                val r = runCatching { Coffre.ajouter(l, groupe) { envoyer("bulle", "Chiffrement ${it + 1} sur ${l.size}") } }
                 envoyer("bulle", r.getOrElse { it.message ?: "Ajout impossible" })
                 envoyer("retour")
+            }
+        }
+        if (code == ARCHIVER && resultat == RESULT_OK) data?.data?.let { u ->
+            appels.execute { envoyer("bulle", runCatching { archiver(u) }.getOrElse { "Sauvegarde non faite : ${it.message}" }); envoyer("retour") }
+        }
+        if (code == REPRENDRE && resultat == RESULT_OK) data?.data?.let { u ->
+            appels.execute {
+                val r = runCatching { Sauvegarde.reprendre(contentResolver.openInputStream(u) ?: error("fichier non accessible")) }
+                envoyer("reprise", r.getOrElse { it.message ?: "Reprise impossible" })
             }
         }
         if (code == RAPPORT && resultat == RESULT_OK) data?.data?.let { u ->
@@ -262,6 +313,26 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         runCatching { startActivityForResult(i, RAPPORT) }.onFailure { envoyer("bulle", "Aucun gestionnaire de fichiers") }
     }
+
+    private fun creerArchive() {
+        choix = true
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE, "Nguba-sauvegarde-${java.time.LocalDate.now()}.zip")
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(i, ARCHIVER) }.onFailure { choix = false; envoyer("bulle", "Aucun gestionnaire de fichiers") }
+    }
+
+    /** Écrit l'archive à l'endroit choisi, puis la relit quand c'est possible. */
+    private fun archiver(u: Uri): String {
+        val n = (contentResolver.openOutputStream(u) ?: error("fichier non accessible")).use { Sauvegarde.ecrire(it) }
+        val relus = runCatching { contentResolver.openInputStream(u)?.let(Sauvegarde::compter) }.getOrNull()
+        if (relus != null && relus != n) error("la relecture ne trouve que $relus fichiers sur $n, recommencez")
+        Memoire.derniereSauvegarde = System.currentTimeMillis()
+        Memoire.journal("ok", "Sauvegarde chiffrée faite")
+        return if (relus == n) "Sauvegarde faite et relue" else "Sauvegarde envoyée, mais Nguba n'a pas pu la relire"
+    }
+
+    /** Document dont on ajoute une version ; vide : de nouveaux documents. */
+    private var groupe = ""
 
     private fun choisir(type: String, code: Int, plusieurs: Boolean = false) {
         choix = true
@@ -360,7 +431,27 @@ class MainActivity : Activity() {
             "coffre" -> { NgubaApp.noyau(); return Coffre.etat() }
             "coffreOuvrir" -> Coffre.ouvrir(a.getString("motDePasse"), a.getBoolean("creer"))
             "coffreFermer" -> Coffre.fermer()
-            "coffreAjouter" -> runOnUiThread { choisir("*/*", AJOUTER, true) }
+            "coffreAjouter" -> runOnUiThread { groupe = a.optString("groupe"); choisir("*/*", AJOUTER, groupe.isEmpty()) }
+            "mots" -> return Mots.etat()
+            "motsOuvrir" -> Mots.ouvrir(a.getString("motDePasse"), a.getBoolean("creer"))
+            "motsFermer" -> Mots.fermer()
+            "motsLire" -> return Mots.lire(a.getString("id"))
+            "motsEcrire" -> return Mots.ecrire(a.getJSONObject("compte"))
+            "motsSupprimer" -> Mots.supprimer(a.getString("id"))
+            "motsCopier" -> { val id = a.getString("id"); val quoi = a.getString("quoi"); runOnUiThread { envoyer("bulle", runCatching { Mots.copier(id, quoi) }.getOrElse { it.message }) } }
+            "motsSolidite" -> return Noyau.objet(Noyau.motsSolidite(a.getString("mot"), a.optString("aPropos")))
+            "motsGenerer" -> return Noyau.lire(Noyau.motsGenerer(a.getInt("longueur"), a.getBoolean("signes")))
+            "motsChanger" -> { Noyau.lire(Noyau.motsChanger(a.getString("ancien"), a.getString("nouveau"))); Memoire.journal("ok", "Mot de passe principal changé") }
+            "motsEmpreinte" -> runOnUiThread { Empreinte.ouvrir(this) { m -> m?.let { envoyer("bulle", it) }; envoyer("retour") } }
+            "motsEmpreinteRegler" -> if (a.getBoolean("oui")) {
+                val cle = Noyau.lire(Noyau.motsCle()) as String
+                runOnUiThread { Empreinte.activer(this, cle) { m -> m?.let { envoyer("bulle", it) }; envoyer("retour") } }
+            } else Empreinte.oublier()
+            "remplissage" -> runOnUiThread {
+                runCatching { startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:$packageName"))) }.onFailure { ouvrir(Settings.ACTION_SETTINGS) }
+            }
+            "archiver" -> { if (Sauvegarde.vide) error("Rien à sauvegarder : créez d'abord un coffre ou un compte"); runOnUiThread(::creerArchive) }
+            "reprendreArchive" -> runOnUiThread { choisir("*/*", REPRENDRE) }
             "coffreOriginaux" -> return if (a.getBoolean("supprimer")) Coffre.supprimerOriginaux() else { Coffre.garderOriginaux(); null }
             "coffreVoir" -> {
                 val p = Coffre.pages(a.getString("id"), a.getString("type"), resources.displayMetrics.widthPixels.coerceAtMost(1080))
@@ -491,7 +582,7 @@ class MainActivity : Activity() {
             .put("derniereAnalyse", Memoire.derniereAnalyse.ifEmpty { null }?.let(::JSONObject) ?: JSONObject.NULL)
             .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
             .put("derniereMaj", Memoire.derniereMaj).put("nouvelleVersion", nouvelleVersion())
-            .put("coffreOuvert", Coffre.ouvert).put("alarme", AlarmeService.etat).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
+            .put("coffreOuvert", Coffre.ouvert).put("motsOuverts", Mots.ouvert).put("alarme", AlarmeService.etat).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
             .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
                 .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("nuit", Memoire.nuit).put("economie", Memoire.economie).put("theme", Memoire.theme))
             .put("autorisations", JSONObject()
@@ -585,6 +676,8 @@ class MainActivity : Activity() {
         private const val ROLE_APPELS = 14
         private const val RAPPORT = 15
         private const val DESINSTALLER = 16
+        private const val ARCHIVER = 17
+        private const val REPRENDRE = 18
         /** Renvoi d'appel : voir s'il existe, puis tout annuler. */
         private val CODES = setOf("*#21#", "*#62#", "##002#")
     }

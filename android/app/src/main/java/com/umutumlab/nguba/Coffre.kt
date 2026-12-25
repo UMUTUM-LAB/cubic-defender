@@ -36,8 +36,13 @@ object Coffre {
     private const val FERMETURE_CHOIX = 300_000L
 
     private val ctx: Context get() = NgubaApp.instance
-    private val dossier get() = File(ctx.filesDir, "coffre")
-    private val sauvegarde get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "Nguba-coffre")
+    /** Jusqu'à cinq coffres, chacun avec son mot de passe : celui que l'on tape désigne le coffre. */
+    private fun places() = listOf("coffre", "coffre-2", "coffre-3", "coffre-4", "coffre-5").map { File(ctx.filesDir, it) }
+    private fun existe(d: File) = Noyau.lire(Noyau.coffreExiste(d.path)) == true
+    fun dossiers() = places().filter(::existe)
+    /** Coffre ouvert. */
+    private var dossier = places()[0]
+    private fun sauvegarde(d: File) = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "Nguba-${d.name}")
     private val clair get() = File(ctx.cacheDir, "coffre").apply { mkdirs() }
 
     @Volatile var ouvert = false
@@ -46,21 +51,42 @@ object Coffre {
     private var originaux = listOf<Uri>()
     private val horloge = Handler(Looper.getMainLooper())
 
-    fun etat(): JSONObject = JSONObject().put("ouvert", ouvert).put("existe", Noyau.lire(Noyau.coffreExiste(dossier.path)))
-        .put("sauvegarde", Analyse.accesFichiers() && Noyau.lire(Noyau.coffreExiste(sauvegarde.path)) == true)
+    fun etat(): JSONObject = JSONObject().put("ouvert", ouvert).put("existe", dossiers().isNotEmpty()).put("place", dossiers().size < places().size)
+        .put("sauvegarde", Analyse.accesFichiers() && places().any { existe(sauvegarde(it)) })
         .put("elements", if (ouvert) Noyau.liste(Noyau.coffreListe()) else JSONArray())
         .put("originaux", originaux.size)
 
     @Synchronized fun ouvrir(motDePasse: String, creer: Boolean) {
         vider()
-        try {
-            Noyau.lire(Noyau.coffreOuvrir(dossier.path, motDePasse, creer))
-        } catch (e: IOException) {
-            // Ralentit celui qui essaie des mots de passe à la main.
-            if (!creer) Thread.sleep(1500)
-            throw e
+        val la = dossiers()
+        // Un autre coffre se crée seulement depuis un coffre ouvert.
+        if (creer && la.isNotEmpty() && !ouvert) throw IOException("Un coffre existe déjà")
+        var echec: IOException? = null
+        val trouve = la.firstOrNull { d ->
+            try {
+                Noyau.lire(Noyau.coffreOuvrir(d.path, motDePasse, false))
+                true
+            } catch (e: IOException) {
+                echec = e
+                false
+            }
         }
-        ouvert = true
+        if (trouve != null) {
+            dossier = trouve
+            ouvert = true
+            originaux = emptyList()
+            if (creer) throw IOException("Ce mot de passe ouvre déjà un coffre : le voici")
+        } else if (creer) {
+            val neuf = places().firstOrNull { !it.exists() || !existe(it) } ?: throw IOException("Cinq coffres au plus")
+            Noyau.lire(Noyau.coffreOuvrir(neuf.path, motDePasse, true))
+            dossier = neuf
+            ouvert = true
+            originaux = emptyList()
+        } else {
+            // Ralentit celui qui essaie des mots de passe à la main.
+            Thread.sleep(1500)
+            throw echec ?: IOException("Aucun coffre")
+        }
         Memoire.journal("info", if (creer) "Coffre créé" else "Coffre ouvert")
     }
 
@@ -84,7 +110,7 @@ object Coffre {
     fun revenir() = horloge.removeCallbacksAndMessages(null)
 
     /** Chiffre les fichiers choisis ; chacun est relu en entier par le noyau avant d'être compté. */
-    @Synchronized fun ajouter(uris: List<Uri>, avancer: (Int) -> Unit): String {
+    @Synchronized fun ajouter(uris: List<Uri>, groupe: String, avancer: (Int) -> Unit): String {
         if (!ouvert) throw IOException("Le coffre est fermé")
         val cr = ctx.contentResolver
         val faits = mutableListOf<Uri>()
@@ -96,7 +122,7 @@ object Coffre {
                 if (u.scheme != "content") throw IOException("fichier refusé")
                 val nom = cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "document"
                 (cr.openInputStream(u) ?: throw IOException("fichier illisible")).use { e -> copie.outputStream().use { e.copyTo(it) } }
-                Noyau.objet(Noyau.coffreAjouter(copie.path, nom, cr.getType(u) ?: "", System.currentTimeMillis() / 1000))
+                Noyau.objet(Noyau.coffreAjouter(copie.path, nom, cr.getType(u) ?: "", System.currentTimeMillis() / 1000, groupe))
                 faits.add(u)
             } catch (e: Exception) {
                 echec = e.message ?: "fichier illisible"
@@ -144,17 +170,24 @@ object Coffre {
     /** Copie les fichiers chiffrés dans Documents : ils survivent à une désinstallation et restent illisibles sans le mot de passe. */
     @Synchronized fun sauvegarder(): String {
         if (!Analyse.accesFichiers()) throw IOException("Autorisez d'abord l'accès aux fichiers dans Réglages")
-        if (Noyau.lire(Noyau.coffreExiste(sauvegarde.path)) == true && !memeCoffre()) throw IOException("Documents/Nguba-coffre contient déjà un autre coffre : déplacez-le d'abord")
-        val n = copier(dossier, sauvegarde)
-        Memoire.journal("ok", "Coffre sauvegardé", "Documents/Nguba-coffre")
-        return if (n == 0) "La sauvegarde était déjà à jour" else "Sauvegarde faite dans Documents/Nguba-coffre"
+        if (existe(sauvegarde(dossier)) && !memeCoffre(dossier, sauvegarde(dossier))) throw IOException("Documents/Nguba-${dossier.name} contient déjà un autre coffre : déplacez-le d'abord")
+        val n = copier(dossier, sauvegarde(dossier))
+        Memoire.journal("ok", "Coffre sauvegardé", "Documents/Nguba-${dossier.name}")
+        return if (n == 0) "La sauvegarde était déjà à jour" else "Sauvegarde faite dans Documents/Nguba-${dossier.name}"
     }
 
-    private fun memeCoffre() = runCatching { File(dossier, CLE).readBytes().contentEquals(File(sauvegarde, CLE).readBytes()) }.getOrDefault(false)
+    private fun memeCoffre(a: File, b: File) = runCatching { File(a, CLE).readBytes().contentEquals(File(b, CLE).readBytes()) }.getOrDefault(false)
 
     @Synchronized fun reprendre() {
-        if (Noyau.lire(Noyau.coffreExiste(dossier.path)) == true) throw IOException("Un coffre existe déjà")
-        copier(sauvegarde, dossier)
+        if (dossiers().isNotEmpty()) throw IOException("Un coffre existe déjà")
+        places().filter { existe(sauvegarde(it)) }.forEach { copier(sauvegarde(it), it) }
+    }
+
+    /** Coffre venu d'une archive : complète le même coffre, ou prend une place libre. */
+    @Synchronized fun integrer(venu: File): Int {
+        if (!existe(venu)) return 0
+        val cible = dossiers().firstOrNull { memeCoffre(venu, it) } ?: places().firstOrNull { !existe(it) } ?: throw IOException("Cinq coffres au plus : libérez une place d'abord")
+        return copier(venu, cible)
     }
 
     /** Ajoute ce qui manque, sans jamais rien effacer. */
