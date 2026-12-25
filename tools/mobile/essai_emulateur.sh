@@ -140,10 +140,16 @@ else
 fi
 capture 3-analyse
 # La vérification quotidienne d'Android peut démarrer juste avant l'appui : « Arrêter » a alors pris la place du bouton.
-if lire journal.json | grep -q "Analyse rapide arrêtée"; then
-  note "Appui tombé sur « Arrêter » pendant la vérification quotidienne : analyse complète relancée"
-  adb shell am start -n $P/.MainActivity --ez essai_analyse true
-fi
+# L'arrêt n'est écrit dans le journal qu'une fois l'application en cours d'analyse terminée.
+for _ in $(seq 40); do
+  if lire journal.json | grep -q "Analyse rapide arrêtée"; then
+    note "Appui tombé sur « Arrêter » pendant la vérification quotidienne : analyse complète relancée"
+    adb shell am start -n $P/.MainActivity --ez essai_analyse true
+    break
+  fi
+  ! lire journal.json | grep -q "Analyse complète terminée" || break
+  sleep 1
+done
 attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
 note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
 capture 4-fin
