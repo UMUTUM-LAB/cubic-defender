@@ -23,6 +23,8 @@ use std::time::Duration;
 mod planner;
 mod selfprotect;
 mod shield;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod startup;
 mod traffic;
 #[cfg(windows)]
 mod exploitguard;
@@ -447,6 +449,7 @@ fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
     // serait chargé par un service SYSTEM. On recompile (priorité basse).
     let mut engine = Engine::load(&data, cfg.extra_rules_dir.as_deref())?;
     engine.set_max_file_size(cfg.max_file_size_mb.saturating_mul(1024 * 1024));
+    startup::step("règles");
     let quarantine = if cfg.auto_quarantine {
         Some(Quarantine::open(data.join("Quarantine"))?)
     } else {
@@ -478,6 +481,7 @@ fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
         opts.risk = Some((cfg.advanced.risk_alert_score.clamp(1, 100), cfg.advanced.risk_quarantine_score));
     }
     opts.canaries = cfg.behavior && cfg.canaries;
+    startup::step("quarantaine et coffre");
     #[cfg(windows)]
     if cfg.behavior {
         if let Some(e) = etw(&sink) {
@@ -487,7 +491,10 @@ fn build_monitor(cfg: &Config, sink: Sink) -> Result<Monitor> {
             opts.responder = Some(winetw::responder(Quarantine::open(data.join("Quarantine")).ok()));
         }
     }
-    Ok(Monitor::start(Arc::new(engine), opts, move |ev| sink(ev))?)
+    startup::step("suivi des écritures (ETW)");
+    let m = Monitor::start(Arc::new(engine), opts, move |ev| sink(ev))?;
+    startup::step("dossiers surveillés");
+    Ok(m)
 }
 
 /// Démarre la surveillance selon la configuration, et la recherche périodique
@@ -583,10 +590,13 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
     };
     let planner = cfg_path.map(|p| planner::start(p.to_path_buf(), sink.clone()));
     let traffic = traffic::start(cfg, cfg_path.map(|p| p.to_path_buf()), sink.clone());
+    startup::step("trafic");
     #[cfg(windows)]
     let guard = exploitguard::start(&cfg.advanced, sink.clone());
+    startup::step("suivi des programmes (ETW)");
     #[cfg(windows)]
     let amsi = amsiwatch::start(&cfg.advanced, cfg.extra_rules_dir.clone(), sink.clone());
+    startup::step("scripts (AMSI)");
     // Fichiers pièges : création, puis surveillance des ouvertures (ETW Kernel-File).
     shield::setup_decoys(cfg.advanced.decoys, &sink);
     #[cfg(windows)]
@@ -605,6 +615,7 @@ pub fn start_protection(cfg: &Config, cfg_path: Option<&std::path::Path>, echo: 
     }
     #[cfg(windows)]
     let logons = (cfg.advanced.logon_watch || cfg.advanced.adaptive).then(|| shield::start_logon_watch(cfg.advanced.logon_watch, cfg.advanced.auto_block_attackers, sink.clone(), stop.clone()));
+    startup::step("fichiers pièges et connexions");
     Ok(Protection {
         monitor,
         stop,
