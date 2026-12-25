@@ -20,3 +20,11 @@ node tools/mobile/apercu/captures.js dossier  # captures de l'interface avec des
 - `leurre/` : application factice qui demande les droits d'un cheval de Troie et allume caméra et micro en arrière-plan, sans rien garder. Sert aux essais, jamais distribuée.
 - Familles malveillantes connues : `python3 -I tools/mobile/build_indicators.py DOSSIER_DES_DEPOTS AAAAMMJJNN crates/nguba-mobile/indicators/mobile-indicators.json`.
 - Toute mise à jour doit être signée avec la même clé, sinon Android la refuse.
+
+## APK sur la page de téléchargement
+
+La clé de signature n'est pas sur GitHub. Pour chaque version Android :
+
+1. fabriquer et signer les APK, puis les déposer dans `cubic-defender-updates`, dossier `android/VERSION/` ;
+2. mettre à jour `apk-signees.txt` : commit et dossier de dépôt, empreintes ;
+3. publier une version sur GitHub : `.github/workflows/apk-release.yml` vérifie les empreintes et le certificat, puis ajoute les APK à la page.
