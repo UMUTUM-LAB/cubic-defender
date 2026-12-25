@@ -3,6 +3,12 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.30.2 — 25/12/2026 — Mise à jour : démarrage lent de la protection
+
+- **Mise à jour** : sur un PC lent ou occupé, Nguba n'attendait que 20 secondes le redémarrage de la protection, puis affichait « le service n'a pas atteint l'état Running » alors que la mise à jour était installée. Il attend maintenant jusqu'à 4 minutes tant que la protection est en train de démarrer.
+- **Vraie panne** : si la protection s'arrête pendant son démarrage, sa cause est affichée tout de suite dans le message.
+- La durée de chaque étape du démarrage est gardée dans `%ProgramData%\Nguba\service-start.json`.
+
 ## 0.30.1 — 25/12/2026 — Intrusions : passage en administrateur et commandes à distance
 
 Mesurée contre les techniques de Decepticon, un outil d'attaque piloté par des agents d'IA, la 0.24.3 ne voyait pas plusieurs étapes d'une intrusion. Elles sont maintenant reconnues.

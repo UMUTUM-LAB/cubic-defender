@@ -314,6 +314,52 @@ jobs:
           & $svc uninstall
           Write-Host "Réparation du service OK"
 
+      - name: Démarrage lent ou en échec du service
+        shell: pwsh
+        run: |
+          $svc = "$PWD\target\release\nguba-service.exe"
+          $data = "$env:ProgramData\Nguba"
+          $cfgAvant = Get-Content "$data\config.json" -Raw
+
+          # 1. PC très occupé et coffre bien rempli : la 0.30.1 abandonnait au bout de 20 s.
+          $faux = "$data\Vault\objects\essai"
+          New-Item -ItemType Directory -Force $faux | Out-Null
+          1..8000 | ForEach-Object { [IO.File]::WriteAllText("$faux\$_", "x") }
+          & $svc install; if ($LASTEXITCODE) { throw "install" }
+          $fin = (Get-Date).AddSeconds(45).Ticks
+          $charge = 1..([Environment]::ProcessorCount * 4) | ForEach-Object {
+            Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile", "-Command", "while ([DateTime]::Now.Ticks -lt $fin) { }"
+          }
+          Start-Sleep 5
+          $t = [Diagnostics.Stopwatch]::StartNew()
+          & $svc enable; $code = $LASTEXITCODE
+          $duree = [int]$t.Elapsed.TotalSeconds
+          $charge | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "Démarrage sur un PC occupé : $duree s"
+          Get-Content "$data\service-start.json"
+          if ($code) { throw "un démarrage lent est pris pour une panne" }
+          if ((Get-Service Nguba).Status -ne "Running") { throw "service non démarré" }
+          if ($duree -le 20) { Write-Host "::warning::Démarrage trop rapide ($duree s) : l'ancienne limite de 20 s n'est pas dépassée dans cet essai" }
+          & $svc disable; if ($LASTEXITCODE) { throw "disable" }
+          Remove-Item $faux -Recurse -Force
+
+          # 2. Vraie panne (configuration illisible) : cause affichée, sans longue attente.
+          Set-Content "$data\config.json" "{ illisible" -Encoding utf8
+          $t.Restart()
+          $r = (& $svc enable 2>&1 | Out-String); $code = $LASTEXITCODE
+          Write-Host "Panne signalée en $([int]$t.Elapsed.TotalSeconds) s : $r"
+          if ($code -eq 0) { throw "panne non signalée" }
+          if ($r -notlike "*config.json*") { throw "cause de la panne absente du message" }
+          if ($t.Elapsed.TotalSeconds -gt 20) { throw "panne signalée trop tard" }
+
+          # 3. Configuration réparée : tout repart et l'ancienne erreur est effacée.
+          Set-Content "$data\config.json" $cfgAvant -Encoding utf8
+          & $svc enable; if ($LASTEXITCODE) { throw "la protection ne repart pas après réparation" }
+          if (Test-Path "$data\service-error.txt") { throw "ancienne erreur toujours présente" }
+          & $svc disable; & $svc uninstall
+          Write-Host "Démarrage lent ou en échec OK"
+          exit 0
+
       - name: Quarantaine du service lisible par un utilisateur standard
         shell: pwsh
         run: |

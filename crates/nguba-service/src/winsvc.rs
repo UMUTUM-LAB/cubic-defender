@@ -30,8 +30,12 @@ pub fn run_dispatcher(cfg_path: PathBuf) -> Result<()> {
 fn service_main(_args: Vec<OsString>) {
     if let Err(e) = service_body() {
         // Pas de console pour un service : on écrit l'erreur à côté des données.
-        let _ = std::fs::write(nguba_monitor::config::data_dir().join("service-error.txt"), format!("{e:#}"));
+        let _ = std::fs::write(error_file(), format!("{e:#}"));
     }
+}
+
+fn error_file() -> PathBuf {
+    nguba_monitor::config::data_dir().join("service-error.txt")
 }
 
 fn svc_status(state: ServiceState, exit: u32) -> ServiceStatus {
@@ -47,6 +51,35 @@ fn svc_status(state: ServiceState, exit: u32) -> ServiceStatus {
         checkpoint: 0,
         wait_hint: Duration::from_secs(if state == ServiceState::StopPending { 20 } else { 10 }),
         process_id: None,
+    }
+}
+
+/// Signe de vie envoyé à Windows pendant le démarrage : la compilation des règles
+/// et l'ouverture du coffre peuvent dépasser une minute sur un PC lent.
+struct StartPulse {
+    stop: mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl StartPulse {
+    fn begin(handle: service_control_handler::ServiceStatusHandle) -> std::io::Result<Self> {
+        let (stop, rx) = mpsc::channel::<()>();
+        let thread = std::thread::Builder::new().name("start-pulse".into()).spawn(move || {
+            let mut n = 1;
+            while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_secs(2)) {
+                let mut st = svc_status(ServiceState::StartPending, 0);
+                st.checkpoint = n;
+                n += 1;
+                let _ = handle.set_service_status(st);
+            }
+        })?;
+        Ok(Self { stop, thread })
+    }
+
+    /// À appeler avant d'annoncer un autre état : aucun « en démarrage » ne peut suivre.
+    fn end(self) {
+        let _ = self.stop.send(());
+        let _ = self.thread.join();
     }
 }
 
@@ -101,6 +134,10 @@ fn service_body() -> Result<()> {
         _ => ServiceControlHandlerResult::NotImplemented,
     })?;
     handle.set_service_status(svc_status(ServiceState::StartPending, 0))?;
+    // L'erreur d'un ancien démarrage ne doit pas être prise pour celle-ci.
+    let _ = std::fs::remove_file(error_file());
+    let pulse = StartPulse::begin(handle)?;
+    crate::startup::begin();
 
     // Autoprotection : processus et dossier de données verrouillés, arrêt anormal détecté.
     let started = nguba_monitor::now_secs();
@@ -114,15 +151,20 @@ fn service_body() -> Result<()> {
     if !errs.is_empty() {
         notes.push(("harden_failed", errs.join(" ; ")));
     }
+    crate::startup::step("droits des dossiers");
 
     let cfg_path = CONFIG_PATH.get().cloned().unwrap_or_else(|| nguba_monitor::config::data_dir().join("config.json"));
     let result = Config::load_or_create(&cfg_path)
         .map_err(anyhow::Error::from)
         .and_then(|cfg| start_protection(&cfg, Some(&cfg_path), false));
+    pulse.end();
+    crate::startup::save(&data);
     let monitor = match result {
         Ok(m) => m,
         Err(e) => {
             crate::selfprotect::end(&data);
+            // Écrite avant d'annoncer l'arrêt : `enable` la lit aussitôt.
+            let _ = std::fs::write(error_file(), format!("{e:#}"));
             handle.set_service_status(svc_status(ServiceState::Stopped, 1))?;
             return Err(e);
         }
@@ -206,6 +248,7 @@ fn service_exe() -> Result<PathBuf> {
     crate::selfprotect::plan_stop(&nguba_monitor::config::data_dir(), "installation d'une nouvelle version du service");
     if let Ok(m) = manager(ServiceManagerAccess::CONNECT) {
         if let Ok(svc) = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS) {
+            settle(&svc);
             if svc.query_status().map(|s| s.current_state != ServiceState::Stopped).unwrap_or(false) {
                 let _ = svc.stop();
                 let _ = wait_for(&svc, ServiceState::Stopped);
@@ -279,14 +322,39 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
+/// Un service en cours de démarrage n'accepte pas l'arrêt : on attend qu'il ait fini.
+fn settle(svc: &windows_service::service::Service) {
+    if svc.query_status().is_ok_and(|s| s.current_state == ServiceState::StartPending) {
+        let _ = wait_for(svc, ServiceState::Running);
+    }
+}
+
+/// Attend un arrêt, ou la fin d'un démarrage. Un service encore « en démarrage »
+/// n'est pas en panne : on lui laisse `START_LIMIT`. S'il s'arrête, inutile
+/// d'attendre : on donne la cause qu'il a notée.
 fn wait_for(svc: &windows_service::service::Service, want: ServiceState) -> Result<()> {
-    for _ in 0..100 {
-        if svc.query_status()?.current_state == want {
+    const STOP_LIMIT: Duration = Duration::from_secs(20);
+    const START_LIMIT: Duration = Duration::from_secs(240);
+    let begin = std::time::Instant::now();
+    loop {
+        let state = svc.query_status()?.current_state;
+        if state == want {
             return Ok(());
+        }
+        if want == ServiceState::Running {
+            if state == ServiceState::Stopped {
+                let why = std::fs::read_to_string(error_file()).unwrap_or_default();
+                let why = if why.trim().is_empty() { "il s'est arrêté sans donner de raison".to_string() } else { why.trim().to_string() };
+                anyhow::bail!("la protection n'a pas démarré : {why}");
+            }
+            if begin.elapsed() > START_LIMIT {
+                anyhow::bail!("la protection démarre toujours après {} minutes ; regardez l'accueil de NGUBA dans un moment", START_LIMIT.as_secs() / 60);
+            }
+        } else if begin.elapsed() > STOP_LIMIT {
+            anyhow::bail!("le service n'a pas atteint l'état {want:?}");
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    anyhow::bail!("le service n'a pas atteint l'état {want:?} (voir %ProgramData%\\Nguba\\service-error.txt)")
 }
 
 pub fn start() -> Result<()> {
@@ -339,6 +407,7 @@ pub fn enable() -> Result<()> {
     let exe = service_exe()?;
     let configured = svc.query_config()?.executable_path;
     set_recovery(&svc);
+    settle(&svc);
     if !points_to(&configured, &exe) {
         println!("Le service pointait vers {} : il utilise maintenant {}.", configured.display(), exe.display());
         if svc.query_status()?.current_state != ServiceState::Stopped {
@@ -369,6 +438,7 @@ pub fn disable() -> Result<()> {
         println!("Service non installé.");
         return Ok(());
     };
+    settle(&svc);
     if svc.query_status()?.current_state != ServiceState::Stopped {
         svc.stop()?;
         wait_for(&svc, ServiceState::Stopped)?;
@@ -386,6 +456,9 @@ pub fn app_update(staged: &std::path::Path, install_dir: &std::path::Path) -> Re
     let v = nguba_update::app::verify_staged(staged, nguba_engine::bundle::PUBLIC_KEY_HEX, env!("CARGO_PKG_VERSION")).map_err(anyhow::Error::msg)?;
     let m = manager(ServiceManagerAccess::CONNECT)?;
     let svc = m.open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::QUERY_STATUS).ok();
+    if let Some(s) = &svc {
+        settle(s);
+    }
     let was_running = svc.as_ref().is_some_and(|s| s.query_status().map(|st| st.current_state == ServiceState::Running).unwrap_or(false));
     if let (Some(s), true) = (&svc, was_running) {
         crate::selfprotect::plan_stop(&nguba_monitor::config::data_dir(), &format!("mise à jour de NGUBA vers la version {}", v.release.version));
