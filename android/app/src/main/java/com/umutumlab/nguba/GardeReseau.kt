@@ -95,7 +95,8 @@ class GardeReseau : VpnService() {
             .addDisallowedApplication(packageName)
         if (voulu.coupure) {
             // Sans adresse IPv6 dans le tunnel, Android refuse de lui-même tout le trafic IPv6.
-            b.addRoute("0.0.0.0", 0)
+            // Le serveur de noms est dans le tunnel : sans lui, Android poserait encore les questions dehors.
+            b.addRoute("0.0.0.0", 0).addDnsServer(SERVEUR)
         } else {
             b.addDnsServer(SERVEUR).addRoute(SERVEUR, 32)
                 // Tout le reste, IPv6 compris, garde son chemin normal.
@@ -143,7 +144,8 @@ class GardeReseau : VpnService() {
                     continue
                 }
                 val n = Os.read(t.fileDescriptor, paquet, 0, paquet.size)
-                if (n > 0 && !coupure) paquet.copyOf(n).let { q -> p.execute { runCatching { traiter(q) } } }
+                // Coupure : les questions DNS sont refusées tout de suite, pour ne pas laisser les applications attendre ; le reste se perd.
+                if (n > 0) paquet.copyOf(n).let { q -> p.execute { runCatching { if (coupure) rendre(Noyau.dnsRefuser(q, REESSAYER)) else traiter(q) } } }
             }
         } catch (e: Exception) {
             Memoire.journal("attention", "Protection réseau interrompue", e.message ?: "")
