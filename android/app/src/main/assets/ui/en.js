@@ -1,0 +1,1 @@
+const ANGLAIS = {"textes":{},"modeles":[]};

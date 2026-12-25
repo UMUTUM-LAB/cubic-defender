@@ -9,6 +9,8 @@ const TITLES: &[&str] = &[
     "Analyse {complète|rapide} {terminée|arrêtée}", "Analyse interrompue", "Clé USB ou carte {branchée|vérifiée|non analysée}", "Clé USB ou carte : # fichier(s) à vérifier",
     "Fichier téléchargé : *", "Fichier vérifié : *", "APK vérifiée : *", "Mis en quarantaine : *", "Sorti de quarantaine", "Fichier en quarantaine supprimé définitivement",
     "* : application {malveillante|suspecte|à surveiller}", "* {installée|mise à jour}", "* n'a pas pu être {analysée|analysé}", "Vous faites confiance à *",
+    "Listes de menaces mises à jour", "Mise à jour des listes de menaces reportée",
+    // Avant la version 1.0.
     "Signatures mises à jour", "Mise à jour des signatures reportée", "Surveillance {activée|désactivée}",
     // Alarme et téléphone perdu
     "Alarme antivol {armée|déclenchée|arrêtée|impossible|arrêtée après 12 heures}", "Simulation de l'alarme antivol", "Simulation réussie", "# photos prises pendant l'alarme",

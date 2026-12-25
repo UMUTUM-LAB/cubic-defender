@@ -49,7 +49,7 @@ object Analyse {
         if (enCours) return
         enCours = true
         arret = false
-        etape = "Préparation du noyau"
+        etape = "Préparation de l'analyse"
         fait.set(0)
         total = 0
         NgubaApp.fond.execute {
