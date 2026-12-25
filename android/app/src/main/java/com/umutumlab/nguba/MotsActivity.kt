@@ -88,6 +88,8 @@ class MotsActivity : Activity() {
         lateinit var b: Button
         b = bouton("Ouvrir", fort = true) {
             b.isEnabled = false
+            // Version d'essai seulement : ce que l'émulateur a vraiment tapé.
+            if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) android.util.Log.i("nguba-essai", "tapé [${mot.text}]")
             b.text = "Ouverture"
             refus.visibility = View.GONE
             travail({ Mots.ouvrir(mot.text.toString(), false) }) { erreur ->

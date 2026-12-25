@@ -377,6 +377,7 @@ note "OK : Nguba proposé dans l'écran de connexion"
 ouvrir_mots
 if ! toucher "Banque&#10;eric"; then
   ecran | grep -o 'text="[^"]\+"'
+  adb logcat -d -s nguba-essai
   # Ce que « input text » écrit vraiment, relu dans un champ lisible.
   adb shell am force-stop com.exemple.leurre
   adb shell am start -W -n com.exemple.leurre/.Connexion; sleep 3
