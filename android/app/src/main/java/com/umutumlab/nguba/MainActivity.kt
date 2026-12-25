@@ -108,7 +108,7 @@ class MainActivity : Activity() {
     }
 
     private fun traiter(i: Intent) {
-        i.getStringExtra("vue")?.let { envoyer("vue", it) }
+        i.getStringExtra("vue")?.let { envoyer("vue", JSONObject().put("vue", it).put("param", i.getStringExtra("param") ?: JSONObject.NULL)) }
         // Version d'essai seulement : actions lancées par adb.
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             if (i.getBooleanExtra("essai_analyse", false)) Analyse.lancer(true)
@@ -117,6 +117,11 @@ class MainActivity : Activity() {
             if (i.getBooleanExtra("essai_simulation", false)) { Memoire.photoVoleur = true; AlarmeService.demarrer(this, simulation = true) }
             if (i.getBooleanExtra("essai_photo", false)) Memoire.photoVoleur = true
             i.getStringExtra("essai_secret")?.let { Memoire.secret = it }
+            if (i.getBooleanExtra("essai_nuit", false)) Analyse.lancer(complete = true, automatique = true)
+            if (i.getBooleanExtra("essai_rapport", false)) appels.execute {
+                val r = runCatching { File(filesDir, "rapport.pdf").outputStream().use { Rapport().ecrire(it) } }
+                File(filesDir, "rapport.txt").writeText(r.fold({ "rapport écrit" }, { "erreur $it" }))
+            }
             if (i.getBooleanExtra("essai_module", false)) startActivity(ModuleJoint.installer(this))
             i.getStringExtra("essai_refus")?.let { FiltreAppels.lister("blocked", it, true) }
             if (i.getBooleanExtra("essai_ecoute", false)) appels.execute {
@@ -132,7 +137,12 @@ class MainActivity : Activity() {
             else -> null
         }?.toString()
         @Suppress("DEPRECATION")
-        val fichier = if (i.action == Intent.ACTION_SEND) i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
+        val fichier = when (i.action) {
+            Intent.ACTION_SEND -> i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            // APK ouverte avec Nguba plutôt qu'avec l'installateur.
+            Intent.ACTION_VIEW -> i.data
+            else -> null
+        }
         if (fichier != null) verifier(fichier) else if (!texte.isNullOrBlank()) envoyer("message", texte.take(20_000))
     }
 
@@ -157,7 +167,7 @@ class MainActivity : Activity() {
         envoyer("verification")
         appels.execute {
             val r = runCatching { Analyse.fichierPartage(uri) }.getOrElse { JSONObject().put("erreur", it.message ?: "fichier illisible") }
-            envoyer("fichier", r)
+            envoyer(if (r.has("permissions")) "apk" else "fichier", r)
         }
     }
 
@@ -179,6 +189,13 @@ class MainActivity : Activity() {
                 envoyer("retour")
             }
         }
+        if (code == RAPPORT && resultat == RESULT_OK) data?.data?.let { u ->
+            appels.execute {
+                val r = runCatching { (contentResolver.openOutputStream(u) ?: error("fichier non accessible")).use { Rapport().ecrire(it) } }
+                envoyer("bulle", r.fold({ "Rapport enregistré" }, { "Rapport non enregistré : ${it.message}" }))
+            }
+        }
+        if (code == DESINSTALLER) desinstallerSuivante()
         if (code == CHOISIR && resultat == RESULT_OK) data?.data?.let(::verifier)
         if (code == ACCORD_VPN) {
             if (resultat == RESULT_OK) reseauAccorde() else envoyer("bulle", "Sans votre accord, la protection réseau reste arrêtée")
@@ -229,6 +246,21 @@ class MainActivity : Activity() {
         val i = FiltreAppels.demande(this) ?: return envoyer("bulle", "Le filtrage des appels demande Android 10")
         @Suppress("DEPRECATION")
         runCatching { startActivityForResult(i, ROLE_APPELS) }.onFailure { ouvrir(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) }
+    }
+
+    /** Applications choisies, proposées l'une après l'autre : Android demande confirmation pour chacune. */
+    private val aDesinstaller = ArrayDeque<String>()
+
+    private fun desinstallerSuivante() {
+        val p = aDesinstaller.removeFirstOrNull() ?: return envoyer("retour")
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(Analyse.intentionDesinstaller(p).putExtra(Intent.EXTRA_RETURN_RESULT, true), DESINSTALLER) }.onFailure { desinstallerSuivante() }
+    }
+
+    private fun enregistrerRapport() {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf").putExtra(Intent.EXTRA_TITLE, "Rapport-Nguba-${java.time.LocalDate.now()}.pdf")
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(i, RAPPORT) }.onFailure { envoyer("bulle", "Aucun gestionnaire de fichiers") }
     }
 
     private fun choisir(type: String, code: Int, plusieurs: Boolean = false) {
@@ -371,11 +403,19 @@ class MainActivity : Activity() {
             "majSignatures" -> return MisesAJour.chercher()
             "choisirFichier" -> runOnUiThread { choisir("*/*", CHOISIR) }
             "quarantaine" -> { NgubaApp.noyau(); return Noyau.liste(Noyau.quarantaineListe()) }
-            "isoler" -> {
-                val r = Noyau.objet(Noyau.quarantaineAjouter(a.getString("chemin"), a.getString("motif")))
-                Memoire.journal("ok", "Mis en quarantaine : ${File(a.getString("chemin")).name}", a.getString("motif"))
-                return r
+            "isoler" -> return Analyse.isoler(a.getString("chemin"), a.getString("motif"))
+            "rapportApk" -> {
+                val f = File(a.getString("chemin"))
+                if (!f.isFile) error("Ce fichier n'est plus sur le téléphone")
+                return Analyse.rapportApk(f.inputStream()).put("path", f.path)
             }
+            "installerApk" -> runOnUiThread { runCatching { startActivity(ModuleJoint.installerVerifiee(this)) }.onFailure { envoyer("bulle", "Android n'a pas ouvert l'installation") } }
+            "historique" -> { runCatching { Historique.relever() }; return Memoire.historique() }
+            "desinstallerPlusieurs" -> {
+                val l = a.getJSONArray("paquets")
+                runOnUiThread { aDesinstaller.clear(); (0 until l.length()).mapTo(aDesinstaller) { l.getString(it) }; desinstallerSuivante() }
+            }
+            "rapportPdf" -> { NgubaApp.noyau(); runOnUiThread(::enregistrerRapport) }
             "restaurer" -> {
                 val chemin = Noyau.lire(Noyau.quarantaineRestaurer(a.getString("id")))
                 Memoire.journal("attention", "Sorti de quarantaine", chemin.toString())
@@ -399,6 +439,8 @@ class MainActivity : Activity() {
             "telechargements" -> Memoire.telechargements = v as Boolean
             "comportements" -> Memoire.comportements = v as Boolean
             "reseau" -> { if (v as Boolean) runOnUiThread(::activerReseau) else couperReseau(); return }
+            "nuit" -> Memoire.nuit = v as Boolean
+            "economie" -> Memoire.economie = v as Boolean
             "majAuto" -> Memoire.majAuto = v as Boolean
             "theme" -> { Memoire.theme = v as String; runOnUiThread { couleurs(v) }; return }
         }
@@ -448,10 +490,10 @@ class MainActivity : Activity() {
             .put("avancement", Analyse.avancement())
             .put("derniereAnalyse", Memoire.derniereAnalyse.ifEmpty { null }?.let(::JSONObject) ?: JSONObject.NULL)
             .put("alertes", Analyse.alertes()).put("alertesFichiers", Memoire.fichiersSignales().length())
-            .put("derniereMaj", Memoire.derniereMaj)
+            .put("derniereMaj", Memoire.derniereMaj).put("nouvelleVersion", nouvelleVersion())
             .put("coffreOuvert", Coffre.ouvert).put("alarme", AlarmeService.etat).put("gardeActive", GardeService.active).put("reseauActif", GardeReseau.active)
             .put("reglages", JSONObject().put("garde", Memoire.garde).put("telechargements", Memoire.telechargements)
-                .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("theme", Memoire.theme))
+                .put("comportements", Memoire.comportements).put("reseau", Memoire.reseau).put("majAuto", Memoire.majAuto).put("nuit", Memoire.nuit).put("economie", Memoire.economie).put("theme", Memoire.theme))
             .put("autorisations", JSONObject()
                 .put("fichiers", Analyse.accesFichiers()).put("utilisation", Comportements.accesUtilisation())
                 .put("notifications", getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
@@ -460,7 +502,18 @@ class MainActivity : Activity() {
 
     private fun applications(): JSONArray {
         val confiance = Memoire.confiance
-        return JSONArray(Memoire.rapports().map { it.put("confiance", it.getString("package") in confiance) })
+        val presentes = packageManager.getInstalledPackages(0).associateBy { it.packageName }
+        return JSONArray(Memoire.rapports().map {
+            val p = presentes[it.getString("package")]
+            it.put("confiance", it.getString("package") in confiance).put("installee", p?.firstInstallTime ?: 0).put("maj", p?.lastUpdateTime ?: 0)
+        })
+    }
+
+    /** L'avis reste jusqu'à ce que cette version, ou une plus récente, soit installée. */
+    private fun nouvelleVersion(): Any {
+        val avis = Memoire.nouvelleVersion.ifEmpty { return JSONObject.NULL }.let(::JSONObject)
+        fun rang(v: String) = v.split('.').fold(0) { n, x -> n * 1000 + (x.toIntOrNull() ?: 0) }
+        return if (rang(avis.getString("version")) > rang(packageManager.getPackageInfo(packageName, 0).versionName ?: "")) avis else JSONObject.NULL
     }
 
     private fun icone(paquet: String): String? {
@@ -530,6 +583,8 @@ class MainActivity : Activity() {
         private const val CAMERA = 12
         private const val CAMERA_AVANT = 13
         private const val ROLE_APPELS = 14
+        private const val RAPPORT = 15
+        private const val DESINSTALLER = 16
         /** Renvoi d'appel : voir s'il existe, puis tout annuler. */
         private val CODES = setOf("*#21#", "*#62#", "##002#")
     }

@@ -163,3 +163,17 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-gap: 10px; }
 .photos figure { margin: 0; }
 .photos img { width: 100%; border-radius: 12px; display: block; }
+
+.tris { align-items: center; }
+.tris > span { flex: none; }
+.pied > * + * { margin-top: 8px; }
+.case { flex: none; width: 26px; height: 26px; border-radius: 8px; border: 2px solid var(--muted); display: grid; align-items: center; justify-items: center; color: transparent; }
+.case svg { width: 18px; height: 18px; }
+[aria-checked="true"] > .case { background: var(--btn); border-color: var(--btn); color: var(--accent-ink); }
+.courbe { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.courbe text { font-size: 10.5px; fill: var(--muted); stroke: none; }
+.courbe .valeur { font-size: 13px; font-weight: 700; fill: var(--text); }
+.courbe .repere { stroke: var(--line); stroke-width: 1; }
+.courbe .fil { stroke: var(--muted); stroke-width: 1; }
+.courbe .trace { stroke: var(--accent); stroke-width: 2; }
+.courbe circle { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }

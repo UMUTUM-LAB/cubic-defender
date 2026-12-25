@@ -2,7 +2,7 @@
 //! une panique Rust devient `{"erreur": "..."}`, jamais un plantage.
 
 use crate::vault::Vault;
-use crate::{app::Context, behavior, calls, device, guard, network, qr, sms, wiretap, Core};
+use crate::{app::Context, behavior, calls, device, guard, network, qr, release, sms, wiretap, Core};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
@@ -65,9 +65,21 @@ export!(Java_com_umutumlab_nguba_Noyau_analyserFichier(env, path: JString<'l>) {
     core()?.scan_file(Path::new(&p)).map_err(err)
 });
 
-export!(Java_com_umutumlab_nguba_Noyau_analyserDossiers(env, roots: JString<'l>) {
+export!(Java_com_umutumlab_nguba_Noyau_analyserDossiers(env, roots: JString<'l>, threads: jint) {
     let roots: Vec<PathBuf> = serde_json::from_str(&text(env, &roots)?).map_err(err)?;
-    Ok(core()?.scan_folders(&roots))
+    Ok(core()?.scan_folders(&roots, threads.max(1) as usize))
+});
+
+export!(Java_com_umutumlab_nguba_Noyau_analyserApk(env, path: JString<'l>, label: JString<'l>) {
+    let (p, l) = (text(env, &path)?, text(env, &label)?);
+    core()?.check_apk(Path::new(&p), &l).map_err(err)
+});
+
+// Version plus récente de l'application, ou `null`.
+export!(Java_com_umutumlab_nguba_Noyau_nouvelleVersion(env, bytes: JByteArray<'l>, sig: JString<'l>) {
+    let b = env.convert_byte_array(&bytes).map_err(err)?;
+    let s = text(env, &sig)?;
+    release::newer(&b, &s, env!("CARGO_PKG_VERSION")).map_err(err)
 });
 
 export!(Java_com_umutumlab_nguba_Noyau_bilan(env, facts: JString<'l>) {

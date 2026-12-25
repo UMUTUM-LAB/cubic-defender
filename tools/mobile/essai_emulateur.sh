@@ -139,6 +139,11 @@ else
   adb shell am start -n $P/.MainActivity --ez essai_analyse true
 fi
 capture 3-analyse
+# La vérification quotidienne d'Android peut démarrer juste avant l'appui : « Arrêter » a alors pris la place du bouton.
+if lire journal.json | grep -q "Analyse rapide arrêtée"; then
+  note "Appui tombé sur « Arrêter » pendant la vérification quotidienne : analyse complète relancée"
+  adb shell am start -n $P/.MainActivity --ez essai_analyse true
+fi
 attendre 900 journal.json "Analyse complète terminée" "analyse complète terminée"
 note "Résultat : $(lire journal.json | grep -o '[0-9]* applications et [0-9]* fichiers analysés, [0-9]* à vérifier' | tail -1)"
 capture 4-fin
@@ -202,8 +207,18 @@ lire comportements.json | grep -q "Nguba utilise" && rate "ÉCHEC : Nguba signal
 if [ -n "${4:-}" ]; then
   # Le bouton de Nguba ouvre bien l'installateur d'Android, avec le module joint.
   adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
-  adb shell am start -W -n $P/.MainActivity --ez essai_module true
-  for i in $(seq 20); do adb shell dumpsys activity activities | grep -qiE "ResumedActivity.*packageinstaller" && break; sleep 1; [ "$i" -lt 20 ] || rate "ÉCHEC : l'installateur du module ne s'ouvre pas"; done
+  # Android arrête Nguba quand ce droit change : on attend qu'il l'ait relancé.
+  sleep 5
+  installateur() {
+    adb shell am start -W -n $P/.MainActivity --ez essai_module true
+    for _ in $(seq 20); do adb shell dumpsys activity activities | grep -qiE "ResumedActivity.*packageinstaller" && return; sleep 1; done
+    return 1
+  }
+  if ! installateur; then
+    # Vu une fois sur Android 11 : la WebView de l'image s'arrête au démarrage. La cause est gardée dans le journal.
+    note "Installateur absent au premier essai : $(adb logcat -d -v brief | grep -E 'System.err|F/chromium|AndroidRuntime' | tail -40 | cut -c1-220 | tr '\n' '|' || true)"
+    installateur || rate "ÉCHEC : l'installateur du module ne s'ouvre pas"
+  fi
   note "OK : Nguba propose d'installer le module"
   capture 6b-installer-module
   adb shell run-as $P sha256sum cache/nguba-sms.apk | cut -c1-64 | tr -d '\r\n' > /tmp/joint
@@ -273,6 +288,49 @@ adb shell am force-stop $P
 
 lire fichiers.json | grep -q nguba.apk && { lire fichiers.json | cut -c1-900; rate "ÉCHEC : Nguba se prend pour un virus"; }
 note "OK : l'installateur de Nguba n'est pas signalé"
+
+# 10. Analyses et applications.
+# Analyse de nuit : les fichiers déjà vus et inchangés ne sont pas relus.
+AVANT=$(lire journal.json | grep -o "Analyse complète terminée" | wc -l)
+adb shell am start -W -n $P/.MainActivity --ez essai_nuit true
+for i in $(seq 120); do [ "$(lire journal.json | grep -o "Analyse complète terminée" | wc -l)" -gt "$AVANT" ] && break; sleep 1; [ "$i" -lt 120 ] || rate "ÉCHEC : analyse de nuit"; done
+sleep 1
+DERNIERE=$(adb shell run-as $P cat shared_prefs/reglages.xml | grep -o 'derniereAnalyse">[^<]*' | sed 's/&quot;/"/g')
+note "Analyse de nuit : $DERNIERE"
+echo "$DERNIERE" | grep -q '"complete":true.*"inchanges":[1-9]' || rate "ÉCHEC : aucun fichier inchangé sauté"
+note "OK : fichiers inchangés sautés"
+adb shell dumpsys jobscheduler $P 2>/dev/null | grep -q "TacheNuit" || rate "ÉCHEC : analyse de nuit non planifiée"
+# APK reçue : avis avant l'installation, dans Téléchargements puis dans un dossier apparu ensuite.
+adb push "$2" /sdcard/Download/recue.apk >/dev/null
+attendre 90 journal.json "recue.apk\|APK vérifiée : WhatsApp" "APK reçue vérifiée avant l'installation"
+adb shell dumpsys notification --noredact 2>/dev/null | grep -m1 -E "Avant d.installer|APK vérifiée|N.installez pas" | cut -c1-200 | while read -r t; do note "Notification : $t"; done || true
+adb shell mkdir -p /sdcard/Xender/app
+adb push /tmp/eicar.com /sdcard/Xender/app/partage.com >/dev/null
+attendre 120 journal.json "partage.com" "fichier reçu par Xender vérifié"
+adb shell am start -W -n $P/.MainActivity --es vue apk --es param /sdcard/Download/recue.apk
+for i in $(seq 40); do [ "$(adb shell run-as $P sha256sum cache/apk-verifiee.apk 2>/dev/null | cut -c1-64)" = "$(sha256sum "$2" | cut -c1-64)" ] && break; sleep 1; [ "$i" -lt 40 ] || rate "ÉCHEC : rapport avant installation"; done
+note "OK : rapport avant installation"
+capture 10-avant-installation
+adb shell am start -W -n $P/.MainActivity --es vue historique
+attendre 20 historique.json '"package":"com.exemple.leurre","genre":"installee"' "historique des applications"
+capture 11-historique
+adb shell am start -W -n $P/.MainActivity --ez essai_rapport true
+attendre 40 rapport.txt "rapport écrit" "rapport PDF"
+adb exec-out run-as $P cat files/rapport.pdf > "$CAP/rapport.pdf"
+[ "$(head -c 5 "$CAP/rapport.pdf")" = "%PDF-" ] || rate "ÉCHEC : rapport PDF illisible"
+[ "$API" -lt 35 ] || [ "$(stat -c %s "$CAP/rapport.pdf")" -gt 300000 ] || { echo "DEBUT-PDF"; base64 -w 1000 "$CAP/rapport.pdf"; echo "FIN-PDF"; }
+adb shell am start -W -n $P/.MainActivity --es vue telephone
+attendre 20 notes.json '"score"' "note du jour gardée"
+# Clé USB imitée par un disque virtuel, quand l'émulateur le permet.
+if [ "$API" -ge 30 ]; then
+  adb shell sm set-virtual-disk true || true
+  sleep 5
+  DISQUE=$(adb shell sm list-disks | tr -d '\r' | head -1)
+  [ -z "$DISQUE" ] || adb shell sm partition "$DISQUE" public || true
+  for _ in $(seq 40); do lire journal.json | grep -q "Clé USB ou carte" && break; sleep 1; done
+  lire journal.json | grep -q 'Clé USB ou carte[^}]*[1-9][0-9]* fichier(s) à vérifier' && rate "ÉCHEC : le stockage interne est pris pour une clé USB"
+  note "Clé USB imitée : $(lire journal.json | grep -o 'Clé USB ou carte[^}]*' | tail -1) ; volumes : $(adb shell sm list-volumes all | tr '\r\n' '  ' | cut -c1-200)"
+fi
 
 # Aucune application du système ne doit être signalée.
 lire applications.json > /tmp/applications.json

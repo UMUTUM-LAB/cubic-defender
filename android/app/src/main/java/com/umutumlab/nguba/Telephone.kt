@@ -17,7 +17,8 @@ import java.time.temporal.ChronoUnit
 object Telephone {
     private val ctx: Context get() = NgubaApp.instance
 
-    fun bilan(): JSONObject = Noyau.objet(Noyau.bilan(etat().toString()))
+    /** Note, conseils, et courbe des notes précédentes. */
+    fun bilan(): JSONObject = Noyau.objet(Noyau.bilan(etat().toString())).let { it.put("courbe", Memoire.noterNote(it.getInt("score"))) }
 
     private fun <T> essai(f: () -> T): Any = runCatching(f).getOrNull() ?: JSONObject.NULL
 

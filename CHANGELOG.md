@@ -3,7 +3,7 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
-## 0.29.2 — 24/12/2026 — Intrusions : passage en administrateur et commandes à distance
+## 0.30.1 — 25/12/2026 — Intrusions : passage en administrateur et commandes à distance
 
 Mesurée contre les techniques de Decepticon, un outil d'attaque piloté par des agents d'IA, la 0.24.3 ne voyait pas plusieurs étapes d'une intrusion. Elles sont maintenant reconnues.
 
@@ -14,6 +14,19 @@ Mesurée contre les techniques de Decepticon, un outil d'attaque piloté par des
 - **Tunnels cachés** reconnus même quand l'outil est renommé.
 - **Commandes très courtes** : Nguba ne pouvait pas toujours lire la commande d'un programme terminé en quelques millisecondes (`reg`, `net`, `sc`...). Il la reçoit maintenant du noyau de Windows.
 - Un mot de passe écrit dans une commande (`net user nom motdepasse /add`) est masqué dans le journal, et une commande déjà terminée n'est plus décrite comme un « processus vital de Windows ».
+
+## 0.30.0 — 24/12/2026 — Analyses et applications sur Android
+
+- **Analyses plus rapides** : un fichier sain et inchangé n'est pas relu, plusieurs fichiers sont analysés de front. Tout est relu après une mise à jour des signatures, et au moins une fois par mois. Les clés USB sont toujours relues.
+- **Analyse complète la nuit**, entre 23 h et 6 h, seulement si le téléphone est en charge.
+- **Avant d'installer** : une APK reçue est vérifiée dès son arrivée, avec un rapport sur les droits qu'elle pourra demander. Nguba peut aussi ouvrir une APK touchée dans un gestionnaire de fichiers : la copie vérifiée est celle remise à Android. Une application déjà installée avec une autre signature est signalée.
+- **Applications** : tri par risque, date, taille ou droits, historique des installations et des suppressions, désinstallation de plusieurs applications à la suite.
+- **Fichiers reçus** : WhatsApp, Telegram, Bluetooth, Xender, SHAREit et Documents sont surveillés comme Téléchargements. Une clé USB ou une carte est analysée quand on la branche, si Android permet de la lire.
+- **Notifications** en trois niveaux (dangers, à vérifier, informations), avec des boutons pour désinstaller, mettre en quarantaine ou faire confiance.
+- **Rapport PDF** de la dernière analyse, et courbe de la note du téléphone sur trois mois.
+- **Nouvelle version de Nguba** : avis signé, sans rien installer tout seul.
+- **Batterie faible** : relevés espacés sous 20 %.
+
 ## 0.29.1 — 24/12/2026 — Autorisation des SMS sur Android
 
 - **Nguba SMS** : quand Android refuse l'accès aux SMS (« paramètre restreint », pour toute application installée hors du Play Store), le module montre les étapes pour lever ce blocage, et garde ce guide affiché jusqu'à l'accord.

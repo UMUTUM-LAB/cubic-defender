@@ -18,8 +18,10 @@ class NgubaApp : Application() {
         Alertes.creerCanaux(this)
         Thread(chargement, "nguba-noyau").start()
         Coffre.vider()
+        ModuleJoint.verifiee(this).delete()
         Analyse.revoir()
         TacheQuotidienne.planifier(this)
+        TacheNuit.planifier(this)
     }
 
     companion object {

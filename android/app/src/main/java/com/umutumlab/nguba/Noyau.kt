@@ -14,7 +14,9 @@ object Noyau {
     @JvmStatic external fun demarrer(dossier: String): String
     @JvmStatic external fun analyserApplication(chemins: String, contexte: String): String
     @JvmStatic external fun analyserFichier(chemin: String): String
-    @JvmStatic external fun analyserDossiers(chemins: String): String
+    @JvmStatic external fun analyserDossiers(chemins: String, fils: Int): String
+    @JvmStatic external fun analyserApk(chemin: String, nom: String): String
+    @JvmStatic external fun nouvelleVersion(contenu: ByteArray, signature: String): String
     @JvmStatic external fun avancement(): Int
     @JvmStatic external fun annuler()
     @JvmStatic external fun bilan(etat: String): String
