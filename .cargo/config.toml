@@ -1,0 +1,10 @@
+# Programmes Windows autonomes : le runtime Visual C++ est inclus dans chaque exe.
+# Sans cela, VCRUNTIME140.dll et MSVCP140.dll doivent déjà être sur le PC, et la
+# mise à jour intégrée ne remplace que les trois programmes.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Même choix pour whisper.cpp, compilé par CMake (sans effet ailleurs que sous MSVC).
+[env]
+CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"

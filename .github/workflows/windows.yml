@@ -44,6 +44,9 @@ jobs:
       - name: Build release
         run: cargo build --release --workspace
 
+      - name: Programmes autonomes (aucun fichier manquant après une mise à jour)
+        run: target\release\nguba-rules-tool.exe check-exe target\release
+
       - name: Test de bout en bout avec un vrai fichier EICAR
         shell: pwsh
         run: |

@@ -12,6 +12,7 @@ path = "src/bin/nguba-rules-tool.rs"
 
 [dependencies]
 nguba-engine = { path = "../nguba-engine" }
+nguba-ml = { path = "../nguba-ml" }
 ed25519-dalek.workspace = true
 hex.workspace = true
 serde_json.workspace = true
