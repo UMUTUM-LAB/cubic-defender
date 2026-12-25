@@ -21,22 +21,22 @@ const MAGIC: &[u8; 8] = b"NGCOFFRE";
 const EXT: &str = "nguba";
 const KEY_FILE: &str = "cle.nguba-coffre";
 const SALT: usize = 16;
-const NONCE: usize = 24;
+pub(crate) const NONCE: usize = 24;
 /// Clé de 32 octets et sceau de 16.
 const WRAPPED: usize = 48;
-const LOCK: usize = 1 + SALT + NONCE + WRAPPED;
+pub(crate) const LOCK: usize = 1 + SALT + NONCE + WRAPPED;
 const PREFIX: usize = 19;
 const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
 pub const MIN_PASSWORD: usize = 6;
 
-type Key = Zeroizing<[u8; 32]>;
+pub(crate) type Key = Zeroizing<[u8; 32]>;
 
-fn bad(m: &str) -> io::Error {
+pub(crate) fn bad(m: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, m.to_string())
 }
 
-fn random<const N: usize>() -> [u8; N] {
+pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut b = [0; N];
     OsRng.fill_bytes(&mut b);
     b
@@ -52,10 +52,10 @@ fn derive(password: &str, salt: &[u8]) -> io::Result<Key> {
 
 /// Clé du coffre chiffrée par le mot de passe : version, sel, nonce, clé scellée.
 #[derive(Clone, PartialEq)]
-struct Lock([u8; LOCK]);
+pub(crate) struct Lock(pub(crate) [u8; LOCK]);
 
 impl Lock {
-    fn new(master: &Key, password: &str) -> io::Result<Self> {
+    pub(crate) fn new(master: &Key, password: &str) -> io::Result<Self> {
         let (salt, nonce) = (random::<SALT>(), random::<NONCE>());
         let k = derive(password, &salt)?;
         let sealed = XChaCha20Poly1305::new((&*k).into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: &**master, aad: MAGIC }).map_err(|_| bad("chiffrement impossible"))?;
@@ -67,7 +67,7 @@ impl Lock {
         Ok(Self(l))
     }
 
-    fn open(&self, password: &str) -> io::Result<Key> {
+    pub(crate) fn open(&self, password: &str) -> io::Result<Key> {
         if self.0[0] != 1 {
             return Err(bad("coffre créé par une version plus récente de Nguba"));
         }
@@ -87,6 +87,9 @@ pub struct Meta {
     pub size: u64,
     /// Secondes depuis 1970.
     pub added: u64,
+    /// Versions d'un même document : identifiant de la première.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -211,11 +214,14 @@ impl Vault {
     }
 
     /// Chiffre `source`, puis relit le résultat en entier avant de le déclarer gardé.
-    pub fn add(&self, source: &Path, name: &str, mime: &str, now: u64) -> io::Result<Item> {
+    pub fn add(&self, source: &Path, name: &str, mime: &str, now: u64, group: Option<&str>) -> io::Result<Item> {
+        if let Some(g) = group {
+            self.path(g)?;
+        }
         let id = hex::encode(random::<16>());
         let target = self.path(&id)?;
         let tmp = target.with_extension("tmp");
-        let r = self.write(source, &tmp, name, mime, now).and_then(|(meta, sum)| {
+        let r = self.write(source, &tmp, name, mime, now, group).and_then(|(meta, sum)| {
             let mut check = Sha256::new();
             self.decrypt(&tmp, &mut check)?;
             if check.finalize().as_slice() != sum {
@@ -230,10 +236,10 @@ impl Vault {
         r
     }
 
-    fn write(&self, source: &Path, tmp: &Path, name: &str, mime: &str, added: u64) -> io::Result<(Meta, Vec<u8>)> {
+    fn write(&self, source: &Path, tmp: &Path, name: &str, mime: &str, added: u64, group: Option<&str>) -> io::Result<(Meta, Vec<u8>)> {
         let mut r = BufReader::new(File::open(source)?);
         let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
-        let meta = Meta { name, mime: mime.chars().take(100).collect(), size: r.get_ref().metadata()?.len(), added };
+        let meta = Meta { name, mime: mime.chars().take(100).collect(), size: r.get_ref().metadata()?.len(), added, group: group.map(Into::into) };
         let mut w = BufWriter::new(File::create(tmp)?);
         let prefix = random::<PREFIX>();
         w.write_all(MAGIC)?;
@@ -334,7 +340,7 @@ mod tests {
         let v = Vault::create(&dir, "mangue42").unwrap();
         for n in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK, 3 * CHUNK + 7] {
             let b = write(&src, n);
-            let i = v.add(&src, "carte.jpg", "image/jpeg", n as u64).unwrap();
+            let i = v.add(&src, "carte.jpg", "image/jpeg", n as u64, None).unwrap();
             assert_eq!(v.extract(&i.id, &out).unwrap(), i.meta);
             assert_eq!(fs::read(&out).unwrap(), b, "{n}");
         }
@@ -348,6 +354,10 @@ mod tests {
         assert_eq!((l.len(), l[0].meta.added), (7, 3 * CHUNK as u64 + 7));
         v.delete(&l[0].id).unwrap();
         assert_eq!(v.list().unwrap().len(), 6);
+        // Nouvelle version d'un document : les deux restent, reliées.
+        let n = v.add(&src, "carte.jpg", "image/jpeg", 9, Some(&l[1].id)).unwrap();
+        assert_eq!(v.list().unwrap().iter().find(|i| i.id == n.id).unwrap().meta.group.as_ref(), Some(&l[1].id));
+        assert!(v.add(&src, "carte.jpg", "image/jpeg", 9, Some("../x")).is_err());
     }
 
     #[test]
@@ -356,7 +366,7 @@ mod tests {
         let (dir, src, out) = (d.path().join("coffre"), d.path().join("a"), d.path().join("b"));
         let v = Vault::create(&dir, "mangue42").unwrap();
         fs::write(&src, "SECRET ".repeat(30_000)).unwrap();
-        let i = v.add(&src, "passeport.pdf", "application/pdf", 1).unwrap();
+        let i = v.add(&src, "passeport.pdf", "application/pdf", 1, None).unwrap();
         let p = v.path(&i.id).unwrap();
         let b = fs::read(&p).unwrap();
         let has = |x: &[u8]| b.windows(x.len()).any(|w| w == x);
@@ -386,7 +396,7 @@ mod tests {
         // Un fichier d'un autre coffre est ignoré, pas détruit.
         let other = Vault::create(&d.path().join("autre"), "mot de passe").unwrap();
         write(&d.path().join("a"), 10);
-        let i = other.add(&d.path().join("a"), "x", "", 0).unwrap();
+        let i = other.add(&d.path().join("a"), "x", "", 0, None).unwrap();
         fs::copy(other.path(&i.id).unwrap(), v.path(&i.id).unwrap()).unwrap();
         assert!(v.list().unwrap().is_empty());
         assert!(v.path(&i.id).unwrap().exists());

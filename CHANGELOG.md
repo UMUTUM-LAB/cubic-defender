@@ -3,6 +3,14 @@
 Toutes les versions de Nguba (appelé CUBIC DEFENDER jusqu'à la 0.16.0), de la plus récente à la plus ancienne.
 Format inspiré de « Keep a Changelog » ; numérotation `majeure.mineure.correctif`.
 
+## 0.31.0 — 25/12/2026 — Mots de passe et coffre sur Android
+
+- **Gestionnaire de mots de passe** : comptes chiffrés dans le téléphone (XChaCha20-Poly1305, Argon2id) et ouverts par un seul mot de passe principal, ou par l'empreinte (Android 10 et plus). Générateur, cinq anciens mots de passe gardés par compte, copie effacée du presse-papiers après 45 secondes.
+- **Remplissage automatique** dans les applications et les navigateurs, toujours après un geste de l'utilisateur. Un compte n'est proposé que sur son site exact, ou dans l'application qui porte la même signature. Un faux site, une application copiée ou un navigateur inconnu déclenche un avertissement ; un site d'arnaque connu n'est jamais rempli.
+- **Contrôle** : mots de passe faibles et réutilisés.
+- **Sauvegarde** : un seul fichier déjà chiffré, à ranger dans Google Drive, sur une clé USB ou un ordinateur, relu après l'écriture. La reprise ajoute ce qui manque sans rien effacer.
+- **Coffre** : jusqu'à cinq coffres, chacun avec son mot de passe, et plusieurs versions d'un même document.
+
 ## 0.30.1 — 25/12/2026 — Intrusions : passage en administrateur et commandes à distance
 
 Mesurée contre les techniques de Decepticon, un outil d'attaque piloté par des agents d'IA, la 0.24.3 ne voyait pas plusieurs étapes d'une intrusion. Elles sont maintenant reconnues.

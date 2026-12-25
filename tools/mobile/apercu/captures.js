@@ -1,5 +1,5 @@
 // Captures de l'interface Android avec des données inventées.
-// Usage : node captures.js DOSSIER_DE_SORTIE
+// Usage : node captures.js DOSSIER_DE_SORTIE [MOTIF]   (motif : seulement les captures dont le nom correspond)
 const { chromium } = require('playwright');
 const path = require('path');
 const ui = path.resolve(__dirname, '../../../android/app/src/main/assets/ui/index.html');
@@ -27,19 +27,24 @@ const VUES = [
   ['43-apk-saine', 'ok', 'cobalt', 'apk', { ...APK, level: 'sain', score: 5, reasons: [], installee: { version: '1.0', nom: 'Radio', autreSignature: false } }],
   ['44-apk-dangereuse', 'alerte', 'clair', 'apk', { ...APK, path: '/storage/emulated/0/Download/radio.apk', level: 'malveillant', score: 100, threats: [{ name: 'Cheval de Troie bancaire', kind: 'maliciel', detail: 'code d\'un virus connu' }], installee: { version: '1.0', nom: 'Radio', autreSignature: true } }],
   ['45-plusieurs', 'alerte', 'cobalt', 'applications', undefined, () => { filtre = 'installees'; tri = 'taille'; choisies = new Set(['com.exemple.maj']); dessiner(); }],
+  ['48-mots-nouveau', 'ok', 'cobalt', 'mots'], ['49-mots-fermes', 'analyse', 'cobalt', 'mots'], ['50-mots', 'alerte', 'cobalt', 'mots'],
+  ['51-mot', 'alerte', 'cobalt', 'mot', 'a', () => document.querySelectorAll('.carte .btn')[0].click()], ['52-mot-faible', 'alerte', 'clair', 'mot', 'c'], ['53-compte', 'alerte', 'cobalt', 'compte', 'a'],
+  ['54-principal', 'alerte', 'violet', 'principal'], ['55-sauvegarde', 'alerte', 'cobalt', 'sauvegarde'], ['56-coffre-autre', 'alerte', 'cobalt', 'coffre-autre'],
+  ['57-element-versions', 'alerte', 'cobalt', 'element', { id: '2', group: '2', name: 'Contrat de bail.pdf', mime: 'application/pdf', size: 840e3, added: 1766500000 }],
   ['46-note-claire', 'ok', 'clair', 'telephone'], ['47-reglages-haut', 'ok', 'cobalt', 'reglages'],
 ];
 (async () => {
   const b = await chromium.launch();
   const c = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'fr-FR' });
   await c.addInitScript({ path: path.join(__dirname, 'faux-pont.js') });
-  for (const [nom, cas, theme, vue, param, ensuite] of VUES) {
+  for (const [nom, cas, theme, vue, param, ensuite] of VUES.filter(v => new RegExp(process.argv[3] || '').test(v[0]))) {
     const p = await c.newPage();
     p.on('pageerror', e => { console.error(nom, e.message); process.exitCode = 1; });
     p.on('console', m => { if (m.type() === 'error') { console.error(nom, m.text()); process.exitCode = 1; } });
     await p.goto(`file://${ui}?cas=${cas}&theme=${theme}`);
     await p.waitForSelector('.heros');
     await p.evaluate(([v, x]) => aller(v, x), [vue, param]);
+    if (ensuite) await p.waitForTimeout(300);
     if (ensuite) await p.evaluate(ensuite);
     await p.waitForTimeout(500);
     const large = await p.evaluate(() => document.getElementById('contenu').scrollWidth > innerWidth);

@@ -127,7 +127,7 @@ async function dessiner(nouvelle = false) {
   const haut = c.scrollTop;
   remplacer(c, ...aplatir(blocs));
   c.scrollTop = nouvelle ? 0 : haut;
-  const cacher = ['coffre', 'element'].includes(page().vue);
+  const cacher = ['coffre', 'element', 'coffre-autre', 'mots', 'mot', 'compte', 'principal'].includes(page().vue);
   if (discret !== cacher) appel('discret', { oui: discret = cacher }).catch(echec);
   if (nouvelle) for (const b of c.children) b.classList.add('entree');
 }
@@ -206,10 +206,11 @@ VUES.accueil = async () => {
       ligne({ icone: 'camera', ton: etat.gardeActive && etat.reglages.comportements ? 'ok' : 'attention', nom: 'Comportements', detail: etat.reglages.comportements ? 'Caméra, micro et droits sensibles' : 'Surveillance arrêtée', clic: () => aller('comportements') }),
       ligne({ icone: 'qr', nom: 'QR code', detail: 'Voir où il mène avant de l\'ouvrir', clic: () => aller('qr') }),
       ligne({ icone: 'cadenas', ton: etat.coffreOuvert ? 'attention' : '', nom: 'Coffre', detail: etat.coffreOuvert ? 'Ouvert' : 'Photos et documents chiffrés', clic: () => aller('coffre') }),
+      ligne({ icone: 'cle', ton: etat.motsOuverts ? 'attention' : '', nom: 'Mots de passe', detail: etat.motsOuverts ? 'Ouverts' : 'Gardés, créés et remplis pour vous', clic: () => aller('mots') }),
       ligne({ icone: 'cloche', ton: etat.alarme ? 'ok' : '', nom: 'Alarme antivol', detail: etat.alarme ? 'En marche' : 'Sonne si on prend votre téléphone', clic: () => aller('alarme') }),
       ligne({ icone: 'message', nom: 'SMS et téléphone perdu', detail: 'Alerte sur les SMS suspects, ordres par SMS secret', clic: () => aller('sms') }),
       ligne({ icone: 'appel', nom: 'Appels', detail: 'Refuser les numéros indésirables', clic: () => aller('appels') }),
-      ligne({ icone: 'cle', nom: 'Mes comptes', detail: 'Qui peut lire vos codes, vos SMS ou votre écran', clic: () => aller('comptes') }),
+      ligne({ icone: 'oeil', nom: 'Mes comptes', detail: 'Qui peut lire vos codes, vos SMS ou votre écran', clic: () => aller('comptes') }),
       ligne({ icone: 'reseau', ton: etat.reseauActif ? 'ok' : '', nom: 'Réseau', detail: etat.reseauActif ? 'Espions, virus et sites d\'arnaque bloqués' : 'Bloquer les espions et les sites d\'arnaque', clic: () => aller('reseau') }),
       ligne({ icone: 'base', nom: 'Signatures', detail: etat.noyau ? `Version du ${versionDate(etat.noyau.rules_version)}` : 'Chargement', clic: () => aller('reglages') }),
       ligne({ icone: 'applications', nom: 'Dernière analyse', detail: der ? `${quand(der.date)} · ${pluriel(der.applications, 'application')}, ${pluriel(der.fichiers, 'fichier')}` : 'Aucune pour le moment', clic: () => aller('analyse') }),
@@ -409,7 +410,12 @@ function patient(texte, pendant, action, ton = '') {
   const b = h('button', { class: 'btn ' + ton, clic: async () => {
     b.disabled = true;
     b.textContent = pendant;
-    try { const m = await action(); if (typeof m === 'string') bulle(m); } catch (e) { bulle(e.message); }
+    try { const m = await action(); if (typeof m === 'string') bulle(m); } catch (e) {
+      bulle(e.message);
+      b.disabled = false;
+      b.textContent = texte;
+      return;
+    }
     await rafraichir().catch(echec);
   } }, texte);
   return b;
@@ -440,15 +446,44 @@ VUES.coffre = async () => {
         confirmer('Supprimer', 'Confirmer', () => appel('coffreOriginaux', { supprimer: true }), 'Originaux supprimés', 'danger'))),
     h('div', { class: 'boutons' }, h('button', { class: 'btn fort', clic: () => appel('coffreAjouter').catch(echec) }, 'Ajouter'),
       h('button', { class: 'btn', clic: () => appel('coffreFermer').then(rafraichir).catch(echec) }, 'Fermer le coffre')),
-    c.elements.length ? h('section', { class: 'liste' }, c.elements.map(x => ligne({ icone: x.mime.indexOf('image/') === 0 ? 'camera' : 'fichiers', nom: x.name, detail: `${taille(x.size)} · ${quand(x.added * 1000)}`, clic: () => aller('element', x) })))
+    c.elements.length ? h('section', { class: 'liste' }, documents(c.elements).map(l => ligne({ icone: l[0].mime.indexOf('image/') === 0 ? 'camera' : 'fichiers', nom: l[0].name, detail: `${taille(l[0].size)} · ${quand(l[0].added * 1000)}${l.length > 1 ? ' · ' + pluriel(l.length, 'version') : ''}`, clic: () => aller('element', l[0]) })))
       : vide('cadenas', 'Le coffre est vide', 'Touchez « Ajouter » et choisissez des photos ou des documents.'),
     c.elements.length > 0 && h('section', { class: 'carte' }, h('h2', {}, 'Ne pas perdre le coffre'),
       h('p', { class: 'muet' }, 'Le coffre est dans la mémoire privée de Nguba. Une copie chiffrée dans Documents survit si Nguba est désinstallé. Copiez aussi ce dossier sur un ordinateur : le téléphone peut être perdu.'),
-      patient('Sauvegarder dans Documents', 'Copie en cours', () => appel('coffreSauvegarder'))),
+      patient('Sauvegarder dans Documents', 'Copie en cours', () => appel('coffreSauvegarder')),
+      h('button', { class: 'btn', clic: () => aller('sauvegarde') }, 'Google Drive ou un autre endroit')),
+    c.place && h('button', { class: 'btn', clic: () => aller('coffre-autre') }, 'Créer un autre coffre'),
   ];
 };
 
-VUES.element = async x => [
+/** Versions d'un même document réunies, la plus récente devant. */
+function documents(elements) {
+  const m = new Map();
+  for (const x of elements) { const g = x.group || x.id; if (m.has(g)) m.get(g).push(x); else m.set(g, [x]); }
+  return Array.from(m.values());
+}
+
+VUES['coffre-autre'] = async () => {
+  const mot = champSecret('Mot de passe du nouveau coffre'), encore = champSecret('Le même, encore une fois');
+  return [titre('Un autre coffre'),
+    h('p', {}, 'Chaque coffre a son propre mot de passe. À l\'ouverture, c\'est le mot de passe tapé qui choisit le coffre.'),
+    h('p', { class: 'muet' }, 'Une personne à qui vous ouvrez un coffre ne voit pas le contenu des autres, mais elle peut deviner qu\'ils existent. Cinq coffres au plus.'),
+    h('div', { class: 'champs' }, mot, encore, patient('Créer ce coffre', 'Création', async () => {
+      if (mot.value.length < 6) throw new Error('Choisissez au moins 6 caractères');
+      if (mot.value !== encore.value) throw new Error('Les deux mots de passe sont différents');
+      await appel('coffreOuvrir', { motDePasse: mot.value, creer: true });
+      pile.pop();
+      return 'Nouveau coffre créé et ouvert';
+    }, 'fort'))];
+};
+
+VUES.element = async x => {
+  const c = await appel('coffre');
+  const g = x.group || x.id, autres = c.elements.filter(y => (y.group || y.id) === g && y.id !== x.id);
+  return element(x, g, autres);
+};
+
+const element = (x, g, autres) => [
   titre(x.name),
   h('p', { class: 'muet' }, `${taille(x.size)} · ajouté ${quand(x.added * 1000)}`),
   (x.mime.indexOf('image/') === 0 || x.mime === 'application/pdf')
@@ -456,7 +491,168 @@ VUES.element = async x => [
     : h('p', {}, 'Nguba n\'affiche que les images et les PDF. Pour ce fichier, sortez une copie.'),
   confirmer('Sortir une copie', 'La copie sera lisible par tous', () => appel('coffreSortir', { id: x.id, nom: x.name }), 'Copie faite'),
   confirmer('Supprimer du coffre', 'Supprimer définitivement', async () => { await appel('coffreSupprimer', { id: x.id }); pile.pop(); }, 'Supprimé du coffre', 'danger'),
+  h('button', { class: 'btn', clic: () => appel('coffreAjouter', { groupe: g }).then(() => { pile.pop(); }, echec) }, 'Ajouter une nouvelle version'),
+  autres.length > 0 && h('h2', {}, 'Autres versions'),
+  autres.length > 0 && h('section', { class: 'liste' }, autres.map(y => ligne({ icone: 'fichiers', nom: y.name, detail: `${taille(y.size)} · ajouté ${quand(y.added * 1000)}`, clic: () => { pile.pop(); aller('element', y); } }))),
 ];
+
+/* ---------- mots de passe ---------- */
+const FORCES = ['Très faible', 'Faible', 'Moyen', 'Solide', 'Très solide'];
+const PROBLEMES = { faible: 'Faible', reutilise: 'Réutilisé' };
+let cherche = '', soucis = '';
+
+VUES.mots = async () => {
+  const m = await appel('mots');
+  if (!m.ouvert) {
+    const mot = champSecret('Mot de passe principal'), encore = champSecret('Le même, encore une fois');
+    if (m.existe) return [titre('Mots de passe'), vide('cle', 'Mots de passe fermés', 'Ils se referment une minute après avoir quitté Nguba, ou quand l\'écran s\'éteint.'),
+      h('div', { class: 'champs' }, mot, patient('Ouvrir', 'Ouverture', () => appel('motsOuvrir', { motDePasse: mot.value, creer: false }), 'fort')),
+      m.empreinte === 'active' && h('button', { class: 'btn', clic: () => appel('motsEmpreinte').catch(echec) }, 'Utiliser l\'empreinte')];
+    const jauge = h('p', { class: 'muet' }, 'Au moins 8 caractères. Trois ou quatre mots sans rapport entre eux, c\'est solide et facile à retenir.');
+    mot.addEventListener('input', () => juger(mot.value, '', jauge));
+    return [titre('Mots de passe'), vide('cle', 'Un seul mot de passe à retenir', 'Nguba garde tous les autres, chiffrés dans votre téléphone. Il en crée de solides et les écrit à votre place.'),
+      h('section', { class: 'carte avis' }, h('h2', {}, icone('alerte'), 'Un mot de passe oublié est perdu'), h('p', {}, 'Personne ne pourra ouvrir vos mots de passe à votre place, ni Nguba, ni nous. Notez le principal sur papier, en lieu sûr.')),
+      h('div', { class: 'champs' }, mot, jauge, encore, patient('Commencer', 'Création', async () => {
+        if (mot.value !== encore.value) throw new Error('Les deux mots de passe sont différents');
+        await appel('motsOuvrir', { motDePasse: mot.value, creer: true });
+      }, 'fort')),
+      h('button', { class: 'btn', clic: () => aller('sauvegarde') }, 'Reprendre une sauvegarde')];
+  }
+  const zone = h('div', {});
+  const compte = q => m.comptes.filter(c => c.issues.includes(q)).length;
+  const champ = h('input', { type: 'search', placeholder: 'Chercher un compte', 'aria-label': 'Chercher un compte', autocomplete: 'off', value: cherche });
+  const montrer = () => {
+    const q = cherche.toLowerCase();
+    const l = m.comptes.filter(c => (!soucis || c.issues.includes(soucis)) && (c.title + ' ' + c.user + ' ' + c.site).toLowerCase().includes(q));
+    remplacer(zone, l.length ? h('section', { class: 'liste' }, l.map(c => ligne({ vignette: h('span', { class: 'vignette' }, c.title.slice(0, 1).toUpperCase()), nom: c.title, detail: c.user, puce: c.issues.length ? PROBLEMES[c.issues[0]] : '', tonPuce: 'attention', clic: () => aller('mot', c.id) })))
+      : h('p', { class: 'muet' }, 'Aucun compte trouvé.'));
+  };
+  champ.addEventListener('input', () => { cherche = champ.value; montrer(); });
+  if (soucis && !compte(soucis)) soucis = '';
+  montrer();
+  return [
+    titre('Mots de passe'),
+    h('div', { class: 'boutons' }, h('button', { class: 'btn fort', clic: () => aller('compte') }, 'Ajouter'),
+      h('button', { class: 'btn', clic: () => appel('motsFermer').then(rafraichir).catch(echec) }, 'Fermer')),
+    m.remplissage === 'possible' && h('section', { class: 'carte' }, h('h2', {}, 'Remplissage automatique'),
+      h('p', { class: 'muet' }, 'Nguba écrit vos mots de passe dans les applications et les sites, après votre accord à chaque fois. Choisissez Nguba dans l\'écran d\'Android.'),
+      h('button', { class: 'btn', clic: () => appel('remplissage').catch(echec) }, 'Choisir Nguba')),
+    m.comptes.length ? [
+      m.comptes.length > 5 && champ,
+      (compte('faible') > 0 || compte('reutilise') > 0) && h('div', { class: 'filtres' }, [['', 'Tous', m.comptes.length], ['faible', 'Faibles', compte('faible')], ['reutilise', 'Réutilisés', compte('reutilise')]].filter(f => f[2]).map(([id, nom, n]) =>
+        h('button', { 'aria-pressed': String(soucis === id), clic: () => { soucis = id; dessiner(); } }, `${nom} (${n})`))),
+      soucis && h('p', { class: 'muet' }, soucis === 'faible' ? 'Ces mots de passe se devinent vite. Changez-les d\'abord sur le site ou dans l\'application, puis ici.' : 'Si un site se fait voler votre mot de passe, les autres comptes qui ont le même tombent aussi. Donnez-en un différent à chacun.'),
+      zone]
+      : vide('cle', 'Aucun compte', 'Touchez « Ajouter », ou connectez-vous comme d\'habitude : Android proposera d\'enregistrer dans Nguba.'),
+    h('section', { class: 'liste' },
+      m.empreinte !== 'absente' && bascule(m.empreinte === 'active', 'Ouvrir par empreinte', 'Une empreinte ajoutée ensuite au téléphone annule ce réglage', oui => appel('motsEmpreinteRegler', { oui })),
+      ligne({ icone: 'envoi', nom: 'Sauvegarde', detail: m.sauvegarde ? 'Faite ' + quand(m.sauvegarde) : 'Aucune : un téléphone perdu, et tout est perdu', clic: () => aller('sauvegarde') }),
+      ligne({ icone: 'cadenas', nom: 'Changer le mot de passe principal', clic: () => aller('principal') })),
+    m.remplissage === 'actif' && h('p', { class: 'muet' }, 'Dans Chrome, il faut aussi : Paramètres, « Services de saisie automatique », puis « Saisie automatique avec un autre service ». Les noms peuvent changer un peu selon la version.'),
+  ].reduce((l, x) => l.concat(x), []);
+};
+
+async function juger(mot, aPropos, ou) {
+  if (!mot) { ou.textContent = ''; return; }
+  const f = await appel('motsSolidite', { mot, aPropos }).catch(() => null);
+  if (f) ou.textContent = `${FORCES[f.score]}. ${f.advice}`;
+}
+
+const copie = (id, quoi, texte) => h('button', { class: 'btn', clic: () => appel('motsCopier', { id, quoi }).catch(echec) }, texte);
+
+VUES.mot = async id => {
+  const m = await appel('mots');
+  if (!m.ouvert) { pile.pop(); return VUES.mots(); }
+  const c = m.comptes.filter(x => x.id === id)[0];
+  if (!c) { pile.pop(); return VUES.mots(); }
+  const secret = h('p', { class: 'secret' }, '••••••••••••');
+  let e = null;
+  const voir = h('button', { class: 'btn', clic: async () => {
+    if (e) { e = null; secret.textContent = '••••••••••••'; voir.textContent = 'Voir'; return; }
+    try { e = await appel('motsLire', { id }); secret.textContent = e.password || 'Aucun mot de passe'; voir.textContent = 'Cacher'; } catch (x) { echec(x); }
+  } }, 'Voir');
+  const anciens = h('div', {});
+  return [
+    titre(c.title),
+    c.issues.length > 0 && h('section', { class: 'carte avis' }, h('h2', {}, icone('alerte'), c.issues.map((i, n) => n ? PROBLEMES[i].toLowerCase() : PROBLEMES[i]).join(' et ')),
+      h('p', {}, 'Changez-le d\'abord sur le site ou dans l\'application, puis ici avec « Modifier ».')),
+    h('section', { class: 'carte' }, h('h2', {}, 'Mot de passe'), secret, h('div', { class: 'boutons' }, voir, copie(id, 'password', 'Copier'))),
+    c.user && h('section', { class: 'carte' }, h('h2', {}, 'Identifiant'), h('p', {}, c.user), copie(id, 'user', 'Copier l\'identifiant')),
+    (c.site || c.apps.length > 0) && h('section', { class: 'carte' }, h('h2', {}, 'Rempli seulement ici'),
+      c.site && h('p', {}, c.site), c.apps.map(a => h('p', {}, `Application ${a.label || a.package}`)),
+      h('p', { class: 'muet' }, 'Un faux site au nom presque pareil, ou une application copiée, ne recevra pas ce mot de passe sans un avertissement.')),
+    h('p', { class: 'muet' }, `Modifié ${quand(c.changed * 1000)}`),
+    h('button', { class: 'btn', clic: () => aller('compte', id) }, 'Modifier'),
+    h('button', { class: 'btn', clic: async () => {
+      try {
+        const l = (await appel('motsLire', { id })).history;
+        remplacer(anciens, ...(l.length ? l.map(o => h('p', { class: 'secret' }, `${o.password} · remplacé ${quand(o.until * 1000)}`)) : [h('p', { class: 'muet' }, 'Aucun ancien mot de passe.')]));
+      } catch (x) { echec(x); }
+    } }, 'Anciens mots de passe'), anciens,
+    confirmer('Supprimer ce compte', 'Supprimer définitivement', async () => { await appel('motsSupprimer', { id }); pile.pop(); }, 'Compte supprimé', 'danger'),
+  ];
+};
+
+/** Ajout (sans identifiant) ou modification d'un compte. */
+VUES.compte = async id => {
+  const e = id ? await appel('motsLire', { id }) : { id: '', title: '', user: '', password: '', site: '', notes: '', apps: [] };
+  const champ = (cle, nom, type = 'text') => h('input', { type, placeholder: nom, 'aria-label': nom, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: e[cle] });
+  const nom = champ('title', 'Nom, par exemple « Banque »'), qui = champ('user', 'Identifiant, numéro ou e-mail'), mot = champ('password', 'Mot de passe'), site = champ('site', 'Site, par exemple exemple.cm (facultatif)', 'url');
+  const notes = h('textarea', { placeholder: 'Notes (facultatif)', 'aria-label': 'Notes' });
+  notes.value = e.notes;
+  const jauge = h('p', { class: 'muet' }), jugerMot = () => juger(mot.value, `${nom.value} ${qui.value} ${site.value}`, jauge);
+  mot.addEventListener('input', jugerMot);
+  let longueur = 16, signes = true;
+  const generer = async () => { mot.value = await appel('motsGenerer', { longueur, signes }); jugerMot(); };
+  const taillePuces = h('div', { class: 'filtres' });
+  const puces = () => remplacer(taillePuces, ...[12, 16, 24].map(n => h('button', { 'aria-pressed': String(n === longueur), clic: () => { longueur = n; puces(); generer().catch(echec); } }, `${n} caractères`)),
+    h('button', { 'aria-pressed': String(signes), clic: () => { signes = !signes; puces(); generer().catch(echec); } }, 'Avec signes'));
+  puces();
+  if (e.password) jugerMot();
+  return [
+    titre(id ? 'Modifier' : 'Nouveau compte'),
+    h('div', { class: 'champs' }, nom, qui, mot, jauge, h('button', { class: 'btn', clic: () => generer().catch(echec) }, 'Proposer un mot de passe solide'), taillePuces, site, notes,
+      h('button', { class: 'btn fort', clic: async () => {
+        try {
+          await appel('motsEcrire', { compte: Object.assign({}, e, { title: nom.value, user: qui.value, password: mot.value, site: site.value, notes: notes.value }) });
+          bulle('Compte enregistré');
+          nguba.reculer();
+        } catch (x) { echec(x); }
+      } }, 'Enregistrer')),
+  ];
+};
+
+VUES.principal = async () => {
+  const ancien = champSecret('Mot de passe principal actuel'), mot = champSecret('Nouveau mot de passe principal'), encore = champSecret('Le nouveau, encore une fois'), jauge = h('p', { class: 'muet' });
+  mot.addEventListener('input', () => juger(mot.value, '', jauge));
+  return [titre('Mot de passe principal'),
+    h('p', { class: 'muet' }, 'Les sauvegardes déjà faites gardent l\'ancien mot de passe. Faites-en une nouvelle ensuite.'),
+    h('div', { class: 'champs' }, ancien, mot, jauge, encore, patient('Changer', 'Changement', async () => {
+      if (mot.value !== encore.value) throw new Error('Les deux nouveaux mots de passe sont différents');
+      await appel('motsChanger', { ancien: ancien.value, nouveau: mot.value });
+      pile.pop();
+      return 'Mot de passe principal changé';
+    }, 'fort'))];
+};
+
+/* ---------- sauvegarde ---------- */
+let reprise = '';
+VUES.sauvegarde = async () => {
+  const m = await appel('mots');
+  const r = reprise;
+  reprise = '';
+  return [
+    titre('Sauvegarde'),
+    r && h('section', { class: 'carte avis' }, h('h2', {}, icone('info'), 'Reprise terminée'), h('p', {}, r + '.')),
+    h('p', {}, 'Un seul fichier réunit vos coffres et vos mots de passe, déjà chiffrés. Rangez-le hors du téléphone : Google Drive, une clé USB ou un ordinateur.'),
+    h('p', { class: 'muet' }, 'Google ou l\'endroit choisi ne peut pas le lire. Vos mots de passe d\'ouverture restent indispensables pour le reprendre.'),
+    h('button', { class: 'btn fort', clic: () => appel('archiver').catch(echec) }, 'Faire une sauvegarde'),
+    h('p', { class: 'muet' }, m.sauvegarde ? `Dernière sauvegarde ${quand(m.sauvegarde)}. Refaites-en une après chaque changement important.` : 'Aucune sauvegarde pour le moment.'),
+    h('section', { class: 'carte' }, h('h2', {}, 'Nouveau téléphone, ou données perdues'),
+      h('p', { class: 'muet' }, 'Nguba ajoute ce qui manque ici, sans rien effacer. Pour réunir deux listes de mots de passe, ouvrez d\'abord les vôtres.'),
+      h('button', { class: 'btn', clic: () => appel('reprendreArchive').catch(echec) }, 'Reprendre une sauvegarde')),
+  ];
+};
 
 /* ---------- alarme antivol ---------- */
 const PHASES = {
@@ -936,8 +1132,10 @@ VUES.reglages = async () => {
 async function rafraichir() {
   etat = await appel('etat');
   document.documentElement.dataset.theme = etat.reglages.theme;
-  await dessiner();
+  await redessiner();
 }
+/** Une page en cours de saisie n'est pas redessinée : le texte tapé serait perdu. */
+const redessiner = async () => ['compte', 'principal', 'coffre-autre'].includes(page().vue) ? dessinerOnglets() : dessiner();
 nguba.evenement = json => {
   const e = JSON.parse(json);
   if (e.nom === 'vue') aller(e.valeur.vue, e.valeur.param === null ? undefined : e.valeur.param);
@@ -947,6 +1145,7 @@ nguba.evenement = json => {
   else if (e.nom === 'qr') { if (page().vue === 'qr') pile.pop(); aller('qr', e.valeur); }
   else if (e.nom === 'verification') aller('verification');
   else if (e.nom === 'fichier') { if (page().vue === 'verification') page().param = e.valeur; dessiner(); }
+  else if (e.nom === 'reprise') { reprise = e.valeur; if (page().vue !== 'sauvegarde') aller('sauvegarde'); else dessiner(true); }
   else if (e.nom === 'retour') rafraichir().catch(echec);
 };
 
@@ -962,7 +1161,7 @@ async function battement() {
       if (JSON.stringify(nouveau) !== avant) {
         const fini = etat.avancement.enCours && !nouveau.avancement.enCours;
         etat = nouveau;
-        if (page().vue === 'accueil' || ['comportements', 'reseau', 'ecoute', 'comptes', 'alarme'].includes(page().vue) || fini) await dessiner(); else dessinerOnglets();
+        if (page().vue === 'accueil' || ['comportements', 'reseau', 'ecoute', 'comptes', 'alarme'].includes(page().vue) || fini) await redessiner(); else dessinerOnglets();
       }
     }
   } catch (e) { echec(e); }
